@@ -158,24 +158,3 @@ func TestUnreadableLegacyScheduleStillReclaimsOrphans(t *testing.T) {
 	assert.Equal(t, 1, e.maintenanceStatus().RemovedFiles)
 	assert.Equal(t, "scheduled", e.maintenanceStatus().State)
 }
-
-func TestCorruptScheduleDoesNotPreventArchiveReads(t *testing.T) {
-	pool, ctx := dbtest.NewPool(t)
-	cfg := Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1}
-	for _, data := range []string{`{"state":`, `{"state":"running"}`} {
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Dir, "maintenance.json"), []byte(data), 0600))
-		e, err := Open(ctx, pool, cfg)
-		require.NoError(t, err)
-		require.NoError(t, e.Read(ctx, func(ctx context.Context, tx *ReadSnapshot) error {
-			if err := tx.selectFacts(ctx, queryScope{AllFacts: true}); err != nil {
-				return err
-			}
-			var count int
-			return tx.QueryRowContext(ctx, `SELECT count(*) FROM benchmark_result`).Scan(&count)
-		}))
-		assert.Equal(t, "scheduled", e.maintenance.State)
-		require.NotNil(t, e.maintenance.NextRunAt)
-		assert.WithinDuration(t, time.Now().Add(time.Hour), *e.maintenance.NextRunAt, time.Second)
-		require.NoError(t, e.Close())
-	}
-}

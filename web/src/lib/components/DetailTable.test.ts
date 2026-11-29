@@ -51,18 +51,7 @@ describe("DetailTable", () => {
     );
     expect(screen.getByText("4.00σ worse")).toBeInTheDocument();
     expect(screen.getByText("outlier")).toBeInTheDocument();
-  });
-
-  it("wraps the table for responsive layouts", () => {
-    const { container } = render(DetailTable, { props: { rows } });
-    expect(container.querySelector(".detail-list > table.detail")).not.toBeNull();
-  });
-
-  it("groups commit mobile cell content into one value item", () => {
-    render(DetailTable, { props: { rows } });
-    const commitCell = screen.getByRole("link", { name: "abc1234" }).closest("td");
-    expect(commitCell?.querySelector(".cell-value")).not.toBeNull();
-    expect(commitCell?.querySelector(".cell-value .msg")).toHaveTextContent("tune");
+    expect(screen.getByText("tune")).toBeInTheDocument();
   });
 
   it("selects a row on click and opens the result via the commit link", async () => {

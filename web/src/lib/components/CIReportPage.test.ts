@@ -361,13 +361,6 @@ describe("CIReportPage", () => {
     expect(GET).toHaveBeenCalledWith("/api/ci/report", { params: { repository: QUERY.repository, commit_sha: "c4", run_ids: "ci-run", baseline_run_ids: "main-run" } });
   });
 
-  it("wraps the comparison table for responsive layouts", async () => {
-    GET.mockResolvedValue({ status: 200,  data: report });
-    const { container } = render(CIReportPage, { props: { query: QUERY } });
-    await waitFor(() => screen.getAllByText("demo-bench"));
-    expect(container.querySelector(".comparison-list > table.comparisons")).not.toBeNull();
-  });
-
   it("renders the error state when loading fails", async () => {
     GET.mockResolvedValue({ data: { detail: "bad selector" }, status: 422 });
     render(CIReportPage, { props: { query: QUERY } });

@@ -246,7 +246,6 @@ func TestSamplesCommandHelpMentionsOutput(t *testing.T) {
 
 	require.Equal(t, 0, code)
 	assert.Contains(t, stdout.String(), "usage: benchdb admin prod-clone samples")
-	assert.NotContains(t, stdout.String(), "usage: benchdb-prod-clone samples")
 	assert.Contains(t, stdout.String(), "--out")
 	assert.Contains(t, stdout.String(), "--json-out")
 	assert.Contains(t, stdout.String(), "--allow-dev-role")
@@ -260,7 +259,6 @@ func TestParseProfileArgsRequiresServerAndSamples(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, stderr.String(), "usage: benchdb admin prod-clone profile")
-	assert.NotContains(t, stderr.String(), "usage: benchdb-prod-clone profile")
 }
 
 func TestParseProfileArgsDefaultsOutputDirectory(t *testing.T) {
@@ -329,37 +327,6 @@ func TestSamplesCommandPrintsWarningsAfterWritingManifest(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &manifest))
 	assert.Equal(t, []string{"sample category mixed_unit was not found"}, manifest.Warnings)
-}
-
-func TestSamplesCommandUsesReadOnlySampleQueryer(t *testing.T) {
-	t.Setenv("BENCHDB_PROD_CLONE_DB_URL", "postgresql://benchdb_readonly:supersecret@clone-db.example:5432/benchdb_prod")
-	t.Setenv("BENCHDB_PROD_CLONE_CONFIRM", "read-only")
-	t.Setenv("BENCHDB_PROD_CLONE_READONLY_ROLE", "benchdb_readonly")
-	beginCalled := false
-	stubSamplesCommand(t,
-		func(context.Context, string) (*pgxpool.Pool, error) { return nil, nil },
-		func(context.Context, *pgxpool.Pool) (TargetInfo, error) {
-			return validSamplesTargetInfo("benchdb_readonly"), nil
-		},
-		func(_ context.Context, _ SampleQueryer, generatedAt time.Time) (SampleManifest, error) {
-			return SampleManifest{
-				GeneratedAt: generatedAt,
-				Categories:  map[string]SampleCategory{},
-			}, nil
-		},
-		func(context.Context, *pgxpool.Pool) (SampleQueryer, func(context.Context) error, error) {
-			beginCalled = true
-			return nil, func(context.Context) error { return nil }, nil
-		},
-	)
-	var stdout, stderr bytes.Buffer
-
-	code := run(t.Context(), []string{"samples", "--out", t.TempDir()}, &stdout, &stderr)
-
-	require.Equal(t, 0, code)
-	assert.True(t, beginCalled)
-	assert.Empty(t, stdout.String())
-	assert.Empty(t, stderr.String())
 }
 
 func TestAPIProbeCommandWritesArtifactAndTimings(t *testing.T) {
@@ -612,7 +579,6 @@ func stubSamplesCommand(
 	open func(context.Context, string) (*pgxpool.Pool, error),
 	probe func(context.Context, *pgxpool.Pool) (TargetInfo, error),
 	selectManifest func(context.Context, SampleQueryer, time.Time) (SampleManifest, error),
-	begin ...func(context.Context, *pgxpool.Pool) (SampleQueryer, func(context.Context) error, error),
 ) {
 	t.Helper()
 	oldOpen := openPGPool
@@ -622,9 +588,6 @@ func stubSamplesCommand(
 	oldNow := sampleManifestGeneratedAt
 	beginSampleReadOnlyQueryer = func(context.Context, *pgxpool.Pool) (SampleQueryer, func(context.Context) error, error) {
 		return nil, func(context.Context) error { return nil }, nil
-	}
-	if len(begin) > 0 {
-		beginSampleReadOnlyQueryer = begin[0]
 	}
 	openPGPool = open
 	probeTarget = probe

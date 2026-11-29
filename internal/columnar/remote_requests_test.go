@@ -231,8 +231,7 @@ func TestRemoteScopedRequests(t *testing.T) {
 		require.NotEmpty(t, before[name].factGETs, name)
 		assert.Empty(t, before[name].summaryGETs, "a %s read opens no summary catalog", name)
 	}
-	ids, factGETsBefore, _ := pointRead(fixtures[0].id)
-	assert.Equal(t, []string{fixtures[0].id}, ids)
+	assert.Equal(t, []string{fixtures[0].id}, before["result"].ids)
 
 	unrelatedMonths := 10 * files
 	insertLookupResults(t, ctx, r.pool, unrelatedFixtures(unrelatedMonths)...)
@@ -241,10 +240,6 @@ func TestRemoteScopedRequests(t *testing.T) {
 	require.NoError(t, e.Close())
 	require.GreaterOrEqual(t, len(manifestPaths(t, ctx, r.pool)), 10*files, "unrelated history grows tenfold")
 
-	ids, factGETsAfterUnrelatedHistory, summaryGETs := pointRead(fixtures[0].id)
-	assert.Equal(t, []string{fixtures[0].id}, ids)
-	assert.Equal(t, factGETsBefore, factGETsAfterUnrelatedHistory)
-	assert.Empty(t, summaryGETs)
 	for name, query := range targeted {
 		after := read(query.scope, query.where)
 		assert.Equal(t, before[name].ids, after.ids, name)

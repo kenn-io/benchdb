@@ -11,7 +11,6 @@ from scripts.docs_links import (
     validate_documented_bun_scripts,
     validate_documented_make_targets,
     validate_zensical_nav,
-    verify_generated_screenshots,
 )
 
 
@@ -86,13 +85,6 @@ class DocsLinksTest(unittest.TestCase):
 
         with self.assertRaisesRegex(DocsLinkError, r"missing local link target"):
             validate_docs_links([docs / "dashboard-screenshots.md"])
-
-    def test_verify_generated_screenshots_has_no_non_dashboard_requirements(self) -> None:
-        tmp_handle = tempfile.TemporaryDirectory(prefix="benchdb-docs-links-assets-")
-        self.addCleanup(tmp_handle.cleanup)
-        asset_dir = Path(tmp_handle.name)
-
-        self.assertEqual(verify_generated_screenshots(asset_dir), 0)
 
     def test_rejects_missing_relative_link_target(self) -> None:
         docs = self.make_docs()

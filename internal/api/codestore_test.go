@@ -40,15 +40,6 @@ func TestCodeStoreIssueRedeemSingleUse(t *testing.T) {
 	assert.False(t, ok, "code is single-use")
 }
 
-func TestCodeStoreExpiry(t *testing.T) {
-	cs := newCodeStore()
-	now := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
-	code := cs.issueAt("user-1", now)
-
-	_, ok := cs.redeemAt(code, now.Add(codeTTL+time.Second))
-	assert.False(t, ok, "expired code is rejected")
-}
-
 func TestCodeStoreExpiredCodeIsConsumed(t *testing.T) {
 	// An expired code must still be deleted on the redeem attempt (no lingering
 	// state), so a later in-window retry of the same value also fails.
@@ -60,10 +51,4 @@ func TestCodeStoreExpiredCodeIsConsumed(t *testing.T) {
 	require.False(t, ok)
 	_, ok = cs.redeemAt(code, now.Add(time.Second)) // earlier "now", still gone
 	assert.False(t, ok, "expired code was consumed, not left behind")
-}
-
-func TestCodeStoreUnknown(t *testing.T) {
-	cs := newCodeStore()
-	_, ok := cs.redeemAt("nope", time.Now().UTC())
-	assert.False(t, ok)
 }

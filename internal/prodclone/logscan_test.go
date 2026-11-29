@@ -57,16 +57,6 @@ func TestScanServerLogReturnsMultipleFindings(t *testing.T) {
 	assert.Equal(t, 3, findings[1].LineNumber)
 }
 
-func TestScanServerLogBoundsRetainedLineText(t *testing.T) {
-	log := strings.NewReader("cannot execute " + strings.Repeat("x", 10_000) + "\n")
-
-	findings, err := ScanServerLog(log)
-	require.NoError(t, err)
-	require.Len(t, findings, 1)
-	assert.Contains(t, findings[0].Line, "cannot execute")
-	assert.LessOrEqual(t, len(findings[0].Line), 4096)
-}
-
 func TestScanServerLogContinuesAfterVeryLongNonMatchingLine(t *testing.T) {
 	log := strings.NewReader(strings.Repeat("x", 2*1024*1024) + "\nlater: read-only transaction\n")
 
@@ -77,12 +67,11 @@ func TestScanServerLogContinuesAfterVeryLongNonMatchingLine(t *testing.T) {
 	assert.Equal(t, "blocked-write marker detected: read-only transaction", findings[0].Line)
 }
 
-func TestScanServerLogMatchesPatternAfterRetainedPrefix(t *testing.T) {
+func TestScanServerLogMatchesPatternAfterLongPrefix(t *testing.T) {
 	log := strings.NewReader(strings.Repeat("x", 5000) + " read-only transaction\n")
 
 	findings, err := ScanServerLog(log)
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Equal(t, "read-only transaction", findings[0].Pattern)
-	assert.LessOrEqual(t, len(findings[0].Line), 4096)
 }

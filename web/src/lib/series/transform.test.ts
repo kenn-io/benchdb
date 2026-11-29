@@ -319,7 +319,7 @@ describe("pointTooltip", () => {
     const [p] = toSeriesPoints([sample({ zscorestats: null, unit: null, commit_message: "" })]);
     const tip = pointTooltip(p!, "en-US");
     expect(tip.title).toBe("abc1234 · 1.1");
-    expect(tip.lines.some((l) => l.startsWith("z "))).toBe(false);
+    expect(tip.lines.some((l) => l.startsWith("vs. rolling mean:"))).toBe(false);
     expect(tip.lines.some((l) => l.startsWith("mean "))).toBe(false);
   });
 

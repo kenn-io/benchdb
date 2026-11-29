@@ -235,29 +235,6 @@ func TestSafeDBURLDoesNotPreserveRawQueryParameters(t *testing.T) {
 	assert.NotContains(t, safeDBURL, "sslmode=require")
 }
 
-func TestServerEnvScrubsDangerousVariables(t *testing.T) {
-	cfg := Config{
-		RawDBURL: "postgresql://benchdb_readonly@clone-db.example:5432/benchdb_prod",
-		Confirm:  "read-only",
-	}
-	base := []string{
-		"DATABASE_URL=postgresql://wrong/db",
-		"BENCHDB_INIT_SCHEMA=true",
-		"BENCHDB_SEED=true",
-		"BENCHDB_API_TOKEN=token",
-		"GITHUB_API_TOKEN=token",
-		"PATH=/bin",
-	}
-
-	env, err := ServerEnv(base, cfg, "127.0.0.1:18080")
-	require.NoError(t, err)
-	assert.Contains(t, env, "PATH=/bin")
-	assert.Contains(t, env, "BENCHDB_ADDR=127.0.0.1:18080")
-	assert.NotContains(t, strings.Join(env, "\n"), "DATABASE_URL=")
-	assert.NotContains(t, strings.Join(env, "\n"), "BENCHDB_INIT_SCHEMA=")
-	assert.NotContains(t, strings.Join(env, "\n"), "GITHUB_API_TOKEN=")
-}
-
 func TestServerEnvScrubsAllKnownDangerousVariables(t *testing.T) {
 	cfg := Config{
 		RawDBURL: "postgresql://benchdb_readonly@clone-db.example:5432/benchdb_prod",

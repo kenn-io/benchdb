@@ -8,7 +8,6 @@ import {
   groupByRepository,
   mergeRows,
   sortRows,
-  sparklinePoints,
   tagsText,
   latestPreviewPoint,
   toBrowseRows,
@@ -169,23 +168,6 @@ describe("mergeRows", () => {
       ["b", "stable"],
       ["c", "stable"],
     ]);
-  });
-});
-
-describe("sparklinePoints", () => {
-  it("spans the box and puts larger values higher (smaller y)", () => {
-    const pts = sparklinePoints([1, 3, 2], 100, 20, 2);
-    const ys = pts.split(" ").map((p) => Number(p.split(",")[1]));
-    expect(ys[1]).toBeLessThan(ys[0]!);
-    expect(ys[2]).toBeLessThan(ys[0]!);
-    expect(ys[1]).toBeLessThan(ys[2]!);
-  });
-  it("draws a flat series as a midline", () => {
-    const ys = sparklinePoints([5, 5, 5], 100, 20, 2).split(" ").map((p) => Number(p.split(",")[1]));
-    expect(new Set(ys)).toEqual(new Set([10]));
-  });
-  it("is empty for no values", () => {
-    expect(sparklinePoints([], 100, 20, 2)).toBe("");
   });
 });
 

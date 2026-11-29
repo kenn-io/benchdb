@@ -22,18 +22,6 @@ type historyExportConfig struct {
 	output   string
 }
 
-func parseHistoryExportArgs(args []string) (historyExportConfig, error) {
-	var cfg historyExportConfig
-	cmd := newHistoryExportCommand(io.Discard, func(_ context.Context, parsed historyExportConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return historyExportConfig{}, err
-	}
-	return cfg, nil
-}
-
 func historyExportCommand(stdout io.Writer) *cobra.Command {
 	return newHistoryExportCommand(stdout, runHistoryExportConfig)
 }

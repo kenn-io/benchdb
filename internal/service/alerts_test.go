@@ -165,7 +165,6 @@ type fakeAlertStore struct {
 	order         []string
 	events        []storage.InsertAlertEventParams
 	missingRunFor map[string]bool
-	beforeUpdate  func(*fakeAlertStore, storage.AlertRule)
 	// runs are the finalized runs, oldest first; nil means one run, run-1.
 	runs   []storage.AlertCandidateRun
 	scored map[string]bool
@@ -265,10 +264,6 @@ func (s *fakeAlertStore) SelectAlertRuns(_ context.Context, p storage.SelectAler
 
 func (s *fakeAlertStore) TouchAlertRuleEvaluation(_ context.Context, p storage.TouchAlertRuleEvaluationParams) (storage.AlertRuleTouch, error) {
 	rule := s.rules[p.ID]
-	if s.beforeUpdate != nil {
-		s.beforeUpdate(s, rule)
-		rule = s.rules[p.ID]
-	}
 	if rule.State != p.State || !alertSnapshotMatches(rule, p.Repository, p.Baseline, p.Threshold, p.ThresholdZ, p.RunReason) || !rule.Enabled {
 		return storage.AlertRuleTouch{Rule: s.rules[p.ID]}, nil
 	}
@@ -281,17 +276,8 @@ func (s *fakeAlertStore) TouchAlertRuleEvaluation(_ context.Context, p storage.T
 	return storage.AlertRuleTouch{Rule: rule, Touched: true}, nil
 }
 
-func (s *fakeAlertStore) CreateAlertEvent(_ context.Context, p storage.InsertAlertEventParams) (storage.AlertEvent, error) {
-	s.events = append(s.events, p)
-	return storage.AlertEvent{ID: "event", RuleID: p.RuleID, Kind: p.Kind, Status: p.Status, StatusReason: p.StatusReason, Summary: p.Summary, CreatedAt: p.CreatedAt}, nil
-}
-
 func (s *fakeAlertStore) TransitionAlertRule(_ context.Context, p storage.TransitionAlertRuleParams) (storage.AlertRuleTransition, error) {
 	rule := s.rules[p.ID]
-	if s.beforeUpdate != nil {
-		s.beforeUpdate(s, rule)
-		rule = s.rules[p.ID]
-	}
 	if rule.State != p.FromState || !alertSnapshotMatches(rule, p.Repository, p.Baseline, p.Threshold, p.ThresholdZ, p.RunReason) || !rule.Enabled {
 		return storage.AlertRuleTransition{Rule: rule}, nil
 	}

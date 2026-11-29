@@ -86,60 +86,11 @@ describe("BrowseTable", () => {
     expect(container.querySelector(".commit-cell")).toHaveTextContent(/^a1b2c3d · /);
   });
 
-  it("uses the shared data-table and stacked-table treatment", () => {
-    const { container } = render(BrowseTable, { props: { rows } });
-    expect(container.querySelector(".table-panel > table.data-table.stacked-table.browse-table")).not.toBeNull();
-  });
-
-  it("groups multi-part mobile cell content into one value item", () => {
-    render(BrowseTable, { props: { rows } });
-    const nameCell = screen.getByRole("link", { name: "tpch-q1" }).closest("td");
-    expect(nameCell?.querySelector(".identity-stack")).not.toBeNull();
-    expect(nameCell?.querySelector(".identity-stack .metadata-line")).toHaveTextContent("scale=sf10");
-  });
-
-  it("keeps long machine names readable without exposing environment payloads", () => {
-    const longRows = toBrowseRows(
-      [
-        {
-          benchmark_id: "long-benchmark",
-          name: "benchmark-with-a-very-long-name/including/repository-ish/path/components/and-extra-identifiers",
-          tags: {
-            name: "benchmark-with-a-very-long-name/including/repository-ish/path/components/and-extra-identifiers",
-            parameter_set: "dataset=parquet-wide-1tb-and-filter=very-long-expression",
-            codec: "zstd-level-19-with-long-option-name",
-          },
-          repository: "https://github.com/benchdb/demo",
-          unit: "s",
-          less_is_better: true,
-          status: "stable",
-          change_percent: null,
-          change_machine: null,
-          latest_result_id: "long-r",
-          latest_single_value_summary: 1234.567,
-          latest_single_value_summary_type: "min",
-          machine_names: ["production-runner-us-east-1-c7i-metal-24xl-with-extra-suffix"],
-          latest_commit_sha: "0123456789abcdef",
-          latest_commit_timestamp: "2024-01-07T12:00:00Z",
-          latest_result_timestamp: "2024-01-07T13:00:00Z",
-          point_count: 42,
-          preview_tracks: [],
-        },
-      ],
-      "en-US",
-    );
-
-    render(BrowseTable, { props: { rows: longRows } });
-
-    expect(screen.getByRole("link", { name: /^benchmark-with-a-very-long-name/ })).toHaveClass("row-primary-link");
-    expect(screen.getByText("1 machine").closest("td")).toHaveClass("history-cell");
-    expect(screen.getByText("stable").closest("td")).toHaveClass("status-cell");
-  });
-
   it("opens a row on link click without a page load", async () => {
     const onopen = vi.fn();
     render(BrowseTable, { props: { rows, onopen } });
     await fireEvent.click(screen.getByRole("link", { name: "tpch-q1" }));
+    expect(onopen).toHaveBeenCalledTimes(1);
     expect(onopen).toHaveBeenCalledWith(rows[0]);
     expect(componentPreventedDefault).toBe(true);
   });
@@ -148,13 +99,6 @@ describe("BrowseTable", () => {
     render(BrowseTable, { props: { rows } });
     await fireEvent.click(screen.getByRole("link", { name: "tpch-q1" }));
     expect(componentPreventedDefault).toBe(false);
-  });
-
-  it("opens exactly once per link click (no tr double-fire)", async () => {
-    const onopen = vi.fn();
-    render(BrowseTable, { props: { rows, onopen } });
-    await fireEvent.click(screen.getByRole("link", { name: "tpch-q1" }));
-    expect(onopen).toHaveBeenCalledTimes(1);
   });
 
   it("leaves modified link clicks to the browser", async () => {

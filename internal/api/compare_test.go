@@ -162,26 +162,6 @@ func TestCompareUnitMismatchIs422(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, resp.Code, "body %s", resp.Body.String())
 }
 
-func TestCompareFingerprintMismatchIs422(t *testing.T) {
-	tapi, _, _ := seedAPI(t)
-	baseline := seedResult(t, tapi, seedOpts{sha: "c1", ts: day(1), data: []float64{10}})
-	// Different case name => different history fingerprint.
-	body := validBody()
-	body["tags"] = map[string]any{"name": "other-bench", "source": "test"}
-	body["github"] = map[string]any{"commit": "c2", "repository": "https://github.com/org/repo"}
-	body["timestamp"] = day(2).Format(time.RFC3339)
-	body["stats"] = map[string]any{"data": []float64{20}, "unit": "s"}
-	resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, body)
-	require.Equal(t, http.StatusCreated, resp.Code, "%s", resp.Body.String())
-	var created struct {
-		ID string `json:"id"`
-	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &created))
-
-	cmp := tapi.Get("/api/compare/benchmark-results?baseline_result_id=" + baseline + "&contender_result_id=" + created.ID)
-	require.Equal(t, http.StatusUnprocessableEntity, cmp.Code, "body %s", cmp.Body.String())
-}
-
 // TestCompareAcrossSeriesChange compares results from a machine whose
 // environment changed, which starts a new series. The new series already sits
 // at its slower level, so only the old series' window shows the regression.

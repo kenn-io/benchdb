@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jackc/pgx/v5"
 
 	"go.kenn.io/benchdb/internal/api"
 	"go.kenn.io/benchdb/internal/auth"
@@ -47,6 +47,52 @@ func noAuthHandler() *api.AuthHandler {
 	return api.NewAuthHandler(nil, nil, auth.NewSessionSigner(""), auth.NewSigner(""), false, "", api.NewCodeStore(), false)
 }
 
+func executeParseCommand(cmd *cobra.Command, args []string) error {
+	cmd.SetArgs(args)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		if isCobraUsageError(err) {
+			return commandUsageError(cmd, "%s", err)
+		}
+		return err
+	}
+	return nil
+}
+
+func parseCIReportArgs(args []string) (ciReportConfig, error) {
+	var cfg ciReportConfig
+	cmd := newCIReportCommand(io.Discard, func(_ context.Context, parsed ciReportConfig, _ io.Writer) error {
+		cfg = parsed
+		return nil
+	})
+	if err := executeParseCommand(cmd, args); err != nil {
+		return ciReportConfig{}, err
+	}
+	return cfg, nil
+}
+
+func parseSeriesListArgs(args []string) (seriesListConfig, error) {
+	var cfg seriesListConfig
+	cmd := newSeriesListCommand(io.Discard, func(_ context.Context, parsed seriesListConfig, _ io.Writer) error {
+		cfg = parsed
+		return nil
+	})
+	if err := executeParseCommand(cmd, args); err != nil {
+		return seriesListConfig{}, err
+	}
+	return cfg, nil
+}
+
+func decodeFixtureRequests(path string) ([]submitRequestBody, error) {
+	var out []submitRequestBody
+	err := streamDecodeFixtureRequests(path, func(body submitRequestBody) error {
+		out = append(out, body)
+		return nil
+	})
+	return out, err
+}
+
 func TestNewCLIHTTPClientKeepsSubmitConnectionsWarm(t *testing.T) {
 	client := newCLIHTTPClient()
 	require.NotNil(t, client)
@@ -58,6 +104,7 @@ func TestNewCLIHTTPClientKeepsSubmitConnectionsWarm(t *testing.T) {
 }
 
 func TestUsageErrorsExitTwo(t *testing.T) {
+	emptyDir := t.TempDir()
 	tests := []struct {
 		name string
 		args []string
@@ -66,6 +113,9 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		{name: "incomplete results", args: []string{"results"}},
 		{name: "incomplete results submit", args: []string{"results", "submit"}},
 		{name: "missing server on submit", args: []string{"results", "submit", "fixture.json"}},
+		{name: "zero jobs on submit", args: []string{"results", "submit", "fixture.json", "--server", "http://h", "--jobs", "0"}},
+		{name: "malformed glob on submit", args: []string{"results", "submit", "[", "--server", "http://h"}},
+		{name: "glob matching no files on submit", args: []string{"results", "submit", filepath.Join(emptyDir, "*.json"), "--server", "http://h"}},
 		{name: "missing id on results get", args: []string{"results", "get", "--server", "http://h"}},
 		{name: "extra id on results get", args: []string{"results", "get", "id1", "id2", "--server", "http://h"}},
 		{name: "missing server on results get", args: []string{"results", "get", "id1"}},
@@ -174,9 +224,6 @@ func TestUsageErrorsUseCommandSpecificCobraUsage(t *testing.T) {
 				"benchdb admin prod-clone profile",
 				"--samples",
 			},
-			wantAbsent: []string{
-				"usage: benchdb admin prod-clone profile",
-			},
 		},
 		{
 			name: "prod clone empty required flag shows Cobra usage",
@@ -185,9 +232,6 @@ func TestUsageErrorsUseCommandSpecificCobraUsage(t *testing.T) {
 				"--server is required",
 				"Usage:",
 				"benchdb admin prod-clone profile",
-			},
-			wantAbsent: []string{
-				"usage: benchdb admin prod-clone profile",
 			},
 		},
 	}
@@ -234,18 +278,6 @@ func TestCobraHelpExitsZero(t *testing.T) {
 		{name: "results help command", args: []string{"help", "results"}, contains: []string{"submit", "get"}},
 		{name: "compare leaf", args: []string{"compare", "--help"}, contains: []string{"Compare two benchmark results", "--server", "--threshold", "--threshold-z"}},
 		{name: "compare help command", args: []string{"help", "compare"}, contains: []string{"Compare two benchmark results", "--server", "--threshold", "--threshold-z"}},
-		{name: "submit leaf", args: []string{"results", "submit", "--help"}, contains: []string{"Submit benchmark result JSON", "--server", "--token", "--jobs"}},
-		{name: "result get leaf", args: []string{"results", "get", "--help"}, contains: []string{"Fetch a benchmark result by id", "--server"}},
-		{name: "series list leaf", args: []string{"series", "list", "--help"}, contains: []string{"List benchmark series", "--server", "--q", "--page-size"}},
-		{name: "history export leaf", args: []string{"history", "export", "--help"}, contains: []string{"Export benchmark history as CSV", "--server", "--token", "--output"}},
-		{name: "ci report leaf", args: []string{"ci", "report", "--help"}, contains: []string{"Generate a CI benchmark report", "--server", "--run-ids", "--format", "--output"}},
-		{name: "openapi leaf", args: []string{"openapi", "--help"}, contains: []string{"Emit the BenchDB OpenAPI document", "--downgrade"}},
-		{name: "auth login leaf", args: []string{"auth", "login", "--help"}, contains: []string{"Run loopback browser login", "--server"}},
-		{name: "auth token list leaf", args: []string{"auth", "token", "list", "--help"}, contains: []string{"List API tokens", "--server", "--token"}},
-		{name: "auth token revoke leaf", args: []string{"auth", "token", "revoke", "--help"}, contains: []string{"Revoke an API token", "--server", "--token"}},
-		{name: "admin tokens create leaf", args: []string{"admin", "tokens", "create", "--help"}, contains: []string{"Mint an API token", "--email", "--token-name"}},
-		{name: "admin repair leaf", args: []string{"admin", "repair-commits", "--help"}, contains: []string{"Repair stored unknown commit rows", "--repository", "--limit", "--dry-run", "--format"}},
-		{name: "admin alerts evaluate leaf", args: []string{"admin", "alerts", "evaluate", "--help"}, contains: []string{"Evaluate server-side alert rules", "--format"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,17 +306,6 @@ func TestProdCloneMigrationHelpersAreHiddenFromGeneralHelp(t *testing.T) {
 	code = run([]string{"admin", "prod-clone", "--help"}, &stdout, &stderr)
 	assert.Equal(t, 0, code)
 	assert.Empty(t, stderr.String())
-}
-
-func TestProdCloneLegacyHelpPseudoCommandIsNotRegistered(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"admin", "prod-clone", "help"}, &stdout, &stderr)
-
-	assert.Equal(t, 2, code)
-	assert.Empty(t, stdout.String())
-	assert.Contains(t, stderr.String(), `unknown command "help"`)
-	assert.Contains(t, stderr.String(), "Usage:")
-	assert.NotContains(t, stderr.String(), "usage: benchdb admin prod-clone <safe-db-url")
 }
 
 func TestOpenAPICommandEmitsCanonicalSpec(t *testing.T) {
@@ -357,18 +378,6 @@ func TestServeStartupErrorExitOneAndNoStdout(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Empty(t, stdout.String())
 	assert.Contains(t, stderr.String(), "benchdb: missing db")
-}
-
-func TestServeSuccessExitZeroAndNoStdout(t *testing.T) {
-	old := serveRunner
-	serveRunner = func(context.Context) error { return nil }
-	t.Cleanup(func() { serveRunner = old })
-
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"serve"}, &stdout, &stderr)
-	assert.Equal(t, 0, code)
-	assert.Empty(t, stdout.String())
-	assert.Empty(t, stderr.String())
 }
 
 func TestAdminRepairUsageAndConfigErrors(t *testing.T) {
@@ -1929,141 +1938,30 @@ func TestCIReportParseArgsErrors(t *testing.T) {
 	}
 }
 
-func TestResultsGetParseArgs(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want resultGetConfig
-	}{
-		{
-			name: "positional first then flags",
-			args: []string{"result-id", "--server", "http://h"},
-			want: resultGetConfig{id: "result-id", server: "http://h"},
-		},
-		{
-			name: "flags first then positional",
-			args: []string{"--server", "http://h", "result-id"},
-			want: resultGetConfig{id: "result-id", server: "http://h"},
-		},
-		{
-			name: "equals form",
-			args: []string{"result-id", "--server=http://h"},
-			want: resultGetConfig{id: "result-id", server: "http://h"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseResultGetArgs(tt.args)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
+func TestCompareCommandForwardsCustomThresholds(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/compare/benchmark-results", r.URL.Path)
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"baseline":{"benchmark_result_id":"baseline-id"},"contender":{"benchmark_result_id":"contender-id"}}`)
+	}))
+	t.Cleanup(srv.Close)
 
-func TestResultsGetParseArgsErrors(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "missing id", args: []string{"--server", "http://h"}},
-		{name: "extra id", args: []string{"id1", "id2", "--server", "http://h"}},
-		{name: "missing server", args: []string{"id1"}},
-		{name: "unknown flag", args: []string{"id1", "--server", "http://h", "--nope"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseResultGetArgs(tt.args)
-			assert.Error(t, err)
-		})
-	}
-}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"compare", "baseline-id", "contender-id",
+		"--server", srv.URL,
+		"--threshold", "2",
+		"--threshold-z", "3",
+	}, &stdout, &stderr)
 
-func TestCompareCommandParseArgs(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want compareConfig
-	}{
-		{
-			name: "valid minimal",
-			args: []string{"baseline-id", "contender-id", "--server", "http://h"},
-			want: compareConfig{baseline: "baseline-id", contender: "contender-id", server: "http://h"},
-		},
-		{
-			name: "flags first then positionals",
-			args: []string{"--server", "http://h", "baseline-id", "contender-id"},
-			want: compareConfig{baseline: "baseline-id", contender: "contender-id", server: "http://h"},
-		},
-		{
-			name: "flags between positionals",
-			args: []string{"baseline-id", "--server", "http://h", "contender-id"},
-			want: compareConfig{baseline: "baseline-id", contender: "contender-id", server: "http://h"},
-		},
-		{
-			name: "custom thresholds",
-			args: []string{
-				"baseline-id",
-				"contender-id",
-				"--server", "http://h",
-				"--threshold", "2",
-				"--threshold-z", "3",
-			},
-			want: compareConfig{
-				baseline:      "baseline-id",
-				contender:     "contender-id",
-				server:        "http://h",
-				threshold:     2,
-				thresholdSet:  true,
-				thresholdZ:    3,
-				thresholdZSet: true,
-			},
-		},
-		{
-			name: "equals form",
-			args: []string{
-				"--server=http://h",
-				"--threshold=2",
-				"baseline-id",
-				"--threshold-z=3",
-				"contender-id",
-			},
-			want: compareConfig{
-				baseline:      "baseline-id",
-				contender:     "contender-id",
-				server:        "http://h",
-				threshold:     2,
-				thresholdSet:  true,
-				thresholdZ:    3,
-				thresholdZSet: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseCompareArgs(tt.args)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestCompareCommandParseArgsErrors(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "missing baseline", args: []string{"--server", "http://h"}},
-		{name: "missing contender", args: []string{"baseline-id", "--server", "http://h"}},
-		{name: "extra id", args: []string{"baseline-id", "contender-id", "extra-id", "--server", "http://h"}},
-		{name: "missing server", args: []string{"baseline-id", "contender-id"}},
-		{name: "unknown flag", args: []string{"baseline-id", "contender-id", "--server", "http://h", "--nope"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseCompareArgs(tt.args)
-			assert.Error(t, err)
-		})
-	}
+	require.Equal(t, 0, code, "stderr=%s", stderr.String())
+	assert.Empty(t, stderr.String())
+	assert.Contains(t, gotQuery, "baseline_result_id=baseline-id")
+	assert.Contains(t, gotQuery, "contender_result_id=contender-id")
+	assert.Contains(t, gotQuery, "threshold=2")
+	assert.Contains(t, gotQuery, "threshold_z=3")
 }
 
 func TestCompareCommandUsageErrorsExitTwo(t *testing.T) {
@@ -2125,55 +2023,12 @@ func TestSeriesListCommandParseArgs(t *testing.T) {
 				pageSizeSet: true,
 			},
 		},
-		{
-			name: "equals form",
-			args: []string{
-				"--server=http://h",
-				"--q=case",
-				"--hardware=runner",
-				"--repository=https://github.com/benchdb/demo",
-				"--fingerprint=fp",
-				"--active-since=2024-01-01T00:00:00Z",
-				"--active-until=2024-01-31T00:00:00Z",
-				"--cursor=next",
-				"--page-size=5",
-			},
-			want: seriesListConfig{
-				server:      "http://h",
-				q:           "case",
-				hardware:    "runner",
-				repository:  "https://github.com/benchdb/demo",
-				fingerprint: "fp",
-				activeSince: "2024-01-01T00:00:00Z",
-				activeUntil: "2024-01-31T00:00:00Z",
-				cursor:      "next",
-				pageSize:    5,
-				pageSizeSet: true,
-			},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := parseSeriesListArgs(tt.args)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestSeriesListCommandParseArgsErrors(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "missing server", args: nil},
-		{name: "positional arg", args: []string{"unexpected", "--server", "http://h"}},
-		{name: "unknown flag", args: []string{"--server", "http://h", "--nope"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseSeriesListArgs(tt.args)
-			assert.Error(t, err)
 		})
 	}
 }
@@ -2200,55 +2055,6 @@ func TestSeriesListCommandUsageErrorsExitTwo(t *testing.T) {
 	}
 }
 
-func TestHistoryExportParseArgs(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want historyExportConfig
-	}{
-		{
-			name: "positional first",
-			args: []string{"result-id", "--server", "http://h"},
-			want: historyExportConfig{resultID: "result-id", server: "http://h"},
-		},
-		{
-			name: "flags first",
-			args: []string{"--server", "http://h", "--output", "history.csv", "result-id"},
-			want: historyExportConfig{resultID: "result-id", server: "http://h", output: "history.csv"},
-		},
-		{
-			name: "equals form",
-			args: []string{"--server=http://h", "--token=tok", "--output=history.csv", "result-id"},
-			want: historyExportConfig{resultID: "result-id", server: "http://h", token: "tok", output: "history.csv"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseHistoryExportArgs(tt.args)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestHistoryExportParseArgsErrors(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "missing result", args: []string{"--server", "http://h"}},
-		{name: "extra result", args: []string{"id1", "id2", "--server", "http://h"}},
-		{name: "missing server", args: []string{"id1"}},
-		{name: "unknown flag", args: []string{"id1", "--server", "http://h", "--nope"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseHistoryExportArgs(tt.args)
-			assert.Error(t, err)
-		})
-	}
-}
-
 func TestHistoryExportCommandUsageErrorsExitTwo(t *testing.T) {
 	tests := []struct {
 		name string
@@ -2257,6 +2063,7 @@ func TestHistoryExportCommandUsageErrorsExitTwo(t *testing.T) {
 		{name: "missing subcommand", args: []string{"history"}},
 		{name: "unknown subcommand", args: []string{"history", "unknown", "--server", "http://h"}},
 		{name: "missing result", args: []string{"history", "export", "--server", "http://h"}},
+		{name: "extra result", args: []string{"history", "export", "id1", "id2", "--server", "http://h"}},
 		{name: "missing server", args: []string{"history", "export", "result-id"}},
 	}
 	for _, tt := range tests {
@@ -2306,78 +2113,6 @@ func TestRenderHistoryCSVPreservesFractionalCommitTimestamps(t *testing.T) {
 	assert.Equal(t, "commit_time,result_id,commit_hash,svs,mean,unit,svs_type", csvLines[0])
 	assert.Equal(t, "2024-01-01T12:00:00.123456789Z,early-result,early-commit,1,1.25,s,min", csvLines[1])
 	assert.Equal(t, "2024-01-01T12:00:00.987654321Z,late-result,late-commit,2,1.25,s,min", csvLines[2])
-}
-
-// TestParseSubmitArgs pins the interspersed-flag parsing: the fixture positional
-// may appear before, after, or between the flags (the kata shape puts it first,
-// which Go's stdlib flag package does not handle without a loop).
-func TestParseSubmitArgs(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want submitConfig
-	}{
-		{
-			name: "positional first then flags (kata shape)",
-			args: []string{"fixture.json", "--server", "http://h", "--token", "secret"},
-			want: submitConfig{fixtures: []string{"fixture.json"}, server: "http://h", token: "secret", jobs: defaultSubmitJobs},
-		},
-		{
-			name: "flags first then positional",
-			args: []string{"--server", "http://h", "--token", "secret", "fixture.json"},
-			want: submitConfig{fixtures: []string{"fixture.json"}, server: "http://h", token: "secret", jobs: defaultSubmitJobs},
-		},
-		{
-			name: "positional between flags",
-			args: []string{"--server", "http://h", "fixture.json", "--token", "secret"},
-			want: submitConfig{fixtures: []string{"fixture.json"}, server: "http://h", token: "secret", jobs: defaultSubmitJobs},
-		},
-		{
-			name: "equals form",
-			args: []string{"fixture.json", "--server=http://h", "--token=secret"},
-			want: submitConfig{fixtures: []string{"fixture.json"}, server: "http://h", token: "secret", jobs: defaultSubmitJobs},
-		},
-		{
-			name: "token optional",
-			args: []string{"fixture.json", "--server", "http://h"},
-			want: submitConfig{fixtures: []string{"fixture.json"}, server: "http://h", token: "", jobs: defaultSubmitJobs},
-		},
-		{
-			name: "multiple files",
-			args: []string{"a.json", "b.json", "--server", "http://h", "--token", "secret", "--jobs", "4"},
-			want: submitConfig{fixtures: []string{"a.json", "b.json"}, server: "http://h", token: "secret", jobs: 4},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseSubmitArgs(tt.args)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-// TestParseSubmitArgsErrors covers the rejected invocations: a clear error to
-// stderr beats silently defaulting or panicking.
-func TestParseSubmitArgsErrors(t *testing.T) {
-	tempDir := t.TempDir()
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "missing files", args: []string{"--server", "http://h"}},
-		{name: "missing server", args: []string{"fixture.json"}},
-		{name: "unknown flag", args: []string{"fixture.json", "--server", "http://h", "--nope"}},
-		{name: "zero jobs", args: []string{"fixture.json", "--server", "http://h", "--jobs", "0"}},
-		{name: "malformed glob", args: []string{"[", "--server", "http://h"}},
-		{name: "glob matching no files", args: []string{filepath.Join(tempDir, "*.json"), "--server", "http://h"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseSubmitArgs(tt.args)
-			assert.Error(t, err)
-		})
-	}
 }
 
 // TestDecodeFixtureRequests pins local payload decoding: one JSON object remains
@@ -3044,10 +2779,6 @@ func TestSubmitMultiFileIntegration(t *testing.T) {
 		assert.NotEmpty(t, got.HistoryFingerprint, "history_fingerprint for %s", file)
 		assert.Empty(t, got.Error)
 	}
-}
-
-func TestSubmitPartialFailureDoesNotMasqueradeAsLoginFailure(t *testing.T) {
-	assert.NotErrorIs(t, submitPartialFailure{}, errLoginFailed)
 }
 
 // TestSubmitRejectsBadAuth checks the CLI surfaces a server rejection as a

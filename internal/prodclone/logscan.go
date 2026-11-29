@@ -6,10 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
-
-const maxRetainedLogLine = 4096
 
 var blockedWritePatterns = []string{
 	"permission denied",
@@ -29,7 +26,7 @@ func ScanServerLog(r io.Reader) ([]LogFinding, error) {
 	var findings []LogFinding
 	lineNumber := 0
 	for {
-		_, pattern, ok, err := readLogLine(reader)
+		pattern, ok, err := readLogLine(reader)
 		if errors.Is(err, io.EOF) {
 			return findings, nil
 		}
@@ -73,8 +70,7 @@ func safeBlockedWritePattern(pattern string) string {
 	return ""
 }
 
-func readLogLine(reader *bufio.Reader) (string, string, bool, error) {
-	var retained strings.Builder
+func readLogLine(reader *bufio.Reader) (string, bool, error) {
 	var tail string
 	var pattern string
 	readAny := false
@@ -89,7 +85,6 @@ func readLogLine(reader *bufio.Reader) (string, string, bool, error) {
 					part = part[:len(part)-1]
 				}
 			}
-			appendRetainedLogPart(&retained, part)
 			if pattern == "" {
 				pattern, _ = matchingBlockedWritePattern(tail + string(part))
 			}
@@ -98,31 +93,18 @@ func readLogLine(reader *bufio.Reader) (string, string, bool, error) {
 
 		switch {
 		case err == nil:
-			return retained.String(), pattern, pattern != "", nil
+			return pattern, pattern != "", nil
 		case errors.Is(err, bufio.ErrBufferFull):
 			continue
 		case errors.Is(err, io.EOF):
 			if !readAny {
-				return "", "", false, io.EOF
+				return "", false, io.EOF
 			}
-			return retained.String(), pattern, pattern != "", nil
+			return pattern, pattern != "", nil
 		default:
-			return "", "", false, err
+			return "", false, err
 		}
 	}
-}
-
-func appendRetainedLogPart(retained *strings.Builder, part []byte) {
-	remaining := maxRetainedLogLine - retained.Len()
-	if remaining <= 0 {
-		return
-	}
-
-	text := string(part)
-	if len(text) > remaining {
-		text = truncateLogLineToLimit(text, remaining)
-	}
-	retained.WriteString(text)
 }
 
 func nextPatternTail(tail string, part []byte) string {
@@ -133,19 +115,4 @@ func nextPatternTail(tail string, part []byte) string {
 		return next
 	}
 	return next[len(next)-maxPatternTail:]
-}
-
-func truncateLogLineToLimit(line string, limit int) string {
-	if len(line) <= limit {
-		return line
-	}
-
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(line[cut]) {
-		cut--
-	}
-	if cut == 0 {
-		return line[:limit]
-	}
-	return line[:cut]
 }

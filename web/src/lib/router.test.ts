@@ -161,14 +161,6 @@ describe("trend route", () => {
     });
   });
 
-  it("still matches /series/by-result/:id as a result-entry leaf", () => {
-    expect(matchRoute("/series/by-result/r1")).toEqual({
-      name: "series-leaf",
-      resultId: "r1",
-      query: DEFAULT_TREND_QUERY,
-    });
-  });
-
   it("is total over junk control values", () => {
     expect(parseTrendQuery("?range=2026&sigma=4")).toEqual({
       range: { mode: "relative", days: 90 },

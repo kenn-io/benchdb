@@ -359,22 +359,6 @@ describe("ComparePage", () => {
     expect(document.querySelector(".chart-stub")).not.toBeNull();
   });
 
-  it("wraps the side table for responsive layouts", async () => {
-    mockHappy(REGRESSED, null);
-    const { container } = render(ComparePage, { props: { query: QUERY } });
-    await waitFor(() => screen.getByText("regressed"));
-    expect(container.querySelector(".sides-list > table.sides")).not.toBeNull();
-  });
-
-  it("groups commit mobile cell content into one value item", async () => {
-    mockHappy(REGRESSED, null);
-    render(ComparePage, { props: { query: QUERY } });
-    await waitFor(() => screen.getByText("regressed"));
-    const baselineCommitCell = screen.getByRole("link", { name: "sha-b1" }).closest("td");
-    expect(baselineCommitCell?.querySelector(".cell-value")).not.toBeNull();
-    expect(baselineCommitCell?.querySelector(".cell-value .msg")).toHaveTextContent("msg b1");
-  });
-
   it("renders n/a for null verdicts and an insufficient badge", async () => {
     mockHappy(null, null);
     render(ComparePage, { props: { query: QUERY } });

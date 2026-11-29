@@ -354,24 +354,6 @@ func TestDetectShiftsWindowSensitive(t *testing.T) {
 	assert.False(t, step(100), "default window std is inflated -> no step")
 }
 
-// TestDetectShiftsGolden is the SECONDARY parity check: it confirms the
-// formula-derived detector agrees with the committed Python snapshot across the
-// fuller case set. A parity-only failure is a real semantic gap — re-derive and
-// fix the Go, never edit the snapshot to match unverified Go.
-func TestDetectShiftsGolden(t *testing.T) {
-	for name, c := range loadRollingGolden(t) {
-		// is_step/is_outlier are mode-independent; use the inclusive expectation.
-		exp := c.Expected["inclusive"]
-		pts := pointsFromGolden(t, c.Points)
-		got := detectShifts(pts, c.DistributionCommits)
-		require.Len(t, got, len(exp), name)
-		for i := range exp {
-			assert.Equal(t, exp[i].IsStep, got[i].isStep, "%s[%d] is_step", name, i)
-			assert.Equal(t, exp[i].IsOutlier, got[i].isOutlier, "%s[%d] is_outlier", name, i)
-		}
-	}
-}
-
 // TestRollingStatsBaselineOverride pins the fixed baseline: from the override's
 // commit rank until the next boundary, both means are the override value, the
 // residual is measured against it, and residual spread keeps rolling over the

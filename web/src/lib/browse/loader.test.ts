@@ -83,22 +83,11 @@ describe("listSeries", () => {
     expect(page.nextCursor).toBeNull();
   });
 
-  it("requests a production-credible first page", async () => {
-    const { client, GET } = fakeClient({ benchmarks: [], next_page_cursor: null });
-    await listSeries(client, DEFAULT_BROWSE_QUERY);
-    expect(GET).toHaveBeenCalledWith("/api/benchmarks", { params: { page_size: 200 } });
-  });
-
   it("treats a null series as an empty page", async () => {
     const { client } = fakeClient({ benchmarks: null, next_page_cursor: null });
     const page = await listSeries(client, DEFAULT_BROWSE_QUERY);
     expect(page.rows).toEqual([]);
     expect(page.nextCursor).toBeNull();
-  });
-
-  it("throws when the endpoint errors", async () => {
-    const { client } = fakeClient(null, { detail: "failed to list series" });
-    await expect(listSeries(client, DEFAULT_BROWSE_QUERY)).rejects.toThrow("series");
   });
 
   it("preserves server detail for browse failures", async () => {

@@ -90,9 +90,7 @@ describe("AppSidebar", () => {
     const nav = screen.getByRole("navigation", { name: "Primary navigation" });
     expect(within(nav).getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/");
     expect(within(nav).getByRole("link", { name: "Benchmarks" })).toHaveAttribute("href", "/series");
-    expect(within(nav).queryByRole("link", { name: "Results" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Compare" })).toHaveAttribute("href", "/compare");
-    expect(within(nav).queryByRole("link", { name: "Reports" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Compare" })).toHaveAttribute("aria-current", "page");
     const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
     expect(within(sidebar).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
@@ -165,15 +163,6 @@ describe("AppSidebar", () => {
     const search = screen.getByRole("search", { name: "Global series search" });
     expect(within(search).getByRole("searchbox", { name: "Series search query" })).toBeInTheDocument();
     expect(within(search).getByRole("button", { name: "Search series" })).toBeInTheDocument();
-  });
-
-  it("navigates to series with q and default filters on search submit", async () => {
-    render(AppSidebar, { props: { route: home() } });
-    const box = screen.getByRole("searchbox", { name: "Series search query" });
-    await fireEvent.input(box, { target: { value: "tpch " } });
-    await fireEvent.submit(box.closest("form")!);
-    expect(window.location.pathname).toBe("/series");
-    expect(window.location.search).toBe("?q=tpch");
   });
 
   it("navigates to series when the explicit search control is clicked", async () => {

@@ -109,21 +109,6 @@ func newResultsSubmitCommand(
 	return cmd
 }
 
-// parseSubmitArgs parses the submit flags, which may appear before, after, or
-// interspersed with positional file/glob arguments. One or more expanded files
-// and a non-empty --server are required.
-func parseSubmitArgs(args []string) (submitConfig, error) {
-	var cfg submitConfig
-	cmd := newResultsSubmitCommand(io.Discard, func(_ context.Context, parsed submitConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return submitConfig{}, err
-	}
-	return cfg, nil
-}
-
 func resultsGetCommand(stdout io.Writer) *cobra.Command {
 	return newResultsGetCommand(stdout, runResultGetConfig)
 }
@@ -154,18 +139,6 @@ func newResultsGetCommand(
 	})
 	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
 	return cmd
-}
-
-func parseResultGetArgs(args []string) (resultGetConfig, error) {
-	var cfg resultGetConfig
-	cmd := newResultsGetCommand(io.Discard, func(_ context.Context, parsed resultGetConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return resultGetConfig{}, err
-	}
-	return cfg, nil
 }
 
 func expandSubmitPositionals(cmd *cobra.Command, positionals []string) ([]string, error) {
@@ -388,15 +361,6 @@ func submitBody(
 		ID:                 resp.JSON201.ID,
 		HistoryFingerprint: resp.JSON201.HistoryFingerprint,
 	}, nil
-}
-
-func decodeFixtureRequests(path string) ([]submitRequestBody, error) {
-	var out []submitRequestBody
-	err := streamDecodeFixtureRequests(path, func(body submitRequestBody) error {
-		out = append(out, body)
-		return nil
-	})
-	return out, err
 }
 
 func streamDecodeFixtureRequests(path string, yield func(submitRequestBody) error) error {

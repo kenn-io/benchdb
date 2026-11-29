@@ -71,18 +71,6 @@ func newCompareCommand(
 	return cmd
 }
 
-func parseCompareArgs(args []string) (compareConfig, error) {
-	var cfg compareConfig
-	cmd := newCompareCommand(io.Discard, func(_ context.Context, parsed compareConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return compareConfig{}, err
-	}
-	return cfg, nil
-}
-
 func runCompareConfig(ctx context.Context, cfg compareConfig, stdout io.Writer) error {
 	client, err := newClient(cfg.server)
 	if err != nil {
@@ -145,18 +133,6 @@ func newSeriesListCommand(
 	cmd.Flags().StringVar(&cfg.cursor, "cursor", "", "pagination cursor")
 	cmd.Flags().Int64Var(&cfg.pageSize, "page-size", 0, "page size")
 	return cmd
-}
-
-func parseSeriesListArgs(args []string) (seriesListConfig, error) {
-	var cfg seriesListConfig
-	cmd := newSeriesListCommand(io.Discard, func(_ context.Context, parsed seriesListConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return seriesListConfig{}, err
-	}
-	return cfg, nil
 }
 
 func runSeriesListConfig(ctx context.Context, cfg seriesListConfig, stdout io.Writer) error {

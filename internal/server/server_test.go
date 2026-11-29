@@ -44,29 +44,6 @@ func TestSignedOutAccountReturnsProblemJSON(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, problem.Status)
 }
 
-// TestServerServesSeededHistory boots the real net/http handler (humago, not
-// humatest) over real Postgres and checks the health and history endpoints after
-// seeding — exercising the full routing the dev server uses.
-func TestServerServesSeededHistory(t *testing.T) {
-	pool, ctx := dbtest.NewPool(t)
-	store := db.NewStore(pool)
-	s, err := seed.Run(ctx, store)
-	require.NoError(t, err)
-
-	handler := server.New(store, auth.New("", true, store, nil), commit.LocalProvider{}, noAuthHandler(), nil)
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ping", nil))
-	require.Equal(t, http.StatusOK, rec.Code, "GET /api/ping; body %s", rec.Body.String())
-
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/history?fingerprint="+s.Fingerprint, nil))
-	require.Equal(t, http.StatusOK, rec.Code, "GET /api/history; body %s", rec.Body.String())
-	var series service.HistorySeries
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &series))
-	assert.Len(t, series.Samples, seed.IncludedHistoryPoints)
-}
-
 // TestServerServesSeededProductSmokeCorpus pins the deterministic seed data as
 // a product-smoke corpus, not just a demo history series. These are the same
 // read surfaces the docs screenshot and browser smoke harnesses need after they

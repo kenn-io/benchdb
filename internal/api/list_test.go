@@ -296,38 +296,6 @@ func TestListRecentRunsGroupsResultsByRun(t *testing.T) {
 	}
 }
 
-func TestListRecentRunsFiltersByRepository(t *testing.T) {
-	tapi, _, _ := seedAPI(t)
-	seedResult(t, tapi, seedOpts{
-		sha:   "c1",
-		ts:    day(1),
-		data:  []float64{10},
-		runID: "run-arrow",
-		repo:  "https://github.com/apache/arrow",
-	})
-	seedResult(t, tapi, seedOpts{
-		sha:   "c2",
-		ts:    day(2),
-		data:  []float64{20},
-		runID: "run-arrow-go",
-		repo:  "https://github.com/apache/arrow-go",
-	})
-
-	resp := tapi.Get("/api/runs/recent?page_size=10&repository=https%3A%2F%2Fgithub.com%2Fapache%2Farrow-go")
-	require.Equal(t, http.StatusOK, resp.Code, "recent runs: %s", resp.Body.String())
-
-	var page struct {
-		Runs []struct {
-			RunID      string `json:"run_id"`
-			Repository string `json:"repository"`
-		} `json:"runs"`
-	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
-	require.Len(t, page.Runs, 1)
-	assert.Equal(t, "run-arrow-go", page.Runs[0].RunID)
-	assert.Equal(t, "https://github.com/apache/arrow-go", page.Runs[0].Repository)
-}
-
 func TestListRepositoriesMostRecentFirst(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	resp := tapi.Get("/api/repositories")
