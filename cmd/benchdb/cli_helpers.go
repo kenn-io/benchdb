@@ -55,19 +55,6 @@ func configureCommand(cmd *cobra.Command) *cobra.Command {
 	return cmd
 }
 
-func executeParseCommand(cmd *cobra.Command, args []string) error {
-	cmd.SetArgs(args)
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	if err := cmd.ExecuteContext(context.Background()); err != nil {
-		if isCobraUsageError(err) {
-			return commandUsageError(cmd, "%s", err)
-		}
-		return err
-	}
-	return nil
-}
-
 func resolveBearer(flagToken, server string) (string, error) {
 	token, err := resolveTokenFromSources(flagToken, server)
 	if err != nil {

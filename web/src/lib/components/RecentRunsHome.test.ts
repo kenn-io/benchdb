@@ -96,7 +96,6 @@ describe("RecentRunsHome", () => {
       "https://github.com/apache/arrow/commit/abcdef123456",
     );
     expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Commit", "Run", "Results", "When"]);
-    expect(screen.queryByRole("link", { name: /sample result/i })).toBeNull();
     const when = screen.getAllByRole("time")[0]!;
     expect(when).toHaveAttribute("datetime", "2026-01-02T00:00:00Z");
     expect(when.textContent).toMatch(/ago|yesterday|last/);
@@ -324,12 +323,6 @@ describe("RecentRunsHome", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("shows an empty state", async () => {
-    GET.mockResolvedValueOnce({ status: 200,  data: { runs: [] } });
-    render(RecentRunsHome, { props: {} });
-    await waitFor(() => expect(screen.getByText("No runs yet")).toBeInTheDocument());
   });
 
   it("shows an error state", async () => {

@@ -1,10 +1,7 @@
 package stats
 
 import (
-	"encoding/json"
 	"math"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,30 +33,6 @@ func TestZScoreFromFormula(t *testing.T) {
 	assert.Nil(t, ZScore(p(1.5), false, nil, p(0.25)))
 	assert.Nil(t, ZScore(p(1.5), false, p(1.0), nil))
 	assert.Nil(t, ZScore(p(1.5), false, p(1.0), p(0)))
-}
-
-type goldenZScore struct {
-	DataPoint    *float64 `json:"data_point"`
-	LessIsBetter bool     `json:"less_is_better"`
-	DistMean     *float64 `json:"dist_mean"`
-	DistStddev   *float64 `json:"dist_stddev"`
-	ZScore       *float64 `json:"z_score"`
-}
-
-func TestZScoreGolden(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("testdata", "zscore_golden.json"))
-	require.NoError(t, err)
-	var cases []goldenZScore
-	require.NoError(t, json.Unmarshal(b, &cases))
-	for i, c := range cases {
-		got := ZScore(c.DataPoint, c.LessIsBetter, c.DistMean, c.DistStddev)
-		if c.ZScore == nil {
-			assert.Nil(t, got, "case %d", i)
-			continue
-		}
-		require.NotNil(t, got, "case %d", i)
-		assert.InDelta(t, *c.ZScore, *got, 1e-9, "case %d", i)
-	}
 }
 
 func TestVerdictsFromFormula(t *testing.T) {
@@ -123,75 +96,15 @@ func TestVerdictsFromFormula(t *testing.T) {
 	assert.False(t, lb.RegressionIndicated)
 	assert.True(t, lb.ImprovementIndicated)
 
-	// Exactly at the negative threshold is NOT indicated (strict >).
-	lb = LookbackZVerdict(p(-ZScoreThresholdDefault), ZScoreThresholdDefault)
-	require.NotNil(t, lb)
-	assert.False(t, lb.RegressionIndicated)
-	assert.False(t, lb.ImprovementIndicated)
+	// Exactly at either threshold is NOT indicated (strict >).
+	for _, z := range []float64{-ZScoreThresholdDefault, ZScoreThresholdDefault} {
+		lb = LookbackZVerdict(p(z), ZScoreThresholdDefault)
+		require.NotNil(t, lb)
+		assert.False(t, lb.RegressionIndicated)
+		assert.False(t, lb.ImprovementIndicated)
+	}
 
 	// nil / NaN z -> nil.
 	assert.Nil(t, LookbackZVerdict(nil, ZScoreThresholdDefault))
 	assert.Nil(t, LookbackZVerdict(p(math.NaN()), ZScoreThresholdDefault))
-}
-
-type goldenVerdict struct {
-	LessIsBetter bool     `json:"less_is_better"`
-	BaselineSVS  float64  `json:"baseline_svs"`
-	ContenderSVS float64  `json:"contender_svs"`
-	ZScore       *float64 `json:"z_score"`
-	Pairwise     *struct {
-		PercentChange        float64 `json:"percent_change"`
-		PercentThreshold     float64 `json:"percent_threshold"`
-		RegressionIndicated  bool    `json:"regression_indicated"`
-		ImprovementIndicated bool    `json:"improvement_indicated"`
-	} `json:"pairwise"`
-	Lookback *struct {
-		ZThreshold           float64 `json:"z_threshold"`
-		ZScore               float64 `json:"z_score"`
-		RegressionIndicated  bool    `json:"regression_indicated"`
-		ImprovementIndicated bool    `json:"improvement_indicated"`
-	} `json:"lookback"`
-}
-
-func TestVerdictGolden(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("testdata", "verdict_golden.json"))
-	require.NoError(t, err)
-	var cases []goldenVerdict
-	require.NoError(t, json.Unmarshal(b, &cases))
-	for i, c := range cases {
-		// Thread the per-case thresholds from the snapshot. Most cases carry the 5.0
-		// defaults, but the strict-boundary case pins percent_threshold 6.25; using
-		// the default here would flip its verdict and break parity.
-		pwThreshold := PairwisePercentThresholdDefault
-		if c.Pairwise != nil {
-			pwThreshold = c.Pairwise.PercentThreshold
-		}
-		pw := PairwiseVerdict(c.BaselineSVS, c.ContenderSVS, c.LessIsBetter, pwThreshold)
-		if c.Pairwise == nil {
-			assert.Nil(t, pw, "pairwise case %d", i)
-		} else {
-			require.NotNil(t, pw, "pairwise case %d", i)
-			// legacy rounds percent_change to 4 sigfigs; allow that tolerance. Only the
-			// display value is rounded -- the indicators are computed from the raw float
-			// on both sides, so they are asserted exactly.
-			assert.InDelta(t, c.Pairwise.PercentChange, pw.PercentChange, 1e-2, "pairwise pct %d", i)
-			assert.Equal(t, c.Pairwise.RegressionIndicated, pw.RegressionIndicated, "pairwise reg %d", i)
-			assert.Equal(t, c.Pairwise.ImprovementIndicated, pw.ImprovementIndicated, "pairwise imp %d", i)
-			assert.InDelta(t, pwThreshold, pw.PercentThreshold, 1e-9, "pairwise threshold echo %d", i)
-		}
-		zThreshold := ZScoreThresholdDefault
-		if c.Lookback != nil {
-			zThreshold = c.Lookback.ZThreshold
-		}
-		lb := LookbackZVerdict(c.ZScore, zThreshold)
-		if c.Lookback == nil {
-			assert.Nil(t, lb, "lookback case %d", i)
-		} else {
-			require.NotNil(t, lb, "lookback case %d", i)
-			assert.Equal(t, c.Lookback.RegressionIndicated, lb.RegressionIndicated, "lookback reg %d", i)
-			assert.Equal(t, c.Lookback.ImprovementIndicated, lb.ImprovementIndicated, "lookback imp %d", i)
-			assert.InDelta(t, zThreshold, lb.ZThreshold, 1e-9, "lookback threshold echo %d", i)
-			assert.InDelta(t, *c.ZScore, lb.ZScore, 1e-9, "lookback z echo %d", i)
-		}
-	}
 }

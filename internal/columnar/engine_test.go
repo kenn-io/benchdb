@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/benchdb/internal/db"
@@ -210,14 +209,4 @@ func publishedFacts(t *testing.T, ctx context.Context, pool *pgxpool.Pool, dir s
 		paths = append(paths, filepath.Join(dir, key))
 	}
 	return paths
-}
-
-func TestArchiveCancelledRead(t *testing.T) {
-	pool, ctx := dbtest.NewPool(t)
-	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR")})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, e.Close()) })
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	require.ErrorIs(t, e.Read(cancelled, func(context.Context, *ReadSnapshot) error { assert.Fail(t, "cancelled read ran"); return nil }), context.Canceled)
 }

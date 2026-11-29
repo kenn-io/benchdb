@@ -19,24 +19,19 @@ type adminArchiveRecoverStagingConfig struct {
 	Archive     columnar.Config
 }
 
-var runAdminArchiveRecoverStaging = runAdminArchiveRecoverStagingReal
-
 // recoverStagingConnectTimeout bounds the connection check, so an unreachable
 // or stalled database fails the command instead of hanging it.
 const recoverStagingConnectTimeout = 10 * time.Second
 
 func adminArchiveCommand(stdout io.Writer) *cobra.Command {
 	cmd := groupCommand("archive", "Run managed archive operations.")
-	cmd.AddCommand(newAdminArchiveRecoverStagingCommand(stdout, runAdminArchiveRecoverStagingConfig))
+	cmd.AddCommand(newAdminArchiveRecoverStagingCommand(stdout))
 	cmd.AddCommand(newAdminArchiveAuditCommand(stdout))
 	cmd.AddCommand(newAdminArchiveTransferCommand(stdout))
 	return cmd
 }
 
-func newAdminArchiveRecoverStagingCommand(
-	stdout io.Writer,
-	run func(context.Context, adminArchiveRecoverStagingConfig, io.Writer) error,
-) *cobra.Command {
+func newAdminArchiveRecoverStagingCommand(stdout io.Writer) *cobra.Command {
 	cfg := adminArchiveRecoverStagingConfig{}
 	return configureCommand(&cobra.Command{
 		Use:   "recover-staging",
@@ -64,7 +59,7 @@ func newAdminArchiveRecoverStagingCommand(
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return run(cmd.Context(), cfg, stdout)
+			return runAdminArchiveRecoverStagingConfig(cmd.Context(), cfg, stdout)
 		},
 	})
 }
@@ -72,26 +67,22 @@ func newAdminArchiveRecoverStagingCommand(
 func runAdminArchiveRecoverStagingConfig(
 	ctx context.Context, cfg adminArchiveRecoverStagingConfig, stdout io.Writer,
 ) error {
-	result, err := runAdminArchiveRecoverStaging(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "Staging files removed: %d\nBytes reclaimed: %d\n", result.Files, result.Bytes)
-	return err
-}
-
-func runAdminArchiveRecoverStagingReal(ctx context.Context, cfg adminArchiveRecoverStagingConfig) (columnar.StagingRecovery, error) {
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return columnar.StagingRecovery{}, errors.New("connect database failed")
+		return errors.New("connect database failed")
 	}
 	defer pool.Close()
 	pingCtx, cancel := context.WithTimeout(ctx, recoverStagingConnectTimeout)
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
-		return columnar.StagingRecovery{}, errors.New("connect database failed")
+		return errors.New("connect database failed")
 	}
-	return columnar.RecoverStaging(ctx, pool, cfg.Archive)
+	result, err := columnar.RecoverStaging(ctx, pool, cfg.Archive)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "Staging files removed: %d\nBytes reclaimed: %d\n", result.Files, result.Bytes)
+	return err
 }
 
 // adminArchiveConfig names the database and the archive it is bound to.

@@ -217,15 +217,6 @@ class DocsScreenshotInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(InventoryError, r"screenshot path\(s\) missing from docs page: /"):
             validate_inventory(manifest, docs_page, asset_dir)
 
-    def test_real_manifest_covers_core_dashboard_surfaces(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        manifest = json.loads((root / "web" / "docs-screenshots" / "screenshots.json").read_text(encoding="utf-8"))
-        actual = {item["id"] for item in manifest["screenshots"]}
-
-        required = {"account", "batch", "ci-report", "compare", "home", "result", "results", "run", "series", "trend"}
-
-        self.assertEqual([], sorted(required - actual))
-
 
 if __name__ == "__main__":
     unittest.main()

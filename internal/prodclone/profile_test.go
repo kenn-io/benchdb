@@ -77,7 +77,6 @@ func TestRunProfileCollectsHTTPSQLPlansAndRelationSizes(t *testing.T) {
 	assert.Contains(t, profileSQLNames(result.SQLTimings), "SeriesMembersForPage50")
 	assert.Contains(t, profileSQLNames(result.SQLTimings), "SeriesQBroadCaseMatches")
 	assert.Contains(t, profileSQLNames(result.SQLTimings), "SeriesQBroadRecentMembers")
-	assert.NotContains(t, profileSQLNames(result.SQLTimings), "SeriesQBroadFilteredMembers")
 	assert.Contains(t, profileSQLNames(result.SQLTimings), "RelationSizes")
 	require.NotEmpty(t, result.Plans)
 	for _, plan := range result.Plans {

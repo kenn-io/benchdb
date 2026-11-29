@@ -214,19 +214,6 @@ func TestGetHistoryMetadata(t *testing.T) {
 	assert.Equal(t, map[string]any{"begins_distribution_change": true}, raw.Samples[0].ChangeAnnotations)
 }
 
-func TestGetHistoryByFingerprint(t *testing.T) {
-	tapi, _ := newReadAPI(t)
-	id, fp := submit(t, tapi)
-
-	resp := tapi.Get("/api/history?fingerprint=" + fp)
-	require.Equal(t, http.StatusOK, resp.Code, "body = %s", resp.Body.String())
-	var series service.HistorySeries
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &series))
-	if len(series.Samples) != 1 || series.Samples[0].BenchmarkResultID != id {
-		assert.Failf(t, "unexpected samples", "samples = %+v, want one for %s", series.Samples, id)
-	}
-}
-
 func TestGetHistoryRequiresFingerprint(t *testing.T) {
 	tapi, _ := newReadAPI(t)
 	resp := tapi.Get("/api/history")

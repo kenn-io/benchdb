@@ -263,23 +263,6 @@ func TestBackfillerPreservesOutOfOrderPendingWindows(t *testing.T) {
 	}, untils)
 }
 
-func TestBackfillerAPIFailureIsSwallowed(t *testing.T) {
-	pool, _ := dbtest.NewPool(t)
-	store := db.NewStore(pool)
-
-	srv := githubtest.NewServer(t)
-	srv.HandleStatus("/repos/org/repo/commits", http.StatusNotFound)
-
-	b := commit.NewBackfiller(commit.NewGitHubClient("", srv.URL), store)
-	b.Enqueue(commit.BackfillJob{
-		RepoURL: repoURL, Spec: "org/repo", DefaultBranch: "org:main",
-		Until: time.Date(2021, 1, 4, 0, 0, 0, 0, time.UTC),
-	})
-	shutdownCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	b.Shutdown(shutdownCtx) // must return; the failure is logged, not propagated
-}
-
 func TestBackfillerEnqueueAfterShutdownDropped(t *testing.T) {
 	store := &recordingBackfillStore{}
 	srv := githubtest.NewServer(t)

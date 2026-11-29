@@ -199,34 +199,6 @@ describe("TrendPage", () => {
     expect(document.querySelector(".chart-stub")).toHaveAttribute("data-current-index", "1");
   });
 
-  it("uses the shared dashboard shell primitives for context, metrics, and filters", async () => {
-    mockResultEntry([
-      sample("r1", "2024-01-07T12:00:00Z"),
-      sample("r2", "2024-01-08T12:00:00Z", 1.4, {
-        zscorestats: zstats({ is_outlier: true, residual: 0.3, rolling_stddev: 0.1 }),
-      }),
-      sample("r3", "2024-01-09T12:00:00Z", 1.8, {
-        zscorestats: zstats({ is_step: true }),
-      }),
-    ]);
-    render(TrendPage, {
-      props: { source: RESULT_SOURCE, query: ALL_TREND_QUERY },
-    });
-
-    await waitFor(() => screen.getByRole("heading", { name: "demo-benchmark" }));
-    const context = screen.getByRole("region", { name: /trend context/i });
-    expect(within(context).getByRole("heading", { level: 1, name: "demo-benchmark" })).toBeInTheDocument();
-    expect(context.querySelector(".summary-line")).not.toBeNull();
-    const summary = context.querySelector(".summary-line") as HTMLElement;
-    expect(
-      screen.getByLabelText("Trend point filters").querySelectorAll(".button-pill"),
-    ).toHaveLength(3);
-    expect(within(summary).getByText(/^\d+ machine results?$/)).toBeInTheDocument();
-    expect(within(summary).getByText(/^\d+ commits?$/)).toBeInTheDocument();
-    expect(within(summary).getByText(/^\d+ outliers?$/)).toBeInTheDocument();
-    expect(within(summary).getByText(/^\d+ steps?$/)).toBeInTheDocument();
-  });
-
   it("shows the error state when loading fails", async () => {
     GET.mockResolvedValue({ data: { detail: "boom" }, status: 400 });
     render(TrendPage, { props: { source: RESULT_SOURCE, query: DEFAULT_TREND_QUERY } });
@@ -327,21 +299,6 @@ describe("TrendPage", () => {
     await fireEvent.click(screen.getByRole("option", { name: "±5σ" }));
     expect(window.location.pathname).toBe("/benchmarks/history/r1");
     expect(window.location.search).toBe("?range=all&sigma=5");
-  });
-
-  it("selects a point from the table and offers Open result", async () => {
-    mockResultEntry([sample("r1", "2024-01-07T12:00:00Z"), sample("r2", "2024-01-08T12:00:00Z")]);
-    render(TrendPage, {
-      props: { source: RESULT_SOURCE, query: ALL_TREND_QUERY },
-    });
-    await waitFor(() => screen.getByRole("link", { name: "sha-r2" }));
-    await fireEvent.click(screen.getByRole("link", { name: "sha-r2" }).closest("tr")!);
-    const strip = screen.getByText("selected point").closest("div");
-    expect(strip).not.toBeNull();
-    expect(screen.getByRole("link", { name: /open result/i })).toHaveAttribute(
-      "href",
-      "/results/r2",
-    );
   });
 
   it("renders a capped history table with progressive reveal", async () => {

@@ -11,16 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMapReadErrorStatementTimeoutIsActionable422(t *testing.T) {
-	err := mapReadError(&pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"})
-
-	var statusErr huma.StatusError
-	require.ErrorAs(t, err, &statusErr)
-	assert.Equal(t, http.StatusUnprocessableEntity, statusErr.GetStatus())
-	assert.Contains(t, err.Error(), "read query timed out")
-	assert.NotContains(t, err.Error(), "series")
-}
-
 func TestMapReadErrorWrappedStatementTimeoutIsActionable422(t *testing.T) {
 	err := mapReadError(errors.Join(
 		errors.New("list series"),
@@ -30,6 +20,7 @@ func TestMapReadErrorWrappedStatementTimeoutIsActionable422(t *testing.T) {
 	var statusErr huma.StatusError
 	require.ErrorAs(t, err, &statusErr)
 	assert.Equal(t, http.StatusUnprocessableEntity, statusErr.GetStatus())
+	assert.Contains(t, err.Error(), "read query timed out")
 }
 
 func TestMapReadErrorUserCanceledQueryReturnsOriginalError(t *testing.T) {

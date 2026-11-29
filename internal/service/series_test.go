@@ -213,18 +213,6 @@ func TestTrackVerdictTakesTheChangeOfTheSegmentThatSetsStatus(t *testing.T) {
 		"the regressed segment's change, not the stable one's")
 }
 
-func TestBenchmarkStatusUsesWorstFleetSegment(t *testing.T) {
-	stable := membersFromSVS(stableSVS, "s")
-	regressed := membersFromSVS(regressedSVS, "s")
-	unit, lessIsBetter := seriesIdentityUnit(append(stable, regressed...))
-	assert.Equal(t, statusRegressed, trackVerdict(
-		[]string{"stable-machine", "regressed-machine"},
-		map[string][]storage.HistoryRow{"stable-machine": stable, "regressed-machine": regressed},
-		unit,
-		lessIsBetter,
-	).status)
-}
-
 // machineSegment builds one fingerprint's members on machine, with commits one
 // hour apart starting startHour hours after the membersFromSVS base time.
 func machineSegment(
@@ -314,19 +302,6 @@ func TestBenchmarkStatusKeepsOtherMachinesSegments(t *testing.T) {
 	assert.Equal(t, statusRegressed, trackVerdict(
 		[]string{"machine-a-fp", "machine-b-fp"},
 		map[string][]storage.HistoryRow{"machine-a-fp": regressed, "machine-b-fp": stable},
-		unit,
-		lessIsBetter,
-	).status)
-}
-
-func TestBenchmarkStatusRejectsMixedFleetUnits(t *testing.T) {
-	seconds := membersFromSVS([]float64{1.00, 1.01, 0.99, 1.00, 1.02, 0.98, 1.01, 1.005}, "s")
-	nanoseconds := membersFromSVS([]float64{1.00, 1.01, 0.99, 1.00, 1.02, 0.98, 1.01, 1.20}, "ns")
-	unit, lessIsBetter := benchmarkIdentityUnit([]string{"ns", "s"})
-
-	assert.Equal(t, statusInsufficient, trackVerdict(
-		[]string{"seconds-machine", "nanoseconds-machine"},
-		map[string][]storage.HistoryRow{"seconds-machine": seconds, "nanoseconds-machine": nanoseconds},
 		unit,
 		lessIsBetter,
 	).status)

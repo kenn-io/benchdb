@@ -160,18 +160,6 @@ func newCIReportCommand(
 	return cmd
 }
 
-func parseCIReportArgs(args []string) (ciReportConfig, error) {
-	var cfg ciReportConfig
-	cmd := newCIReportCommand(io.Discard, func(_ context.Context, parsed ciReportConfig, _ io.Writer) error {
-		cfg = parsed
-		return nil
-	})
-	if err := executeParseCommand(cmd, args); err != nil {
-		return ciReportConfig{}, err
-	}
-	return cfg, nil
-}
-
 func runCIReportConfig(ctx context.Context, cfg ciReportConfig, stdout io.Writer) error {
 	bearer, err := resolveBearer(cfg.token, cfg.server)
 	if err != nil {

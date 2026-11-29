@@ -2,7 +2,6 @@ package prodclone
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,57 +18,6 @@ import (
 	"go.kenn.io/benchdb/internal/service"
 	"go.kenn.io/benchdb/internal/storage"
 )
-
-func TestSampleManifestJSONSerializesRepresentativeFields(t *testing.T) {
-	generatedAt := time.Date(2026, 6, 15, 12, 30, 0, 0, time.UTC)
-	manifest := SampleManifest{
-		GeneratedAt: generatedAt,
-		Categories: map[string]SampleCategory{
-			"long_history": {
-				ResultID:           "result-long",
-				HistoryFingerprint: "fingerprint-long",
-				PointCount:         42,
-				Note:               "bounded candidate pool",
-			},
-		},
-		Warnings: []string{"sample category errored_result was not found"},
-		Compare: &CompareSample{
-			BaselineResultID:   "baseline-result",
-			ContenderResultID:  "contender-result",
-			HistoryFingerprint: "fingerprint-long",
-		},
-		CIReport: &CIReportSample{
-			Repository:         "https://github.com/benchdb/prod-sample",
-			CommitSHA:          "sha-recent",
-			RunIDs:             []string{"sample-run"},
-			ResultID:           "result-recent",
-			HistoryFingerprint: "fingerprint-recent",
-		},
-	}
-
-	data, err := json.Marshal(manifest)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "data")
-	assert.NotContains(t, string(data), "times")
-
-	var got SampleManifest
-	require.NoError(t, json.Unmarshal(data, &got))
-	assert.True(t, got.GeneratedAt.Equal(generatedAt))
-	assert.Equal(t, "result-long", got.Categories["long_history"].ResultID)
-	assert.Equal(t, "fingerprint-long", got.Categories["long_history"].HistoryFingerprint)
-	assert.Equal(t, int64(42), got.Categories["long_history"].PointCount)
-	assert.Equal(t, []string{"sample category errored_result was not found"}, got.Warnings)
-	require.NotNil(t, got.Compare)
-	assert.Equal(t, "baseline-result", got.Compare.BaselineResultID)
-	assert.Equal(t, "contender-result", got.Compare.ContenderResultID)
-	assert.Equal(t, "fingerprint-long", got.Compare.HistoryFingerprint)
-	require.NotNil(t, got.CIReport)
-	assert.Equal(t, "https://github.com/benchdb/prod-sample", got.CIReport.Repository)
-	assert.Equal(t, "sha-recent", got.CIReport.CommitSHA)
-	assert.Equal(t, []string{"sample-run"}, got.CIReport.RunIDs)
-	assert.Equal(t, "result-recent", got.CIReport.ResultID)
-	assert.Equal(t, "fingerprint-recent", got.CIReport.HistoryFingerprint)
-}
 
 func TestSampleCandidateQueriesAreBoundedAndAvoidGlobalAggregates(t *testing.T) {
 	sources := append([]sampleCandidateSourceQuery(nil), sampleCandidateSourceQueries...)

@@ -40,15 +40,6 @@ test("saved reports reevaluate without hiding numerical comparisons", async ({ p
   await expect(page).toHaveURL(/evaluation=2/);
   await expect(page.getByText("1 of 2 analyzed", { exact: true })).toBeVisible();
   expect(reevaluations).toBe(1);
-  for (const [name, width, height] of [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
-    await page.setViewportSize({ width, height });
-    if (name === "phone") {
-      const close = page.getByRole("button", { name: "Close navigation", exact: true }).last();
-      await expect(close).toBeHidden();
-    }
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: `../.cache/artifacts/report-reevaluation-${name}.png`, fullPage: true });
-  }
   await page.goto("/ci/report?run_ids=pull&saved=true");
   await expect(page.getByText("0 of 2 analyzed", { exact: true })).toBeVisible();
 });

@@ -19,7 +19,6 @@ LINK_RE = re.compile(r"!?\[[^\]\n]*\]\(([^)\n]+)\)")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 GENERATED_SCREENSHOT_RE = re.compile(r"^assets/screenshots/[A-Za-z0-9_.-]+\.png$")
 DASHBOARD_SCREENSHOT_RE = re.compile(r"^dashboard-[A-Za-z0-9-]+\.png$")
-KNOWN_GENERATED_SCREENSHOTS = frozenset()
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 CUSTOM_ANCHOR_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}[ \t]*$")
 MAKE_TARGET_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -261,19 +260,7 @@ def is_generated_screenshot_target(target: str) -> bool:
     if GENERATED_SCREENSHOT_RE.fullmatch(parsed.path) is None:
         return False
     name = Path(parsed.path).name
-    return DASHBOARD_SCREENSHOT_RE.fullmatch(name) is not None or name in KNOWN_GENERATED_SCREENSHOTS
-
-
-def verify_generated_screenshots(asset_dir: Path) -> int:
-    """Verify each known non-dashboard generated screenshot exists in asset_dir."""
-    missing = sorted(
-        name for name in KNOWN_GENERATED_SCREENSHOTS if not (asset_dir / name).is_file()
-    )
-    if missing:
-        raise DocsLinkError(
-            f"{asset_dir}: missing generated screenshot(s): " + ", ".join(missing)
-        )
-    return len(KNOWN_GENERATED_SCREENSHOTS)
+    return DASHBOARD_SCREENSHOT_RE.fullmatch(name) is not None
 
 
 def split_target(target: str) -> tuple[str, str]:
@@ -342,21 +329,6 @@ def strip_fenced_code(text: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 2 and argv[1] == "--verify-generated-screenshots":
-        if len(argv) != 3:
-            print(
-                "usage: docs_links.py --verify-generated-screenshots <asset-dir>",
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            verified = verify_generated_screenshots(Path(argv[2]))
-        except DocsLinkError as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        print(f"generated screenshots OK ({verified} non-dashboard)")
-        return 0
-
     paths = [Path(arg) for arg in argv[1:]] or [Path("docs/site"), Path("README.md")]
     try:
         count = validate_docs_links(paths)

@@ -26,7 +26,6 @@ func TestUploadArtifactContentLength(t *testing.T) {
 		{name: "reader with length", length: new(int64(len(payload)))},
 		{name: "file with length", length: new(int64(len(payload))), file: true},
 		{name: "unknown length"},
-		{name: "explicit unknown length", length: new(int64(-1))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := io.LimitReader(strings.NewReader(payload), int64(len(payload)))

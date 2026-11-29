@@ -165,31 +165,6 @@ export function windowStartIso(window: BrowseWindow, now: Date): string | null {
   return new Date(now.getTime() - WINDOW_DAYS[window] * 24 * 60 * 60 * 1000).toISOString();
 }
 
-/** sparklinePoints maps values onto an SVG polyline points string inside a
- * width x height box with pad margins; min/max normalized, larger = higher
- * (smaller y). A flat series renders as a midline. */
-export function sparklinePoints(values: number[], width: number, height: number, pad: number): string {
-  if (values.length === 0) {
-    return "";
-  }
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min;
-  const innerW = width - 2 * pad;
-  const innerH = height - 2 * pad;
-  return values
-    .map((v, i) => {
-      const x = values.length === 1 ? width / 2 : pad + (i * innerW) / (values.length - 1);
-      const y = span === 0 ? height / 2 : pad + innerH - ((v - min) / span) * innerH;
-      return `${round2(x)},${round2(y)}`;
-    })
-    .join(" ");
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 export interface BrowseGroup {
   repository: string;
   label: string;
