@@ -262,11 +262,13 @@ func TestReadDeadlineDuringClose(t *testing.T) {
 	require.NoError(t, bounded.Err())
 	select {
 	case err := <-readDone:
+		readDone <- err
 		require.FailNowf(t, "active scanner unwound before rejected read returned", "err=%v", err)
 	default:
 	}
 	select {
 	case err := <-closeDone:
+		closeDone <- err
 		require.FailNowf(t, "Close finished before rejected read returned", "err=%v", err)
 	default:
 	}
