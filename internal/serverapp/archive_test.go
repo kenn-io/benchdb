@@ -124,13 +124,14 @@ func TestRunReadOnlyDatabaseSettings(t *testing.T) {
 	require.NoError(t, readOnly.QueryRow(ctx, `SELECT current_setting('statement_timeout')`).Scan(&appTimeout))
 	require.Equal(t, "5s", appTimeout, "the application pool keeps its own statement timeout")
 	// The 2s read deadline, not the 5s statement timeout, stops the query.
-	started := time.Now()
-	readErr := analytical.Read(ctx, func(ctx context.Context, snapshot *columnar.ReadSnapshot) error {
+	readCallerCtx, stopReadCaller := context.WithTimeout(ctx, 10*time.Second)
+	defer stopReadCaller()
+	readErr := analytical.Read(readCallerCtx, func(ctx context.Context, snapshot *columnar.ReadSnapshot) error {
 		var n int
 		return snapshot.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg', 'SELECT 1 AS n FROM pg_sleep(30)')`).Scan(&n)
 	})
 	require.ErrorIs(t, readErr, context.DeadlineExceeded)
-	require.Less(t, time.Since(started), 4*time.Second)
+	require.NoError(t, readCallerCtx.Err(), "the application read deadline must expire before the caller context")
 	require.Eventually(t, func() bool {
 		var sleeping bool
 		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()

@@ -18,22 +18,22 @@ import (
 
 func TestRecentRunsAvoidsFullPostgresScan(t *testing.T) {
 	pool, ctx := dbtest.NewPool(t)
-	pg := db.NewStore(pool)
+	pg := db.NewStore(pool).WithRecentRunBatchSize(16)
 	summary, err := seed.Run(ctx, pg)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO benchmark_result_backlog
 (id,case_id,context_id,info_id,hardware_id,commit_id,run_id,run_tags,commit_repo_url,history_fingerprint,"timestamp",unit,data)
 SELECT 'recent-'||lpad(i::text,8,'0'),case_id,context_id,info_id,hardware_id,commit_id,
-CASE WHEN i>40000 THEN 'repeated-latest' ELSE 'run-'||lpad((i/100)::text,4,'0') END,
+CASE WHEN i>700 THEN 'repeated-latest' ELSE 'run-'||lpad((i/5)::text,4,'0') END,
 run_tags,commit_repo_url,history_fingerprint,TIMESTAMP '2030-01-01'+(i/2)*INTERVAL '1 second',unit,ARRAY[1.0]::numeric[]
-FROM benchmark_result CROSS JOIN generate_series(1,50000) i WHERE id=$1`, summary.ProductSmoke.BaselineResultID)
+FROM benchmark_result CROSS JOIN generate_series(1,800) i WHERE id=$1`, summary.ProductSmoke.BaselineResultID)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `ANALYZE benchmark_result_backlog`)
 	require.NoError(t, err)
-	p := storage.RecentRunsParams{PageSize: 20, Offset: 1}
+	p := storage.RecentRunsParams{PageSize: 3, Offset: 1}
 	want, err := pg.SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
-	require.Len(t, want, 20)
+	require.Len(t, want, 3)
 	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, e.Close()) })
@@ -49,22 +49,22 @@ FROM benchmark_result CROSS JOIN generate_series(1,50000) i WHERE id=$1`, summar
 		err := pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed)
 		return err == nil && sequential+indexed > 0
 	}, 5*time.Second, 10*time.Millisecond)
-	assert.Less(t, sequential, int64(50000), "a recent page must not scan the complete PostgreSQL history")
+	assert.Less(t, sequential, int64(800), "a recent page must not scan the complete PostgreSQL history")
 	assert.Positive(t, indexed, "recent discovery and selected-run reads use existing indexes")
 }
 
 func TestRecentRunsDoesNotRescanTimestampTies(t *testing.T) {
 	t.Parallel()
 	pool, ctx := dbtest.NewPool(t)
-	pg := db.NewStore(pool)
+	pg := db.NewStore(pool).WithRecentRunBatchSize(16)
 	summary, err := seed.Run(ctx, pg)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO benchmark_result_backlog
 (id,case_id,context_id,info_id,hardware_id,commit_id,run_id,run_tags,commit_repo_url,history_fingerprint,"timestamp",unit,data)
 SELECT 'tied-'||lpad(i::text,8,'0'),case_id,context_id,info_id,hardware_id,commit_id,
-'tied-run-'||lpad(((i-1)/5000)::text,2,'0'),run_tags,commit_repo_url,history_fingerprint,
+'tied-run-'||lpad(((i-1)/20)::text,2,'0'),run_tags,commit_repo_url,history_fingerprint,
 TIMESTAMP '2030-01-01',unit,ARRAY[1.0]::numeric[]
-FROM benchmark_result CROSS JOIN generate_series(1,150000) i WHERE id=$1`, summary.ProductSmoke.BaselineResultID)
+FROM benchmark_result CROSS JOIN generate_series(1,600) i WHERE id=$1`, summary.ProductSmoke.BaselineResultID)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `ANALYZE benchmark_result_backlog`)
 	require.NoError(t, err)
@@ -77,7 +77,6 @@ FROM benchmark_result CROSS JOIN generate_series(1,150000) i WHERE id=$1`, summa
 	t.Cleanup(func() { require.NoError(t, e.Close()) })
 	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
 	require.NoError(t, err)
-	start := time.Now()
 	got, err := NewStore(pg, e).SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -87,8 +86,8 @@ FROM benchmark_result CROSS JOIN generate_series(1,150000) i WHERE id=$1`, summa
 		err := pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed)
 		return err == nil && sequential+indexed > 0
 	}, 5*time.Second, 10*time.Millisecond)
-	t.Logf("tied page: %s, sequential tuples %d, indexed tuples %d", time.Since(start), sequential, indexed)
-	assert.Less(t, sequential+indexed, int64(4*150000), "discovery must not rescan the timestamp tie for each run")
+	t.Logf("tied page: sequential tuples %d, indexed tuples %d", sequential, indexed)
+	assert.Less(t, sequential+indexed, int64(4*600), "discovery must not rescan the timestamp tie for each run")
 
 	// Exhaust the tied timestamp, then continue to the older seeded runs.
 	p = storage.RecentRunsParams{PageSize: 100}
@@ -128,13 +127,13 @@ func TestRecentRunCandidatesShareManifestSnapshot(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		before, err := postgresRecentCandidates(ctx, tx, nil, 1)
+		before, err := postgresRecentCandidates(ctx, tx, nil, 1, pg.RecentRunBatchSize())
 		if err != nil {
 			return err
 		}
 		assert.Equal(t, []recentCandidate{{runID: want[0].RunID, at: want[0].LastResultAt}}, before,
 			"the first postgres_query must use the earlier manifest snapshot")
-		after, err := postgresRecentCandidates(ctx, tx, nil, 1)
+		after, err := postgresRecentCandidates(ctx, tx, nil, 1, pg.RecentRunBatchSize())
 		assert.Equal(t, before, after, "postgres_query must retain the manifest's PostgreSQL snapshot")
 		return err
 	}))

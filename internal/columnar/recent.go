@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/storage"
 )
 
@@ -41,7 +40,7 @@ func (s *Store) recentRunPage(ctx context.Context, p storage.RecentRunsParams) (
 	}
 	limit := int64(p.Offset) + int64(p.PageSize)
 	err = s.pinned(ctx, func(ctx context.Context, q *ReadSnapshot) error {
-		candidates, err := postgresRecentCandidates(ctx, q, p.Repository, limit)
+		candidates, err := postgresRecentCandidates(ctx, q, p.Repository, limit, s.RecentRunBatchSize())
 		if err != nil {
 			return err
 		}
@@ -135,7 +134,7 @@ GROUP BY run_id ORDER BY max(last_result_at) DESC,run_id DESC LIMIT ?`, []any{li
 // Traverse PostgreSQL's existing timestamp indexes until enough distinct runs
 // have been seen. A run may span many batches; no fixed history window applies.
 // The caller's DuckDB transaction pins these reads to its manifest snapshot.
-func postgresRecentCandidates(ctx context.Context, q queryer, repository *string, limit int64) ([]recentCandidate, error) {
+func postgresRecentCandidates(ctx context.Context, q queryer, repository *string, limit int64, batchSize int32) ([]recentCandidate, error) {
 	seen := map[string]bool{}
 	out := []recentCandidate{}
 	appendCandidates := func(rows []recentCandidate) bool {
@@ -160,7 +159,7 @@ func postgresRecentCandidates(ctx context.Context, q queryer, repository *string
 		}
 		// The existing index orders timestamps only. Sorting a huge timestamp
 		// tie by run ID on every batch would repeatedly scan the same facts.
-		query := fmt.Sprintf(`SELECT run_id,"timestamp" FROM benchmark_result_local WHERE %s ORDER BY "timestamp" DESC LIMIT %d`, where, db.RecentRunCandidateBatchSize)
+		query := fmt.Sprintf(`SELECT run_id,"timestamp" FROM benchmark_result_local WHERE %s ORDER BY "timestamp" DESC LIMIT %d`, where, batchSize)
 		rows, err := collectRows(ctx, q, `SELECT * FROM postgres_query('pg',`+literal(query)+`)`, nil, scanRecentCandidate)
 		if err != nil {
 			return nil, err
@@ -170,7 +169,7 @@ func postgresRecentCandidates(ctx context.Context, q queryer, repository *string
 		}
 		boundary := rows[len(rows)-1].at
 		complete := len(rows)
-		if len(rows) == int(db.RecentRunCandidateBatchSize) {
+		if len(rows) == int(batchSize) {
 			for complete > 0 && rows[complete-1].at.Equal(boundary) {
 				complete--
 			}

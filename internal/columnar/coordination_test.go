@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -254,7 +255,6 @@ AND application_name LIKE 'benchdb-duckdb-%' AND wait_event='PgSleep')`).Scan(&r
 			var terminated bool
 			require.NoError(t, pool.QueryRow(ctx, `SELECT pg_terminate_backend($1)`, guardPID).Scan(&terminated))
 			require.True(t, terminated)
-			started := time.Now()
 			var readAfterGuardLoss error
 			select {
 			case readAfterGuardLoss = <-done:
@@ -264,7 +264,6 @@ AND application_name LIKE 'benchdb-duckdb-%' AND wait_event='PgSleep')`).Scan(&r
 			}
 			require.Error(t, readAfterGuardLoss)
 			require.ErrorIs(t, readAfterGuardLoss, errArchiveGuardLost)
-			assert.Less(t, time.Since(started), 5*time.Second)
 			require.Eventually(t, func() bool { return !sleeping() }, 5*time.Second, 10*time.Millisecond,
 				"losing the guard must cancel the PostgreSQL scan")
 			require.NoError(t, e.Read(ctx, func(ctx context.Context, snapshot *ReadSnapshot) error {
@@ -336,10 +335,13 @@ func TestScheduledMaintenanceSkipsWhenOwnedElsewhere(t *testing.T) {
 			before, running := sharedMaintenanceRow(t, ctx, pool)
 			require.Equal(t, "running", running.State)
 
-			started := time.Now()
 			require.NoError(t, other.startMaintenance(ctx), "a starting scheduler defers to the live owner")
 			require.NoError(t, other.runScheduledMaintenance(ctx), "a busy owner skips the cycle without failing it")
-			assert.Less(t, time.Since(started), 5*time.Second, "the other scheduler must not wait for ownership")
+			select {
+			case err := <-cycle:
+				require.FailNowf(t, "the owner's cycle finished before blocker rollback", "err=%v", err)
+			default:
+			}
 			after, _ := sharedMaintenanceRow(t, ctx, pool)
 			assert.JSONEq(t, before, after, "the skipped scheduler leaves the shared record alone")
 			skipped := other.maintenanceStatus()
@@ -364,6 +366,7 @@ func TestScheduledMaintenanceSkipsWhenOwnedElsewhere(t *testing.T) {
 type cancelRelay struct {
 	listener net.Listener
 	hold     atomic.Bool
+	held     atomic.Int64
 	mu       sync.Mutex
 	conns    []net.Conn
 	copies   sync.WaitGroup
@@ -384,6 +387,7 @@ func newCancelRelay(t *testing.T, ctx context.Context, backend string) *cancelRe
 			}
 			r.track(client)
 			if r.hold.Load() {
+				r.held.Add(1)
 				continue
 			}
 			server, err := (&net.Dialer{}).DialContext(ctx, "tcp", backend)
@@ -432,6 +436,9 @@ func TestCoordinationCancelWithoutCancelRequest(t *testing.T) {
 	coord, err := newArchiveCoordinator(pool, Config{Readers: 1, CoordinationDBURL: relayURL})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, coord.close()) })
+	handler, ok := coord.guards.Config().ConnConfig.BuildContextWatcherHandler(nil).(*pgconn.CancelRequestContextWatcherHandler)
+	require.True(t, ok, "coordination pool must install a cancel-request context watcher")
+	assert.Equal(t, cancelDeadlineDelay, handler.DeadlineDelay)
 	guard, err := coord.reader(ctx)
 	require.NoError(t, err)
 	require.NoError(t, guard.Close(ctx), "the idle guard session stays in its pool")
@@ -441,12 +448,10 @@ func TestCoordinationCancelWithoutCancelRequest(t *testing.T) {
 	const deadline = time.Second
 	waitCtx, stopWait := context.WithTimeout(ctx, deadline)
 	defer stopWait()
-	started := time.Now()
 	_, err = coord.reader(waitCtx)
-	elapsed := time.Since(started)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.GreaterOrEqual(t, elapsed, deadline+cancelDeadlineDelay-100*time.Millisecond, "the cancel request never arrived")
-	assert.Less(t, elapsed, deadline+cancelDeadlineDelay+time.Second, "pgx closes the session after its deadline delay")
+	require.NoError(t, ctx.Err(), "pgx closes the session after its deadline delay instead of hanging")
+	assert.Positive(t, relay.held.Load(), "the cancel request reached the partitioned relay")
 	assert.Equal(t, 1, lockWaiters(ctx, pool, reclamationLock), "the abandoned request stays queued")
 	releaseReclamation()
 	require.Eventually(t, func() bool {

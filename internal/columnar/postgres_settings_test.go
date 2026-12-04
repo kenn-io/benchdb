@@ -337,7 +337,7 @@ func TestArchiveConnectionBudget(t *testing.T) {
 			direct, base, ctx := dbtest.NewArchivePool(t, dbtest.ArchivePostgresImage(), mode)
 			ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 			defer cancel()
-			_, err := direct.Exec(ctx, `CREATE TABLE budget_a AS SELECT g AS id, repeat('x', 200) AS pad FROM generate_series(1, 150000) g;
+			_, err := direct.Exec(ctx, `CREATE TABLE budget_a AS SELECT g AS id, repeat('x', 1500) AS pad FROM generate_series(1, 500) g;
 CREATE TABLE budget_b AS SELECT * FROM budget_a; ANALYZE budget_a, budget_b`)
 			require.NoError(t, err)
 			cfg, err := pgxpool.ParseConfig(base)
@@ -353,6 +353,10 @@ CREATE TABLE budget_b AS SELECT * FROM budget_a; ANALYZE budget_a, budget_b`)
 			})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, e.Close()) })
+			for _, handle := range e.handles {
+				_, err := handle.ExecContext(ctx, `SET pg_pages_per_task = 1`)
+				require.NoError(t, err)
+			}
 			require.Equal(t, 2, e.resources.readerThreads, "each reader runs parallel scanners")
 			declaredBudget := int(cfg.MaxConns) + e.connectionBudget()
 

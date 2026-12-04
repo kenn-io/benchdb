@@ -51,8 +51,9 @@ func TestRemoteReadDeadline(t *testing.T) {
 	stall := func(t *testing.T, prefix string, read func(context.Context) error) {
 		gateway.holdKeys(func(key string) bool { return strings.HasPrefix(key, prefix) })
 		done := make(chan error, 1)
-		started := time.Now()
-		go func() { done <- read(t.Context()) }()
+		callerCtx, stopCaller := context.WithTimeout(t.Context(), deadline+slack)
+		defer stopCaller()
+		go func() { done <- read(callerCtx) }()
 		var held string
 		select {
 		case held = <-gateway.held:
@@ -62,7 +63,7 @@ func TestRemoteReadDeadline(t *testing.T) {
 		assert.False(t, reclamationAvailable(t, ctx, r.pool), "the guard is held while the request runs")
 		stalledReadErr := <-done
 		require.ErrorIs(t, stalledReadErr, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), deadline+slack)
+		require.NoError(t, callerCtx.Err(), "the archive read timeout must expire before the caller deadline")
 		assert.True(t, reclamationAvailable(t, ctx, r.pool), "the read released its guard")
 		assert.Eventually(t, func() bool {
 			return slices.Contains(gateway.abandonedKeys(), held)
@@ -78,22 +79,24 @@ func TestRemoteReadDeadline(t *testing.T) {
 
 	// B1's deadline cases hold on a remote archive too.
 	t.Run("duckdb", func(t *testing.T) {
-		started := time.Now()
-		err := store.read(ctx, queryScope{}, func(ctx context.Context, q queryer) error {
+		callerCtx, stopCaller := context.WithTimeout(ctx, deadline+slack)
+		defer stopCaller()
+		err := store.read(callerCtx, queryScope{}, func(ctx context.Context, q queryer) error {
 			var sum float64
 			return q.QueryRowContext(ctx, `SELECT sum(sin(i)) FROM range(1000000000000) t(i)`).Scan(&sum)
 		})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), deadline+slack)
+		require.NoError(t, callerCtx.Err(), "the archive read timeout must expire before the caller deadline")
 	})
 	t.Run("postgres", func(t *testing.T) {
-		started := time.Now()
-		err := store.read(ctx, queryScope{}, func(ctx context.Context, q queryer) error {
+		callerCtx, stopCaller := context.WithTimeout(ctx, deadline+slack)
+		defer stopCaller()
+		err := store.read(callerCtx, queryScope{}, func(ctx context.Context, q queryer) error {
 			var n int
 			return q.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n FROM pg_sleep(30)')`).Scan(&n)
 		})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), deadline+slack)
+		require.NoError(t, callerCtx.Err(), "the archive read timeout must expire before the caller deadline")
 	})
 	ids, err := scopedIDs(ctx, e, queryScope{ResultIDs: []string{fixtures[0].id}}, "id="+literal(fixtures[0].id))
 	require.NoError(t, err)
