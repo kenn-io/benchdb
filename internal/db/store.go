@@ -22,7 +22,8 @@ import (
 // time. The data layer owns ID generation; callers leave the ID
 // fields of the params structs zero.
 type Store struct {
-	q *Queries
+	q                  *Queries
+	recentRunBatchSize int32
 }
 
 const (
@@ -981,7 +982,7 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 	q := s.q.WithTx(tx)
 	var runIDs []string
 	if p.Search == "" && !p.NeedsAttention {
-		runIDs, err = recentRunIDs(ctx, q, p)
+		runIDs, err = recentRunIDs(ctx, q, p, s.RecentRunBatchSize())
 		if err != nil {
 			return nil, err
 		}
@@ -1006,10 +1007,28 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 // RecentRunCandidateBatchSize bounds each discovery read and its scale profile.
 const RecentRunCandidateBatchSize = int32(4096)
 
+// WithRecentRunBatchSize returns a copy of s that reads at most size candidate
+// rows per recent-run discovery batch. Non-positive values keep
+// RecentRunCandidateBatchSize.
+func (s *Store) WithRecentRunBatchSize(size int32) *Store {
+	out := *s
+	out.recentRunBatchSize = size
+	return &out
+}
+
+// RecentRunBatchSize returns the candidate batch size used for recent-run
+// discovery.
+func (s *Store) RecentRunBatchSize() int32 {
+	if s.recentRunBatchSize > 0 {
+		return s.recentRunBatchSize
+	}
+	return RecentRunCandidateBatchSize
+}
+
 // recentRunIDs stops after finding the requested page of distinct runs. Only
 // one set of seen IDs survives between batches, so deep pages use linear space.
-func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams) ([]string, error) {
-	params := SelectRecentRunCandidatesParams{Repository: p.Repository, BatchSize: RecentRunCandidateBatchSize}
+func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams, batchSize int32) ([]string, error) {
+	params := SelectRecentRunCandidatesParams{Repository: p.Repository, BatchSize: batchSize}
 	seen := make(map[string]bool)
 	var ids []string
 	skipped := int32(0)
@@ -1032,7 +1051,7 @@ func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams) (
 				return ids, nil
 			}
 		}
-		if len(rows) < int(RecentRunCandidateBatchSize) {
+		if len(rows) < int(batchSize) {
 			break
 		}
 		last := rows[len(rows)-1]

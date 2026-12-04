@@ -12,7 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/benchdb/internal/api"
+	"go.kenn.io/benchdb/internal/auth"
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/db"
+	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/service"
 )
 
@@ -554,7 +558,12 @@ func TestRecentRunSearchTreatsWildcardsAsLiteralText(t *testing.T) {
 }
 
 func TestRecentRunsDiscoverPastLargeRunsAndTimestampTies(t *testing.T) {
-	tapi, pool, ctx := seedAPI(t)
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool).WithRecentRunBatchSize(4)
+	ingester := service.NewIngester(store, commit.LocalProvider{})
+	_, tapi := humatest.New(t)
+	api.NewHandler(ingester, service.NewReader(store), auth.New(testToken, false, store, nil)).Register(tapi)
+	api.NewReadHandler(service.NewReader(store)).Register(tapi)
 	seed := seedResult(t, tapi, seedOpts{sha: "c3", ts: day(3), data: []float64{10}, runID: "run-z"})
 	seedResult(t, tapi, seedOpts{sha: "c3", ts: day(3), data: []float64{10}, runID: "run-y"})
 	seedResult(t, tapi, seedOpts{sha: "c2", ts: day(2), data: []float64{10}, runID: "run-z"})
@@ -565,9 +574,9 @@ func TestRecentRunsDiscoverPastLargeRunsAndTimestampTies(t *testing.T) {
 		INSERT INTO benchmark_result (id, case_id, context_id, info_id, hardware_id,
 			run_id, "timestamp", run_tags, commit_repo_url, history_fingerprint)
 		SELECT 'bulk-' || n, br.case_id, br.context_id, br.info_id, br.hardware_id,
-			CASE WHEN n <= 10000 THEN 'run-z' ELSE 'run-y' END,
+			CASE WHEN n <= 10 THEN 'run-z' ELSE 'run-y' END,
 			br."timestamp", br.run_tags, br.commit_repo_url, br.history_fingerprint
-		FROM benchmark_result br CROSS JOIN generate_series(1, 20000) n
+		FROM benchmark_result br CROSS JOIN generate_series(1, 20) n
 		WHERE br.id = $1`, seed)
 	require.NoError(t, err)
 	for _, repository := range []string{"", defaultRepo} {
@@ -579,7 +588,7 @@ func TestRecentRunsDiscoverPastLargeRunsAndTimestampTies(t *testing.T) {
 			require.Len(t, page.Runs, 1)
 			assert.Equal(t, id, page.Runs[0].RunID)
 			assert.Equal(t, offset < 2, page.HasMore)
-			assert.Equal(t, []int64{10002, 10001, 1}[offset], page.Runs[0].ResultCount)
+			assert.Equal(t, []int64{12, 11, 1}[offset], page.Runs[0].ResultCount)
 		}
 	}
 }

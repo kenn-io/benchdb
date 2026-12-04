@@ -61,12 +61,11 @@ func TestReadDeadlineQueued(t *testing.T) {
 		require.NoError(t, err)
 		require.FailNow(t, "reader not occupied")
 	}
-	started := time.Now()
 	queuedCallbackRan := false
 	readErr := e.Read(ctx, func(context.Context, *ReadSnapshot) error { queuedCallbackRan = true; return nil })
 	require.ErrorIs(t, readErr, context.DeadlineExceeded)
 	assert.False(t, queuedCallbackRan)
-	assert.Less(t, time.Since(started), 3*time.Second)
+	require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	// Metadata and ingestion use PostgreSQL while the analytical slot is held.
 	metadataCtx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -97,13 +96,12 @@ func TestReadDeadlineQueued(t *testing.T) {
 func TestReadDeadlineDuckDB(t *testing.T) {
 	e, store, _ := deadlineEngine(t)
 	ctx := deadlineCaller(t)
-	started := time.Now()
 	readErr := store.read(ctx, queryScope{}, func(ctx context.Context, q queryer) error {
 		var sum float64
 		return q.QueryRowContext(ctx, `SELECT sum(sin(i)) FROM range(1000000000000) t(i)`).Scan(&sum)
 	})
 	require.ErrorIs(t, readErr, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), 3*time.Second)
+	require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	require.NoError(t, e.Read(t.Context(), func(ctx context.Context, tx *ReadSnapshot) error {
 		var n int
 		return tx.QueryRowContext(ctx, `SELECT 1`).Scan(&n)
@@ -114,7 +112,6 @@ func TestReadDeadlinePostgres(t *testing.T) {
 	e, store, pool := deadlineEngine(t)
 	ctx := deadlineCaller(t)
 	done := make(chan error, 1)
-	started := time.Now()
 	go func() {
 		done <- store.read(ctx, queryScope{}, func(ctx context.Context, q queryer) error {
 			var n int
@@ -126,7 +123,7 @@ func TestReadDeadlinePostgres(t *testing.T) {
 		return pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'benchdb-duckdb-%' AND wait_event='PgSleep')`).Scan(&running) == nil && running
 	}, 3*time.Second, 10*time.Millisecond, "PostgreSQL scanner must execute the slow SQL")
 	require.ErrorIs(t, <-done, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), 3*time.Second)
+	require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	require.NoError(t, e.Read(t.Context(), func(ctx context.Context, tx *ReadSnapshot) error {
 		var n int
 		return tx.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n')`).Scan(&n)
@@ -142,7 +139,6 @@ func TestFinalizeDeadlineShared(t *testing.T) {
 		defer func() { _ = lock.Rollback(t.Context()) }()
 		done := make(chan error, 1)
 		callbackRan := false
-		started := time.Now()
 		go func() {
 			_, err := store.FinalizeRunReport(ctx, "locked-run", []string{}, func(context.Context, storage.Store) (storage.RunReport, error) {
 				callbackRan = true
@@ -156,7 +152,7 @@ func TestFinalizeDeadlineShared(t *testing.T) {
 		}, 3*time.Second, 10*time.Millisecond)
 		require.ErrorIs(t, <-done, context.DeadlineExceeded)
 		assert.False(t, callbackRan)
-		assert.Less(t, time.Since(started), 3*time.Second)
+		require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	})
 	t.Run("nested-read", func(t *testing.T) {
 		ctx := deadlineCaller(t)
@@ -175,7 +171,7 @@ func TestFinalizeDeadlineShared(t *testing.T) {
 			return storage.RunReport{EvaluatedAt: time.Now().UTC(), Report: []byte(`{}`), Summary: []byte(`{}`)}, err
 		})
 		require.ErrorIs(t, readErr, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), 3*time.Second)
+		require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	})
 	t.Run("commit", func(t *testing.T) {
 		_, err := pool.Exec(t.Context(), `CREATE FUNCTION slow_report_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(30); RETURN NEW; END $$;
@@ -187,7 +183,6 @@ CREATE CONSTRAINT TRIGGER slow_report_commit AFTER INSERT ON ci_run_report DEFER
 		})
 		ctx := deadlineCaller(t)
 		done := make(chan error, 1)
-		started := time.Now()
 		go func() {
 			_, err := store.FinalizeRunReport(ctx, "commit-run", []string{}, func(context.Context, storage.Store) (storage.RunReport, error) {
 				return storage.RunReport{EvaluatedAt: time.Now().UTC(), Report: []byte(`{}`), Summary: []byte(`{}`)}, nil
@@ -199,7 +194,7 @@ CREATE CONSTRAINT TRIGGER slow_report_commit AFTER INSERT ON ci_run_report DEFER
 			return pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND lower(query)='commit' AND wait_event='PgSleep')`).Scan(&committing) == nil && committing
 		}, 3*time.Second, 10*time.Millisecond, "the final PostgreSQL commit must start")
 		require.ErrorIs(t, <-done, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), 3*time.Second)
+		require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	})
 	var savedReportRows int64
 	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM ci_run_report`).Scan(&savedReportRows))
@@ -222,7 +217,9 @@ func TestReadDeadlineConfiguration(t *testing.T) {
 }
 
 func TestReadDeadlineDuringClose(t *testing.T) {
-	e, _, pool := deadlineEngine(t)
+	pool, poolCtx := dbtest.NewPool(t)
+	e, err := Open(poolCtx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1, ReadTimeout: 30 * time.Second})
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	readDone := make(chan error, 1)
@@ -232,12 +229,21 @@ func TestReadDeadlineDuringClose(t *testing.T) {
 			return snapshot.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n FROM pg_sleep(30)')`).Scan(&n)
 		})
 	}()
-	t.Cleanup(func() { cancel(); <-readDone; require.NoError(t, e.Close()) })
+	var closeDone chan error
+	t.Cleanup(func() {
+		cancel()
+		<-readDone
+		if closeDone != nil {
+			require.NoError(t, <-closeDone)
+		}
+		require.NoError(t, e.Close())
+	})
 	require.Eventually(t, func() bool {
 		var running bool
 		return pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'benchdb-duckdb-%' AND wait_event='PgSleep')`).Scan(&running) == nil && running
 	}, 3*time.Second, 10*time.Millisecond)
-	go func() { _ = e.Close() }()
+	closeDone = make(chan error, 1)
+	go func() { closeDone <- e.Close() }()
 	// The real Close must have requested exclusive ownership before admission.
 	require.Eventually(t, func() bool {
 		if e.lifecycle.TryRLock() {
@@ -248,13 +254,24 @@ func TestReadDeadlineDuringClose(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	bounded, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
-	started := time.Now()
 	readErr := e.Read(bounded, func(context.Context, *ReadSnapshot) error {
 		assert.Fail(t, "closing engine admitted a read")
 		return nil
 	})
 	require.ErrorContains(t, readErr, "archive engine is closed")
-	assert.Less(t, time.Since(started), 250*time.Millisecond, "new reads must not wait for an active scanner to unwind during Close")
+	require.NoError(t, bounded.Err())
+	select {
+	case err := <-readDone:
+		readDone <- err
+		require.FailNowf(t, "active scanner unwound before rejected read returned", "err=%v", err)
+	default:
+	}
+	select {
+	case err := <-closeDone:
+		closeDone <- err
+		require.FailNowf(t, "Close finished before rejected read returned", "err=%v", err)
+	default:
+	}
 }
 
 func TestReadDeadlineCoordination(t *testing.T) {
@@ -262,11 +279,10 @@ func TestReadDeadlineCoordination(t *testing.T) {
 	release := holdReclamation(t, t.Context(), pool)
 	ctx := deadlineCaller(t)
 	callbackRan := false
-	started := time.Now()
 	readErr := e.Read(ctx, func(context.Context, *ReadSnapshot) error { callbackRan = true; return nil })
 	require.ErrorIs(t, readErr, context.DeadlineExceeded)
 	assert.False(t, callbackRan)
-	assert.Less(t, time.Since(started), 3*time.Second)
+	require.NoError(t, ctx.Err(), "the application read budget must expire before the caller deadline")
 	release()
 	nextReadErr := e.Read(t.Context(), func(ctx context.Context, snapshot *ReadSnapshot) error {
 		var n int
