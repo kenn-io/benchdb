@@ -25,7 +25,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.44.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.44.0
-	go.kenn.io/kit v0.63.1-0.20261204120028-b78c0022f2f4
+	go.kenn.io/kit v0.64.0
 	golang.org/x/oauth2 v0.38.0
 )
 

@@ -337,6 +337,8 @@ go.duckdb.org/libduckdb/windows-amd64 v0.20000.0 h1:/aGtHSsXGmd3orkky7vmX/rMpky4
 go.duckdb.org/libduckdb/windows-amd64 v0.20000.0/go.mod h1:eBhoLryMd4QH8f0EX013x32MHnXEXab0eB4oLnMEBhs=
 go.kenn.io/kit v0.63.1-0.20261204120028-b78c0022f2f4 h1:CMfLSMi/lx8oq7VGxhkvpbnvnBmhKtZVjlWPUJEDOX0=
 go.kenn.io/kit v0.63.1-0.20261204120028-b78c0022f2f4/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
+go.kenn.io/kit v0.64.0 h1:S5Hd2P6LckShCBgb1JPZtNOY9Na8ohjbvQEjqgvbiyM=
+go.kenn.io/kit v0.64.0/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
 go.opencensus.io v0.24.0 h1:y73uSU6J157QMP2kn2r30vwW1A2W2WFwSCGnAVxeaD0=
 go.opencensus.io v0.24.0/go.mod h1:vNK8G9p7aAivkbmorf4v+7Hgx+Zs0yY+0fOtgBfjQKo=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
