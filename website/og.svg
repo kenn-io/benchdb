@@ -1,0 +1,213 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="og-title og-desc">
+  <title id="og-title">BenchDB</title>
+  <desc id="og-desc">Self-hosted benchmark results server and CI regression reporting at benchdb.io.</desc>
+  <defs>
+    <radialGradient id="center-glow" cx="600" cy="220" r="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6d95ff" stop-opacity="0.16" />
+      <stop offset="48%" stop-color="#6d95ff" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#0e131c" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="grid-fade" cx="600" cy="300" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55" />
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <mask id="grid-mask">
+      <rect width="1200" height="630" fill="url(#grid-fade)" />
+    </mask>
+
+    <linearGradient id="chart-edge-fade" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12" />
+      <stop offset="10%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="90%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.12" />
+    </linearGradient>
+    <mask id="chart-mask">
+      <rect width="1200" height="630" fill="url(#chart-edge-fade)" />
+    </mask>
+
+    <linearGradient id="primary-area" x1="0" y1="448" x2="0" y2="615" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6d95ff" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#0e131c" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="secondary-area" x1="0" y1="510" x2="0" y2="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#53d39c" stop-opacity="0.11" />
+      <stop offset="100%" stop-color="#0e131c" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="mark-bg" x1="0" y1="0" x2="0" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#202b3d" />
+      <stop offset="100%" stop-color="#171f2d" />
+    </linearGradient>
+
+    <filter id="mark-shadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#05080f" flood-opacity="0.55" />
+    </filter>
+
+    <pattern id="bg-grid" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#2a374c" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Base canvas -->
+  <rect width="1200" height="630" fill="#0e131c" />
+  <rect width="1200" height="630" fill="url(#bg-grid)" mask="url(#grid-mask)" />
+  <rect width="1200" height="630" fill="url(#center-glow)" />
+
+  <!-- Subtle top accent hairline -->
+  <rect x="0" y="0" width="1200" height="2" fill="#6d95ff" opacity="0.6" />
+
+  <!-- Full-width benchmark trend chart motif (lower band) -->
+  <g mask="url(#chart-mask)">
+    <!-- Horizontal chart rules -->
+    <g stroke="#2a374c" stroke-width="1" opacity="0.45">
+      <line x1="0" y1="454" x2="1200" y2="454" />
+      <line x1="0" y1="506" x2="1200" y2="506" />
+      <line x1="0" y1="558" x2="1200" y2="558" />
+      <line x1="0" y1="610" x2="1200" y2="610" />
+    </g>
+
+    <!-- Rolling +/-2 sigma confidence band -->
+    <path
+      d="M 0 492 L 120 494 L 240 491 L 360 493 L 480 496 L 600 494 L 720 460 L 840 464 L 960 470 L 1080 468 L 1200 470
+         L 1200 508 L 1080 506 L 960 510 L 840 508 L 720 508 L 600 522 L 480 524 L 360 521 L 240 519 L 120 522 L 0 520 Z"
+      fill="#6d95ff"
+      opacity="0.1"
+    />
+
+    <!-- Dashed rolling mean baseline -->
+    <path
+      d="M 0 506 L 120 508 L 240 505 L 360 507 L 480 510 L 600 508 L 720 484 L 840 486 L 960 490 L 1080 487 L 1200 489"
+      fill="none"
+      stroke="#6d95ff"
+      stroke-width="1.5"
+      stroke-dasharray="6 6"
+      opacity="0.5"
+    />
+
+    <!-- Area fills beneath both series -->
+    <path
+      d="M 0 509 L 120 505 L 240 508 L 360 503 L 480 511 L 600 507 L 720 464 L 840 480 L 960 486 L 1080 482 L 1200 485 L 1200 630 L 0 630 Z"
+      fill="url(#primary-area)"
+    />
+    <path
+      d="M 0 566 L 120 563 L 240 568 L 360 561 L 480 565 L 600 560 L 720 554 L 840 558 L 960 552 L 1080 556 L 1200 553 L 1200 630 L 0 630 Z"
+      fill="url(#secondary-area)"
+    />
+
+    <!-- Regression / step-change vertical indicator -->
+    <line x1="720" y1="438" x2="720" y2="610" stroke="#ff786a" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45" />
+
+    <!-- Secondary machine series (green) -->
+    <polyline
+      points="0,566 120,563 240,568 360,561 480,565 600,560 720,554 840,558 960,552 1080,556 1200,553"
+      fill="none"
+      stroke="#53d39c"
+      stroke-width="2.2"
+      stroke-linejoin="round"
+      opacity="0.82"
+    />
+
+    <!-- Primary machine series (blue-bright) -->
+    <polyline
+      points="0,509 120,505 240,508 360,503 480,511 600,507 720,464 840,480 960,486 1080,482 1200,485"
+      fill="none"
+      stroke="#93afff"
+      stroke-width="2.6"
+      stroke-linejoin="round"
+    />
+
+    <!-- Secondary series commit nodes -->
+    <g fill="#0e131c" stroke="#53d39c" stroke-width="2" opacity="0.85">
+      <circle cx="120" cy="563" r="3.5" />
+      <circle cx="240" cy="568" r="3.5" />
+      <circle cx="360" cy="561" r="3.5" />
+      <circle cx="480" cy="565" r="3.5" />
+      <circle cx="600" cy="560" r="3.5" />
+      <circle cx="720" cy="554" r="3.5" />
+      <circle cx="840" cy="558" r="3.5" />
+      <circle cx="960" cy="552" r="3.5" />
+      <circle cx="1080" cy="556" r="3.5" />
+    </g>
+
+    <!-- Primary series commit nodes -->
+    <g fill="#0e131c" stroke="#93afff" stroke-width="2.2">
+      <circle cx="120" cy="505" r="4" />
+      <circle cx="240" cy="508" r="4" />
+      <circle cx="360" cy="503" r="4" />
+      <circle cx="480" cy="511" r="4" />
+      <circle cx="600" cy="507" r="4" />
+      <circle cx="840" cy="480" r="4" />
+      <circle cx="960" cy="486" r="4" />
+      <circle cx="1080" cy="482" r="4" />
+    </g>
+
+    <!-- Highlighted regression node -->
+    <circle cx="720" cy="464" r="15" fill="#ff786a" opacity="0.2" />
+    <circle cx="720" cy="464" r="6" fill="#ff786a" stroke="#0e131c" stroke-width="2" />
+  </g>
+
+  <!-- Central 630x630 safe square lockup (x = 285..915, center x = 600) -->
+  <g>
+    <!-- BenchDB brand mark (favicon.svg glyph optically centered in 96x96 tile) -->
+    <g transform="translate(552, 64)" filter="url(#mark-shadow)">
+      <rect width="96" height="96" rx="22.5" fill="url(#mark-bg)" stroke="#34445d" stroke-width="1.5" />
+      <g transform="scale(1.5) translate(0, -4)">
+        <path fill="#f6f8fc" d="M14 13h19c10 0 16 4 16 12 0 5-2 8-7 10 6 1 9 5 9 11 0 9-6 13-17 13H14V13Zm13 10v8h6c3 0 5-1 5-4s-2-4-5-4h-6Zm0 17v9h7c4 0 6-2 6-5s-2-4-6-4h-7Z" />
+        <path fill="#6d95ff" d="M14 13h7v46h-7z" />
+      </g>
+    </g>
+
+    <!-- Wordmark -->
+    <text
+      x="600"
+      y="248"
+      text-anchor="middle"
+      fill="#f5f7fb"
+      font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+      font-size="78"
+      font-weight="800"
+      letter-spacing="-2.6"
+    >BenchDB</text>
+
+    <!-- Subtitle (two balanced lines well inside x = 285..915) -->
+    <text
+      x="600"
+      y="301"
+      text-anchor="middle"
+      fill="#c8d0de"
+      font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+      font-size="27"
+      font-weight="500"
+      letter-spacing="-0.3"
+    >Self-hosted benchmark results</text>
+    <text
+      x="600"
+      y="338"
+      text-anchor="middle"
+      fill="#c8d0de"
+      font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+      font-size="27"
+      font-weight="500"
+      letter-spacing="-0.3"
+    >and CI regression reports</text>
+
+    <!-- Domain pill -->
+    <g transform="translate(521, 370)">
+      <rect width="158" height="34" rx="17" fill="#141b27" stroke="#2a374c" stroke-width="1.2" />
+      <circle cx="26" cy="17" r="4" fill="#53d39c" />
+      <text
+        x="41"
+        y="22.5"
+        text-anchor="start"
+        fill="#93afff"
+        font-family="'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace"
+        font-size="15.5"
+        font-weight="600"
+        letter-spacing="0.2"
+      >benchdb.io</text>
+    </g>
+  </g>
+</svg>
