@@ -57,9 +57,7 @@ a { color: inherit; text-decoration: none; }
 
 .header-inner { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 750; letter-spacing: -0.02em; }
-.brand svg { width: 34px; height: 34px; }
-.brand svg rect { fill: #1b2433; stroke: #34445d; }
-.brand svg path { fill: #f6f8fc; transform: scale(.82); transform-origin: center; }
+.brand svg { flex: 0 0 auto; width: 34px; height: 34px; }
 .site-nav { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; font-weight: 650; }
 .site-nav a { padding: 8px 12px; border-radius: 8px; transition: .15s ease; }
 .site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--text); background: var(--panel); }
@@ -73,6 +71,12 @@ a { color: inherit; text-decoration: none; }
 .social-icon { display: inline-flex; color: var(--muted); }
 .site-nav .social-icon { padding: 6px; }
 .site-nav .repo-link:hover .repo-facts { color: var(--muted); }
+/* Guide and Docs move into this menu only where they do not fit beside the logo. */
+.nav-menu { display: none; position: relative; }
+.nav-menu summary { display: flex; padding: 6px; border-radius: 8px; color: var(--muted); list-style: none; cursor: pointer; }
+.nav-menu summary::-webkit-details-marker { display: none; }
+.nav-menu summary:hover, .nav-menu[open] summary { color: var(--text); background: var(--panel); }
+.nav-menu-panel { position: absolute; top: calc(100% + 12px); right: 0; display: flex; flex-direction: column; min-width: 160px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); }
 
 .hero {
   position: relative;
@@ -188,7 +192,14 @@ h3 { margin-bottom: 10px; font-size: 20px; line-height: 1.25; letter-spacing: -.
   .final-panel { align-items: flex-start; flex-direction: column; padding: 34px 28px; }.final-panel .button-row { width: 100%; }.final-panel .button { flex: 1; }
   .footer-inner { grid-template-columns: 1fr; }.footer-inner nav { flex-wrap: wrap; }.footer-inner p { grid-column: auto; }
   .guide-hero { padding: 76px 0 56px; }.guide-hero h1 { font-size: 46px; }.guide-index { position: relative; grid-template-columns: repeat(3, 1fr); }.guide-index a:nth-child(-n+3) { border-bottom: 1px solid var(--line); }
-  .guide-steps > li { padding: 80px 0; }.step-grid { grid-template-columns: 1fr; gap: 8px; }.step-grid p:not(.eyebrow) { font-size: 16px; }.guide-number { margin-bottom: 14px; }.operator-grid { grid-template-columns: 1fr; }
+  .guide-steps > li { padding: 80px 0; }.step-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }.step-grid p:not(.eyebrow) { font-size: 16px; }.guide-number { margin-bottom: 14px; }.operator-grid { grid-template-columns: 1fr; }
+}
+
+/* The logo, Guide, Docs, and both icon links need 347px in one row. Below 360px
+   the text links fold into the menu, leaving room for wider fallback fonts. */
+@media (max-width: 359px) {
+  .site-nav > .nav-link { display: none; }
+  .nav-menu { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {
