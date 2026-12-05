@@ -45,6 +45,9 @@ nav = [
 [project.theme]
 # The docs fonts are self-hosted and embedded by the site build; see docs/site/stylesheets/extra.css.
 font = false
+# The BenchDB mark is website/favicon.svg, which the site build publishes at the site root.
+logo = "/favicon.svg"
+favicon = "/favicon.svg"
 features = [
   "navigation.instant",
   "navigation.instant.progress",
@@ -53,6 +56,10 @@ features = [
   "navigation.sections",
   "content.code.copy",
 ]
+
+[project.extra]
+# The docs logo links to the benchdb.io home page, like the logo on the product pages.
+homepage = "/"
 
 [[project.theme.palette]]
 scheme = "slate"

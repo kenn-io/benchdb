@@ -54,6 +54,18 @@
   font-weight: 800;
 }
 
+/* The theme hides the header logo below its desktop layout. Keep the BenchDB
+   mark visible on narrow screens, after the navigation menu button. */
+@media screen and (max-width: 76.234375em) {
+  .md-header__button.md-logo {
+    display: inline-block;
+  }
+
+  .md-header__inner > label[for="__drawer"] {
+    order: -1;
+  }
+}
+
 .md-typeset h1,
 .md-typeset h2 {
   letter-spacing: -0.025em;
