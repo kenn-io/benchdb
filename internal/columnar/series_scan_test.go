@@ -113,6 +113,22 @@ func archiveResults(t *testing.T, ctx context.Context, pool *pgxpool.Pool, updat
 	return cfg
 }
 
+// quiescePostgresBackends closes pooled connections and waits until only the
+// caller's backend remains on the test database. Each exiting PostgreSQL
+// backend flushes its pending pg_stat_user_tables counters before leaving
+// pg_stat_activity, so calling this before pg_stat_reset keeps earlier scans
+// out of later counts, and calling it after closing readers publishes every
+// reader's counters.
+func quiescePostgresBackends(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	pool.Reset()
+	require.Eventually(t, func() bool {
+		var others int
+		err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND datname=current_database() AND pid<>pg_backend_pid()`).Scan(&others)
+		return err == nil && others == 0
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 // measureDimensionReads opens an engine with cfg, runs reads against it, and
 // returns the PostgreSQL rows each dimension table served and how often the
 // archive commit table was scanned. A backend publishes its table counters
@@ -121,22 +137,14 @@ func archiveResults(t *testing.T, ctx context.Context, pool *pgxpool.Pool, updat
 // engine's own startup, are counted.
 func measureDimensionReads(t *testing.T, ctx context.Context, pool *pgxpool.Pool, cfg Config, reads func(*Engine)) map[string]int64 {
 	t.Helper()
-	quiesce := func() {
-		pool.Reset()
-		require.Eventually(t, func() bool {
-			var others int
-			err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND datname=current_database() AND pid<>pg_backend_pid()`).Scan(&others)
-			return err == nil && others == 0
-		}, 10*time.Second, 10*time.Millisecond)
-	}
-	quiesce()
+	quiescePostgresBackends(t, ctx, pool)
 	_, err := pool.Exec(ctx, `SELECT pg_stat_reset()`)
 	require.NoError(t, err)
 	e, err := Open(ctx, pool, cfg)
 	require.NoError(t, err)
 	reads(e)
 	require.NoError(t, e.Close())
-	quiesce()
+	quiescePostgresBackends(t, ctx, pool)
 	out := map[string]int64{}
 	for _, table := range []string{"info", "commit", "archive_file_commit"} {
 		var tuples, scans int64

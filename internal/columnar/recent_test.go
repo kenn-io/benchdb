@@ -34,21 +34,20 @@ FROM benchmark_result CROSS JOIN generate_series(1,800) i WHERE id=$1`, summary.
 	want, err := pg.SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
 	require.Len(t, want, 3)
+	quiescePostgresBackends(t, ctx, pool)
+	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
+	require.NoError(t, err)
 	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, e.Close()) })
-	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
-	require.NoError(t, err)
 	got, err := NewStore(pg, e).SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	// Closing the extension backends publishes their PostgreSQL scan counters.
+	// Closing the extension and pooled backends publishes their PostgreSQL scan counters.
 	require.NoError(t, e.Close())
+	quiescePostgresBackends(t, ctx, pool)
 	var sequential, indexed int64
-	require.Eventually(t, func() bool {
-		err := pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed)
-		return err == nil && sequential+indexed > 0
-	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed))
 	assert.Less(t, sequential, int64(800), "a recent page must not scan the complete PostgreSQL history")
 	assert.Positive(t, indexed, "recent discovery and selected-run reads use existing indexes")
 }
@@ -72,21 +71,21 @@ FROM benchmark_result CROSS JOIN generate_series(1,600) i WHERE id=$1`, summary.
 	want, err := pg.SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
 	require.Len(t, want, 20)
+	quiescePostgresBackends(t, ctx, pool)
+	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
+	require.NoError(t, err)
 	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, e.Close()) })
-	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
-	require.NoError(t, err)
 	got, err := NewStore(pg, e).SelectRecentRuns(ctx, p)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	require.NoError(t, e.Close())
+	quiescePostgresBackends(t, ctx, pool)
 	var sequential, indexed int64
-	require.Eventually(t, func() bool {
-		err := pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed)
-		return err == nil && sequential+indexed > 0
-	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, pool.QueryRow(ctx, `SELECT seq_tup_read,idx_tup_fetch FROM pg_stat_user_tables WHERE relname='benchmark_result_backlog'`).Scan(&sequential, &indexed))
 	t.Logf("tied page: sequential tuples %d, indexed tuples %d", sequential, indexed)
+	require.Positive(t, sequential+indexed, "recent discovery and selected-run reads must be counted")
 	assert.Less(t, sequential+indexed, int64(4*600), "discovery must not rescan the timestamp tie for each run")
 
 	// Exhaust the tied timestamp, then continue to the older seeded runs.
