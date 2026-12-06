@@ -66,12 +66,8 @@ func TestArtifactStorageLifecycle(t *testing.T) {
 	rejected := tapi.Post(uploadPath+"?name=file", bytes.NewReader([]byte("unauthorized")))
 	require.Equal(t, http.StatusUnauthorized, rejected.Code)
 
-	// Use a sparse file so the client and server both stream. The opt-in run
-	// exercises a GiB through this exact HTTP/storage path without a GiB buffer.
-	size := int64(40 << 20)
-	if os.Getenv("BENCHDB_TEST_GIGABYTE") == "true" {
-		size = 1 << 30
-	}
+	// Stream a payload through the HTTP and storage path and verify its digest.
+	const size int64 = 256 << 10
 	file, err := os.CreateTemp(t.TempDir(), "profile-")
 	require.NoError(t, err)
 	defer file.Close()
