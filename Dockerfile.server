@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS web-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS web-build
 
 WORKDIR /src/web
 COPY web/package.json web/bun.lock ./
