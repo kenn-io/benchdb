@@ -250,10 +250,13 @@ func outlastInheritedTimeouts(t *testing.T, ctx context.Context, e *Engine, dire
 	t.Helper()
 	const hold = time.Second
 	releaseReclamation := holdReclamation(t, ctx, direct)
-	time.AfterFunc(hold, releaseReclamation)
-	started := time.Now()
+	var releasing atomic.Bool
+	time.AfterFunc(hold, func() {
+		releasing.Store(true)
+		releaseReclamation()
+	})
 	require.NoError(t, e.Read(ctx, func(ctx context.Context, snapshot *ReadSnapshot) error {
-		assert.GreaterOrEqual(t, time.Since(started), hold, "the guard waited for the shared lock")
+		assert.True(t, releasing.Load(), "the guard waited for the shared lock to be released")
 		var n int
 		if err := snapshot.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n FROM pg_sleep(1)')`).Scan(&n); err != nil {
 			return fmt.Errorf("long DuckDB statement: %w", err)
@@ -287,42 +290,49 @@ func outlastInheritedTimeouts(t *testing.T, ctx context.Context, e *Engine, dire
 // shows that the caller's deadline stops each one on the server.
 func cancelByApplicationDeadline(t *testing.T, ctx context.Context, e *Engine, direct *pgxpool.Pool) {
 	t.Helper()
-	// A call that returns within this bound was canceled on the server, not
-	// stopped by pgx closing its connection or by the statement finishing.
+	// Keep blockers held until each call completes. The watchdog catches a
+	// call that ignores cancellation; server-state checks below verify cleanup.
 	const deadline, prompt = time.Second, 3 * time.Second
-	var started time.Time
-	bounded := func() (context.Context, context.CancelFunc) {
-		started = time.Now()
-		return context.WithTimeout(ctx, deadline)
+	bounded := func(operation func(context.Context) error) error {
+		callCtx, cancel := context.WithTimeout(ctx, deadline)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- operation(callCtx) }()
+		timer := time.NewTimer(prompt)
+		defer timer.Stop()
+		select {
+		case err := <-done:
+			return err
+		case <-timer.C:
+			require.FailNow(t, "the operation did not complete after cancellation")
+			return nil
+		}
 	}
 
 	releaseReclamation := holdReclamation(t, ctx, direct)
-	readCtx, cancelRead := bounded()
-	err := e.Read(readCtx, func(context.Context, *ReadSnapshot) error { return errors.New("the read entered past cleanup") })
-	cancelRead()
+	err := bounded(func(ctx context.Context) error {
+		return e.Read(ctx, func(context.Context, *ReadSnapshot) error { return errors.New("the read entered past cleanup") })
+	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), prompt, "the guard's lock wait was canceled")
 	require.Eventually(t, func() bool { return lockWaiters(ctx, direct, reclamationLock) == 0 },
 		5*time.Second, 10*time.Millisecond, "the canceled guard leaves the lock queue")
 	releaseReclamation()
 
-	readCtx, cancelRead = bounded()
-	err = e.Read(readCtx, func(ctx context.Context, snapshot *ReadSnapshot) error {
-		var n int
-		return snapshot.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n FROM pg_sleep(30)')`).Scan(&n)
+	err = bounded(func(ctx context.Context) error {
+		return e.Read(ctx, func(ctx context.Context, snapshot *ReadSnapshot) error {
+			var n int
+			return snapshot.QueryRowContext(ctx, `SELECT n FROM postgres_query('pg','SELECT 1 AS n FROM pg_sleep(30)')`).Scan(&n)
+		})
 	})
-	cancelRead()
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), prompt, "DuckDB's PostgreSQL statement was canceled")
 	require.Eventually(t, func() bool { return !duckdbSleeping(ctx, direct) }, 5*time.Second, 10*time.Millisecond,
 		"the deadline cancels DuckDB's PostgreSQL statement")
 
 	releaseOwner := holdSessionLock(t, ctx, direct, ownerLock)
-	ownerCtx, cancelOwner := bounded()
-	err = e.withBuilder(ownerCtx, func(*maintenanceOwner) error { return errors.New("a second owner entered") })
-	cancelOwner()
+	err = bounded(func(ctx context.Context) error {
+		return e.withBuilder(ctx, func(*maintenanceOwner) error { return errors.New("a second owner entered") })
+	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), prompt, "the owner's lock wait was canceled")
 	require.Eventually(t, func() bool { return lockWaiters(ctx, direct, ownerLock) == 0 },
 		5*time.Second, 10*time.Millisecond, "the canceled owner leaves the lock queue")
 	releaseOwner()
