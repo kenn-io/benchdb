@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Grafana verdict table
+description: Display BenchDB benchmark verdicts in a Grafana dashboard.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Grafana verdict table
 
 This page shows how to view BenchDB's benchmark statuses in Grafana. One

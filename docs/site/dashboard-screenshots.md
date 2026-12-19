@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Dashboard screenshots
+description: View dashboard screenshots and learn how contributors capture and check them.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Dashboard screenshots
 
 This page shows the main dashboard pages at desktop and phone sizes. It also

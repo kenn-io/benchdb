@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Concepts
+description: Understand the records BenchDB stores and the statuses it reports.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Concepts
 
 This page defines the records BenchDB stores and the statuses it reports. Read

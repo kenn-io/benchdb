@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Contributing
+description: Develop and contribute changes using the fork workflow and local checks.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Contributing
 
 This page is for anyone changing BenchDB's code or documentation. It covers

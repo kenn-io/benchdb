@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Browsing and comparing
+description: Use the dashboard to find benchmarks, inspect results, and compare runs.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Browsing and comparing
 
 This page describes the BenchDB dashboard, page by page. Use it to find a

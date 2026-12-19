@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Alerting
+description: Configure scheduled alert rules and evaluate and deliver their events.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Alerting
 
 This page explains BenchDB's scheduled alerts. It covers alert rules, how

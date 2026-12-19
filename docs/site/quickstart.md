@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Quickstart
+description: Build the CLI and submit a first result to a BenchDB server.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+---
 # Quickstart
 
 This page takes you from a source checkout to one result stored in BenchDB. You
