@@ -2430,6 +2430,104 @@ components:
         - prefix
         - created_at
       type: object
+    TrackChoice:
+      additionalProperties: false
+      properties:
+        machine:
+          type: string
+        name:
+          type: string
+        repository:
+          type: string
+        tags:
+          additionalProperties: true
+          type: object
+        track:
+          type: string
+      required:
+        - track
+        - name
+        - repository
+        - tags
+        - machine
+      type: object
+    TrackHistoryOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/schemas/TrackHistoryOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        next_page_cursor:
+          nullable: true
+          type: string
+        points:
+          items:
+            $ref: "#/components/schemas/TrackPoint"
+          nullable: true
+          type: array
+        units:
+          items:
+            type: string
+          nullable: true
+          type: array
+      required:
+        - next_page_cursor
+        - units
+        - points
+      type: object
+    TrackPoint:
+      additionalProperties: false
+      properties:
+        commit_timestamp:
+          format: date-time
+          type: string
+        context:
+          additionalProperties: true
+          type: object
+        history_fingerprint:
+          type: string
+        result_id:
+          type: string
+        run_id:
+          type: string
+        unit:
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - commit_timestamp
+        - result_id
+        - unit
+        - value
+        - run_id
+        - history_fingerprint
+        - context
+      type: object
+    TracksOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/schemas/TracksOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        next_page_cursor:
+          nullable: true
+          type: string
+        tracks:
+          items:
+            $ref: "#/components/schemas/TrackChoice"
+          nullable: true
+          type: array
+      required:
+        - tracks
+        - next_page_cursor
+      type: object
     UpdateResultInputBody:
       additionalProperties: false
       properties:
@@ -2846,6 +2944,80 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Log out
+  /api/benchmark-points:
+    get:
+      operationId: get-track-history
+      parameters:
+        - description: Opaque key from /api/benchmark-tracks.
+          explode: false
+          in: query
+          name: track
+          required: true
+          schema:
+            description: Opaque key from /api/benchmark-tracks.
+            type: string
+        - description: Filter by repository URL.
+          explode: false
+          in: query
+          name: repository
+          schema:
+            description: Filter by repository URL.
+            type: string
+        - description: Inclusive lower commit time, RFC3339.
+          explode: false
+          in: query
+          name: since
+          required: true
+          schema:
+            description: Inclusive lower commit time, RFC3339.
+            type: string
+        - description: Inclusive upper commit time, at most 31 days after since.
+          explode: false
+          in: query
+          name: until
+          required: true
+          schema:
+            description: Inclusive upper commit time, at most 31 days after since.
+            type: string
+        - description: Omit to discover units. Set to page through measurements.
+          explode: false
+          in: query
+          name: unit
+          schema:
+            description: Omit to discover units. Set to page through measurements.
+            type: string
+        - description: Next points cursor for these exact filters.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Next points cursor for these exact filters.
+            type: string
+        - description: Members examined before skipping unusable summaries.
+          explode: false
+          in: query
+          name: page_size
+          schema:
+            default: 100
+            description: Members examined before skipping unusable summaries.
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrackHistoryOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: List units or page through one unit of default-branch history within 31 days
   /api/benchmark-results:
     get:
       operationId: list-benchmark-results
@@ -3201,6 +3373,47 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Fix the series baseline from this result using the average of a selected range
+  /api/benchmark-tracks:
+    get:
+      operationId: list-benchmark-tracks
+      parameters:
+        - description: Filter by repository URL.
+          explode: false
+          in: query
+          name: repository
+          schema:
+            description: Filter by repository URL.
+            type: string
+        - description: Next track cursor from the preceding page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Next track cursor from the preceding page.
+            type: string
+        - explode: false
+          in: query
+          name: page_size
+          schema:
+            default: 500
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TracksOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: List benchmark and machine pairs across all dates
   /api/benchmarks:
     get:
       operationId: list-benchmarks

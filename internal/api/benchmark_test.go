@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -232,4 +233,178 @@ func TestListMachinesOffersEveryMachineWithBenchmarkHistory(t *testing.T) {
 	assert.Equal(t, []string{"arm-1", "m5", "m7"}, machines(""), "every machine, by name")
 	assert.Equal(t, []string{"arm-1"}, machines("?repository="+url.QueryEscape(other)))
 	assert.Equal(t, []string{}, machines("?repository="+url.QueryEscape("https://github.com/org/none")))
+}
+
+func TestBenchmarkTrackHistory(t *testing.T) {
+	h, pool, ctx := seedAPI(t)
+	var ids []string
+	// Together with the tied result and hardware upgrade, 21 eligible
+	// points put the oldest result just beyond the 20-point preview.
+	for i := range 19 {
+		unit := "s"
+		if i > 1 {
+			unit = "B/s"
+		}
+		ids = append(ids, seedResult(t, h, seedOpts{sha: fmt.Sprint(i), ts: day(i), runID: fmt.Sprintf("run/%d", i), unit: unit, data: []float64{float64(i)}}))
+	}
+	tied := seedResult(t, h, seedOpts{sha: "same", ts: day(1), data: []float64{3}, context: map[string]any{"compiler": "clang"}})
+	seedResult(t, h, seedOpts{sha: "excluded", ts: day(1), data: []float64{4}, changeAnnotations: map[string]any{"exclude_from_history": true}})
+	seedResult(t, h, seedOpts{sha: "repo", ts: day(1), repo: "https://github.com/demo/other", data: []float64{4}})
+	body := validBody()
+	body["machine_info"].(map[string]any)["name"] = ""
+	body["machine_info"].(map[string]any)["cpu_core_count"] = 12
+	body["timestamp"] = "2026-01-01T00:00:00Z"
+	resp := h.Post("/api/results", "Authorization: Bearer "+testToken, body)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	// Same name and context as the original machine, different hardware.
+	body["machine_info"].(map[string]any)["name"] = "m1"
+	body["github"] = map[string]string{"commit": "upgrade", "repository": defaultRepo}
+	body["timestamp"] = "2026-01-03T00:00:00.000123Z"
+	body["stats"] = map[string]any{"data": []float64{7}, "unit": "B/s"}
+	resp = h.Post("/api/results", "Authorization: Bearer "+testToken, body)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	var upgrade struct {
+		ID string `json:"id"`
+	}
+	decode(t, resp.Body.Bytes(), &upgrade)
+	drainVerdicts(t, ctx, pool)
+	get := func(path string, out any) {
+		t.Helper()
+		resp := h.Get(path)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		decode(t, resp.Body.Bytes(), out)
+	}
+	const tracks = "/api/benchmark-tracks?page_size=1&repository=" + defaultRepo
+	var a, b api.TracksOutput
+	get(tracks, &a.Body)
+	require.Len(t, a.Body.Tracks, 1)
+	assert.Empty(t, a.Body.Tracks[0].Machine)
+	require.NotNil(t, a.Body.NextPageCursor)
+	get(tracks+"&cursor="+*a.Body.NextPageCursor, &b.Body)
+	require.Len(t, b.Body.Tracks, 1)
+	assert.Equal(t, "m1", b.Body.Tracks[0].Machine)
+	assert.Nil(t, b.Body.NextPageCursor)
+
+	// An older consumer must reject a different track format, including
+	// when the same token is passed back as a paging cursor.
+	raw, err := base64.RawURLEncoding.DecodeString(*a.Body.NextPageCursor)
+	require.NoError(t, err)
+	raw[0] = '9'
+	future := base64.RawURLEncoding.EncodeToString(raw)
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(tracks+"&cursor="+future).Code)
+	const path = "/api/benchmark-points?track="
+	const window = "&since=2025-12-31T19:00:00-05:00&until=2026-01-02T00:00:00Z"
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(path+future+window).Code)
+	unnamed := path + a.Body.Tracks[0].Track + window
+	named := path + b.Body.Tracks[0].Track
+	var empty, units api.TrackHistoryOutput
+	get(unnamed+"&unit=s", &empty.Body)
+	require.Len(t, empty.Body.Points, 1)
+	get(named+window+"&repository="+defaultRepo, &units.Body)
+	assert.Equal(t, []string{"s"}, units.Body.Units)
+	assert.Empty(t, units.Body.Points)
+	// Grafana can retain the old track if discovery fails after a repository switch.
+	for _, unit := range []string{"", "&unit=s"} {
+		var stale api.TrackHistoryOutput
+		get(named+window+"&repository=https://github.com/demo/other"+unit, &stale.Body)
+		assert.Empty(t, stale.Body.Units)
+		assert.Empty(t, stale.Body.Points)
+		assert.Nil(t, stale.Body.NextPageCursor)
+	}
+	hardware := named + "&since=2026-01-02T00:00:00Z&until=2026-01-03T00:00:01Z&unit=B%2Fs&page_size=1"
+	var first, second api.TrackHistoryOutput
+	get(hardware, &first.Body)
+	require.Len(t, first.Body.Points, 1)
+	require.NotNil(t, first.Body.NextPageCursor)
+	get(hardware+"&cursor="+*first.Body.NextPageCursor, &second.Body)
+	require.Len(t, second.Body.Points, 1)
+	assert.Nil(t, second.Body.NextPageCursor)
+	assert.Equal(t, upgrade.ID, first.Body.Points[0].ResultID)
+	assert.Equal(t, ids[2], second.Body.Points[0].ResultID)
+	assert.NotEqual(t, first.Body.Points[0].HistoryFingerprint, second.Body.Points[0].HistoryFingerprint)
+
+	raw, err = base64.RawURLEncoding.DecodeString(*first.Body.NextPageCursor)
+	require.NoError(t, err)
+	for _, field := range []string{"version", "future_filter", "unversioned"} {
+		var fields map[string]any
+		decode(t, raw, &fields)
+		if field == "unversioned" {
+			delete(fields, "version")
+		} else {
+			fields[field] = 99
+		}
+		changed, err := json.Marshal(fields)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnprocessableEntity, h.Get(hardware+"&cursor="+base64.RawURLEncoding.EncodeToString(changed)).Code, field)
+	}
+
+	// Keep both tied points, but exclude midnight even one nanosecond later.
+	const afterMidnight = "&since=2025-12-31T19:00:00.000000001-05:00"
+	exact := named + afterMidnight + "&until=2026-01-02T00:00:00Z&unit=s&page_size=1"
+	var left, right api.TrackHistoryOutput
+	get(exact, &left.Body)
+	require.NotNil(t, left.Body.NextPageCursor)
+	continuation := exact + "&cursor=" + *left.Body.NextPageCursor
+	get(continuation, &right.Body)
+	// The same storage window with different nanoseconds is a new filter.
+	moved := strings.Replace(continuation, ".000000001-05:00", ".000000002-05:00", 1)
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(moved).Code)
+	require.Len(t, right.Body.Points, 1)
+	assert.Equal(t, min(tied, ids[1]), right.Body.Points[0].ResultID)
+	assert.Nil(t, right.Body.NextPageCursor)
+	for _, end := range []string{"2026-01-01T00:00:00.000000999Z", "2026-01-01T23:59:59.999999999Z"} {
+		for _, unit := range []string{"", "&unit=s"} {
+			var none api.TrackHistoryOutput
+			get(named+afterMidnight+"&until="+end+unit, &none.Body)
+			assert.Empty(t, none.Body.Points)
+			assert.Empty(t, none.Body.Units)
+			assert.Nil(t, none.Body.NextPageCursor)
+		}
+	}
+
+	type point struct {
+		service.TrackPoint
+		Value *float64 `json:"value"`
+	}
+	var got []point
+	query := named + window + "&repository=" + defaultRepo + "&unit=s&page_size=1"
+	u := query
+	for i := range 3 {
+		var page struct {
+			Points         []point `json:"points"`
+			NextPageCursor *string `json:"next_page_cursor"`
+		}
+		get(u, &page)
+		require.Len(t, page.Points, 1)
+		got = append(got, page.Points...)
+		if i == 2 {
+			assert.Nil(t, page.NextPageCursor)
+			break
+		}
+		require.NotNil(t, page.NextPageCursor)
+		u = query + "&cursor=" + *page.NextPageCursor
+	}
+	require.Len(t, got, 3)
+	assert.Equal(t, []string{max(tied, ids[1]), min(tied, ids[1]), ids[0]}, []string{got[0].ResultID, got[1].ResultID, got[2].ResultID})
+	assert.NotEqual(t, got[0].HistoryFingerprint, got[1].HistoryFingerprint)
+	assert.Equal(t, "run/0", got[2].RunID)
+	values := map[string]float64{ids[0]: 0, ids[1]: 1, tied: 3}
+	for _, p := range got {
+		require.NotNil(t, p.Value, p.ResultID)
+		assert.InDelta(t, values[p.ResultID], *p.Value, 0, p.ResultID)
+	}
+	for _, invalid := range []string{
+		tracks + "&cursor=bad",
+		named,
+		named + "&since=2026-02-01T00:00:00Z&until=2026-01-01T00:00:00Z",
+		named + "&since=2026-01-01T00:00:00Z&until=2026-02-01T00:00:01Z",
+		named + window + "&page_size=101",
+		query + "&cursor=bad",
+		strings.Replace(u, named, path+a.Body.Tracks[0].Track, 1),
+		strings.Replace(u, "&repository="+defaultRepo, "", 1),
+		strings.Replace(u, "&unit=s", "&unit=B%2Fs", 1),
+		strings.Replace(u, "&until=2026-01-02", "&until=2026-01-03", 1),
+	} {
+		assert.Equal(t, http.StatusUnprocessableEntity, h.Get(invalid).Code, invalid)
+	}
 }

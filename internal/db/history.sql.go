@@ -10,6 +10,68 @@ import (
 	"time"
 )
 
+const selectBenchmarkTracks = `-- name: SelectBenchmarkTracks :many
+WITH page AS MATERIALIZED (
+  SELECT benchmark_id, machine_name, case_id, repository
+  FROM benchmark_verdict
+  WHERE ($1::text IS NULL OR repository = $1)
+    AND (benchmark_id, machine_name) > ($2::text, $3::text)
+  ORDER BY benchmark_id, machine_name
+  LIMIT $4
+)
+SELECT p.benchmark_id, p.machine_name, p.repository, cs.name, cs.tags
+FROM page p JOIN "case" cs ON cs.id = p.case_id
+ORDER BY p.benchmark_id, p.machine_name
+`
+
+type SelectBenchmarkTracksParams struct {
+	Repository   *string
+	AfterID      string
+	AfterMachine string
+	Take         int32
+}
+
+type SelectBenchmarkTracksRow struct {
+	BenchmarkID string
+	MachineName string
+	Repository  string
+	Name        string
+	Tags        []byte
+}
+
+// Page the stored machine keys before fetching labels. Discovery never
+// filters on the latest verdict's date or decodes its preview.
+func (q *Queries) SelectBenchmarkTracks(ctx context.Context, arg SelectBenchmarkTracksParams) ([]SelectBenchmarkTracksRow, error) {
+	rows, err := q.db.Query(ctx, selectBenchmarkTracks,
+		arg.Repository,
+		arg.AfterID,
+		arg.AfterMachine,
+		arg.Take,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectBenchmarkTracksRow{}
+	for rows.Next() {
+		var i SelectBenchmarkTracksRow
+		if err := rows.Scan(
+			&i.BenchmarkID,
+			&i.MachineName,
+			&i.Repository,
+			&i.Name,
+			&i.Tags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectHistoryForBenchmark = `-- name: SelectHistoryForBenchmark :many
 SELECT
   br.id,
@@ -315,6 +377,96 @@ func (q *Queries) SelectHistoryForFingerprintsAsOf(ctx context.Context, arg Sele
 			&i.CommitRepository,
 			&i.CommitMessage,
 			&i.CommitTimestamp,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectTrackHistory = `-- name: SelectTrackHistory :many
+WITH eligible AS NOT MATERIALIZED (
+  SELECT br.id, br.run_id, br.history_fingerprint, br.context_id, br.unit, br.data,
+         c."timestamp" AS commit_time
+  FROM benchmark_result_local br
+  JOIN hardware hw ON hw.id = br.hardware_id
+  JOIN commit c ON c.id = br.commit_id
+  WHERE br.benchmark_id = $1 AND hw.name = $2
+    AND ($3::text IS NULL OR br.commit_repo_url = $3)
+    AND br.error IS NULL AND br.unit IS NOT NULL
+    AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+    AND c.sha = c.fork_point_sha
+    AND c."timestamp" BETWEEN $4::timestamp AND $5::timestamp
+), page AS (
+  SELECT id, run_id, history_fingerprint, context_id, unit, data, commit_time FROM eligible
+  WHERE $6::text <> '' AND unit = $6
+    AND ($7::timestamp IS NULL OR
+      (commit_time, id) < ($7, $8::text))
+  ORDER BY commit_time DESC, id DESC LIMIT $9
+)
+SELECT p.id, p.run_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
+FROM page p JOIN context ctx ON ctx.id = p.context_id
+UNION ALL
+SELECT DISTINCT '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
+FROM eligible WHERE $6::text = ''
+ORDER BY commit_time DESC, id DESC, unit
+`
+
+type SelectTrackHistoryParams struct {
+	BenchmarkID  string
+	Machine      string
+	Repository   *string
+	Since        time.Time
+	Until        time.Time
+	SelectedUnit string
+	BeforeTime   *time.Time
+	BeforeID     string
+	Take         int32
+}
+
+type SelectTrackHistoryRow struct {
+	ID                 string
+	RunID              string
+	HistoryFingerprint string
+	CommitTime         *time.Time
+	Unit               *string
+	Data               []float64
+	Tags               []byte
+}
+
+// Discovery and points use the same membership, including the live commit
+// date. The empty-unit branch projects only distinct unit names.
+func (q *Queries) SelectTrackHistory(ctx context.Context, arg SelectTrackHistoryParams) ([]SelectTrackHistoryRow, error) {
+	rows, err := q.db.Query(ctx, selectTrackHistory,
+		arg.BenchmarkID,
+		arg.Machine,
+		arg.Repository,
+		arg.Since,
+		arg.Until,
+		arg.SelectedUnit,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.Take,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectTrackHistoryRow{}
+	for rows.Next() {
+		var i SelectTrackHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.HistoryFingerprint,
+			&i.CommitTime,
+			&i.Unit,
+			&i.Data,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}

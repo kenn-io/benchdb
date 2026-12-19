@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 // errRemoteLookupsIncomplete rejects reads that would select remote facts
@@ -17,6 +20,7 @@ var errRemoteLookupsIncomplete = errors.New("the archive lookup directory is inc
 // a superset: deleted or ineligible members can still select a file, so
 // queries keep their own predicates. An empty scope selects no archive file.
 type queryScope struct {
+	Track        *storage.TrackQuery
 	ResultIDs    []string
 	RunIDs       []string
 	Fingerprints []string
@@ -57,6 +61,8 @@ func (s *ReadSnapshot) factFiles(ctx context.Context, scope queryScope) ([]archi
 	var files []archiveFile
 	var err error
 	switch {
+	case scope.Track != nil:
+		files, err = s.trackFiles(ctx, *scope.Track)
 	case scope.AllFacts:
 		files = s.files
 	case s.lookups:
@@ -134,9 +140,7 @@ func (s *ReadSnapshot) summaryCandidates(ctx context.Context, scope queryScope) 
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range selected {
-			paths[path] = true
-		}
+		addPaths(paths, selected)
 	}
 	if err := s.addCommitFiles(ctx, paths, scope.CommitIDs); err != nil {
 		return nil, err
@@ -159,10 +163,14 @@ func (s *ReadSnapshot) addCommitFiles(ctx context.Context, paths map[string]bool
 	if err != nil {
 		return fmt.Errorf("read archived commit membership: %w", err)
 	}
+	addPaths(paths, selected)
+	return nil
+}
+
+func addPaths(paths map[string]bool, selected []string) {
 	for _, path := range selected {
 		paths[path] = true
 	}
-	return nil
 }
 
 // manifestFiles maps selected paths to the pinned manifest, in path order.
@@ -179,4 +187,38 @@ func (s *ReadSnapshot) manifestFiles(paths map[string]bool) ([]archiveFile, erro
 		return nil, errors.New("an archive index selected a file outside the pinned manifest")
 	}
 	return files, nil
+}
+
+// trackFiles intersects live commit membership with the track's catalog
+// membership. Commit repository and measurement repository can differ.
+// Even zero-count groups can have eligible members after a commit repair.
+func (s *ReadSnapshot) trackFiles(ctx context.Context, p storage.TrackQuery) ([]archiveFile, error) {
+	if len(s.files) == 0 {
+		return nil, nil
+	}
+	window := `SELECT DISTINCT m.archive_path FROM archive_file_commit m JOIN "commit" c ON c.id=m.commit_id
+WHERE c.sha=c.fork_point_sha AND c."timestamp" BETWEEN ` +
+		literal(p.Since.UTC().Format(time.RFC3339Nano)) + ` AND ` + literal(p.Until.UTC().Format(time.RFC3339Nano))
+	candidates, err := collectRows(ctx, s, `SELECT archive_path FROM postgres_query('pg',`+literal(window)+`)`, nil, scanString)
+	if err != nil || len(candidates) == 0 {
+		return nil, err
+	}
+	paths := make(map[string]bool, len(candidates))
+	addPaths(paths, candidates)
+	files, err := s.manifestFiles(paths)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := s.summarySource(ctx, seriesSummaryCatalog, files)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := collectRows(ctx, s, `SELECT DISTINCT archive_path FROM (`+catalog+`) a JOIN hardware hw ON hw.id=a.hardware_id
+WHERE `+catalogBenchmarkID+`=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}, scanString)
+	if err != nil {
+		return nil, err
+	}
+	clear(paths)
+	addPaths(paths, selected)
+	return s.manifestFiles(paths)
 }
