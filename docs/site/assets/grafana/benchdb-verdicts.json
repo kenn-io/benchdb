@@ -27,12 +27,18 @@
       "id": "table",
       "name": "Table",
       "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
     }
   ],
   "uid": "benchdb-verdicts",
   "title": "BenchDB benchmark verdicts",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "timezone": "browser",
   "time": {
     "from": "now-30d",
@@ -68,6 +74,71 @@
         "current": {
           "text": "",
           "value": ""
+        }
+      },
+      {
+        "name": "history",
+        "label": "History",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "refresh": 2,
+        "skipUrlSync": true,
+        "allowCustomValue": false,
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "A",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "${DS_INFINITY}"
+            },
+            "type": "json",
+            "source": "url",
+            "parser": "jq-backend",
+            "format": "table",
+            "url": "/api/benchmarks",
+            "url_options": {
+              "method": "GET",
+              "params": [
+                {
+                  "key": "page_size",
+                  "value": "500"
+                },
+                {
+                  "key": "repository",
+                  "value": "${repository}"
+                },
+                {
+                  "key": "active_since",
+                  "value": "${__from:date:iso}"
+                },
+                {
+                  "key": "active_until",
+                  "value": "${__to:date:iso}"
+                },
+                {
+                  "key": "cursor",
+                  "value": "${cursor}"
+                }
+              ]
+            },
+            "root_selector": "[.benchmarks[] as $b | $b.preview_tracks[] | .machine_name as $m | .points | group_by(.unit)[] | .[0].unit as $u | select($u != null and $u != \"\") | {__text: ([$b.name, ($b.tags | del(.name) | tojson), $m, $u, $b.repository] | join(\" · \")), __value: (.[-5:] | group_by(.commit_timestamp) | map(to_entries[] | \"benchmark-results/\" + .value.result_id + (if .key == 0 then \"\" else \"#repeat\" end)) | join(\",\"))}] | if length == 0 then [{__text:\"No history\", __value:\"ping\"}] else . end",
+            "columns": [
+              {
+                "selector": "__text",
+                "text": "__text",
+                "type": "string"
+              },
+              {
+                "selector": "__value",
+                "text": "__value",
+                "type": "string"
+              }
+            ]
+          }
         }
       }
     ]
@@ -561,6 +632,121 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Recent history · up to 5 points",
+      "description": "Click a point to open it in BenchDB. When several results share a commit time, extra points appear separately with a result ID suffix.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "${DS_INFINITY}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "${DS_INFINITY}"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "jq-backend",
+          "format": "table",
+          "url": "/api/${__pagination.path}",
+          "url_options": {
+            "method": "GET"
+          },
+          "pagination_mode": "list",
+          "pagination_max_pages": 5,
+          "pagination_param_list_field_name": "path",
+          "pagination_param_list_field_type": "replace",
+          "pagination_param_list_value": "${history:raw}",
+          "root_selector": "[select(.id != null) | .id as $id | (if (\"${history:raw}\" | contains($id + \"#repeat\")) then $id else \"\" end) as $repeat | {Time: .commit.timestamp, Value: .single_value_summary, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if $repeat == \"\" then \"\" else \" · \" + $repeat[-8:] end)), Group: (.history_fingerprint + $repeat), Unit: .unit, Path: (if .run_id == \".\" or .run_id == \"..\" then \"results/\" + .id else \"runs/\" + (.run_id | @uri) end)}]",
+          "columns": [
+            {
+              "selector": "Time",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "Value",
+              "text": "Value",
+              "type": "number"
+            },
+            {
+              "selector": "Series",
+              "text": "Series",
+              "type": "string"
+            },
+            {
+              "selector": "Group",
+              "text": "Group",
+              "type": "string"
+            },
+            {
+              "selector": "Unit",
+              "text": "Unit",
+              "type": "string"
+            },
+            {
+              "selector": "Path",
+              "text": "Path",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "Group",
+              "Unit",
+              "Series"
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "always",
+            "pointSize": 8
+          },
+          "displayName": "${__field.labels.Series}",
+          "links": [
+            {
+              "title": "Open in BenchDB",
+              "url": "${benchdb_url}/${__data.fields.Path:raw}",
+              "targetBlank": true
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "single"
+        }
       }
     }
   ]
