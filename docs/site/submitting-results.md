@@ -2,7 +2,7 @@
 type: Guide
 title: Submitting results
 description: Publish result JSON and diagnostic attachments with the BenchDB CLI.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Submitting results
 

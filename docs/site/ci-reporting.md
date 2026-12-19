@@ -2,7 +2,7 @@
 type: Guide
 title: CI reporting
 description: Generate benchmark verdicts and reports for CI pipelines and pull requests.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # CI reporting
 

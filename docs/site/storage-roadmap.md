@@ -2,7 +2,7 @@
 type: Explanation
 title: Managed Parquet storage
 description: Understand managed Parquet storage, its lifecycle, and measured limits.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Managed Parquet storage
 

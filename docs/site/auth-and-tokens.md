@@ -2,7 +2,7 @@
 type: Guide
 title: Authentication and tokens
 description: Manage credentials and endpoint access for users, operators, and CI jobs.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Authentication and tokens
 

@@ -2,7 +2,7 @@
 type: Guide
 title: Temporary production-clone migration gate
 description: Run the temporary migration gate against a disposable production database clone.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Temporary production-clone migration gate
 

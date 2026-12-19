@@ -1,6 +1,9 @@
 ---
-name: BenchDB
+type: Design
+title: 'Design System: BenchDB'
 description: A results dashboard for continuous benchmarking; dense, calm, and exact.
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+name: BenchDB
 colors:
   instrument-blue: "#2563eb"
   instrument-blue-deep: "#1d4ed8"
@@ -150,9 +153,6 @@ components:
     rounded: "{rounded.sm}"
     padding: "0 10px"
     height: "34px"
-type: Design
-title: 'Design System: BenchDB'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 
 # Design System: BenchDB

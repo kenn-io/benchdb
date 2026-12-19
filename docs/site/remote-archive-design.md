@@ -2,7 +2,7 @@
 type: Explanation
 title: Remote archive storage design
 description: Explore the proposed remote archive design, implementation status, and migration requirements.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Remote archive storage design
 

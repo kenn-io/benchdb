@@ -2,7 +2,7 @@
 type: Guide
 title: Agent and automation guide
 description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Agent and automation guide
 

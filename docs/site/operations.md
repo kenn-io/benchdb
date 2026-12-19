@@ -2,7 +2,7 @@
 type: Guide
 title: Operations
 description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Operations
 

@@ -2,7 +2,7 @@
 type: Reference
 title: Product
 description: Describe the product direction and design principles for BenchDB.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Product
 

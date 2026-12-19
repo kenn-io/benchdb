@@ -2,7 +2,7 @@
 type: Explanation
 title: Regression analysis
 description: Understand how BenchDB detects benchmark changes and tune its thresholds.
-generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
 ---
 # Regression analysis
 
