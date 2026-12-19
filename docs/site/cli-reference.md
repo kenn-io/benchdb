@@ -30,8 +30,8 @@ Exit codes follow one rule across commands:
 ### Credentials
 
 These commands send a bearer token when one is available:
-`results submit`, `history export`, `ci report`, `auth token list`, and
-`auth token revoke`. They resolve the token in this order:
+`results submit`, `history export`, `ci report`, `ci reevaluate`,
+`auth token list`, and `auth token revoke`. They resolve the token in this order:
 
 1. `--token`
 2. `BENCHDB_TOKEN`
@@ -236,6 +236,25 @@ summary. Exit codes:
 
 See [CI reporting](ci-reporting.md) for the metadata contract, a GitHub Actions
 example, baseline modes, and how the report status is chosen.
+
+### `benchdb ci reevaluate`
+
+Save a new evaluation of a finalized report after more history arrives.
+This write requires authorization. The example uses `pull` as the run ID.
+
+```bash
+benchdb ci reevaluate pull --server https://benchdb.example
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. |
+| `--token` | none | Bearer token for write authentication. See [Credentials](#credentials) for other sources. |
+
+BenchDB keeps the baseline and measurements selected at finalization. Each
+successful call appends a [numbered evaluation](ci-reporting.md#reevaluating-after-history-arrives)
+and prints its JSON summary. Exit code `0` means the write succeeded. Check
+`status` in the summary for the benchmark verdict.
 
 ## Authentication
 
