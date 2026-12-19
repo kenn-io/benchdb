@@ -114,10 +114,6 @@
               "method": "GET",
               "params": [
                 {
-                  "key": "page_size",
-                  "value": "500"
-                },
-                {
                   "key": "repository",
                   "value": "${repository}"
                 },
@@ -310,10 +306,6 @@
             "method": "GET",
             "params": [
               {
-                "key": "page_size",
-                "value": "500"
-              },
-              {
                 "key": "repository",
                 "value": "${repository}"
               },
@@ -422,20 +414,8 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "Next page cursor"
-            },
-            "properties": [
-              {
-                "id": "custom.inspect",
-                "value": true
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Next track cursor"
+              "id": "byRegexp",
+              "options": "/^Next (page|track) cursor$/"
             },
             "properties": [
               {
@@ -804,7 +784,7 @@
               }
             ]
           },
-          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
+          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
           "columns": [
             {
               "selector": "Time",
@@ -993,14 +973,14 @@
           ],
           "color": {
             "mode": "fixed",
-            "fixedColor": "#777777"
+            "fixedColor": "#6b8100"
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*0\"/"
+              "options": "/^\\{Group=\"series-0-/"
             },
             "properties": [
               {
@@ -1015,7 +995,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*1\"/"
+              "options": "/^\\{Group=\"series-1-/"
             },
             "properties": [
               {
@@ -1030,7 +1010,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*2\"/"
+              "options": "/^\\{Group=\"series-2-/"
             },
             "properties": [
               {
@@ -1045,7 +1025,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*3\"/"
+              "options": "/^\\{Group=\"series-3-/"
             },
             "properties": [
               {
@@ -1060,7 +1040,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*4\"/"
+              "options": "/^\\{Group=\"series-4-/"
             },
             "properties": [
               {
@@ -1068,66 +1048,6 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#d04753"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*5\"/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#6b8100"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*6\"/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#665bd1"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*7\"/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#008893"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\{Group=\"series-[0-9]*8\"/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#cc427e"
                 }
               }
             ]

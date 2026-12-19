@@ -2,11 +2,10 @@
 
 Use the Grafana dashboard to check a benchmark's current verdict and plot
 default-branch measurements beside your telemetry for one machine and unit.
-Click a point to investigate it in BenchDB.
 
 BenchDB computes the [benchmark statuses](regression-analysis.md#benchmark-statuses)
-(`regressed`, `improved`, `stable`, or `insufficient`). The chart shows
-measurements. Changing the time range does not recalculate the verdicts.
+(`regressed`, `improved`, `stable`, or `insufficient`). Changing the time
+range does not recalculate the verdicts.
 
 Use a server with the [history endpoints](#api-reads) below. The dashboard
 was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
@@ -36,9 +35,8 @@ was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
       Leave it empty to show all.
     - Leave the three [cursors](#pages) empty to start on the first page.
     - In **Track**, choose a benchmark by name, tags, machine and
-      repository. GitHub URLs appear as `owner/repository`. Other repositories
-      and all machine names appear in quotes. An empty machine name appears
-      as `""`. Choose a **Unit** available in the time range.
+      repository. GitHub URLs appear as `owner/repository`. An empty machine
+      name appears as `""`. Choose a **Unit** available in the time range.
       Shared URLs omit both selections and the points cursor.
 5. Save the dashboard.
 
@@ -81,7 +79,7 @@ eight characters of the series fingerprint so you can distinguish hardware
 changes. When several results in the same series share a millisecond,
 the first by result ID stays on the line. Each additional result gets a
 dot labeled with the end of its ID. Dots with identical times and values
-overlap. Colors repeat after ten series. Select a series in the legend
+overlap. Colors repeat after six series. Select a series in the legend
 to isolate it.
 
 Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
@@ -92,8 +90,7 @@ range to include its latest commit if the benchmark is missing there.
 The selectors and verdict panels refresh separately. A new track can
 take a few seconds to appear while BenchDB recomputes. If a selector
 request fails, Grafana can keep an earlier selection. Check the error
-and refresh before using the chart. **History page** and the chart share
-one response.
+and refresh before using the chart.
 
 ## Time range
 
@@ -121,10 +118,11 @@ press Enter. A blank next cursor marks the last page.
 | Next points cursor | Points cursor | Up to 100 results for the selected track, unit and range, newest first. |
 
 A result without a usable summary takes a place on the page. **0 plotted ·
-more** means you can still advance. Clear **Points cursor** before changing
-the track, unit or dates. Clear all cursors after changing repositories,
-or to restart after a recompute. For a `422` error, check the range and
-clear stale cursors.
+more** means you can still advance. Clear **Points cursor** when changing
+the track or unit. When changing dates, clear both **Page cursor** and
+**Points cursor**. Clear all cursors after changing repositories or to
+restart after a recompute. For a `422` error, check the range and clear
+stale cursors.
 
 ## API reads
 
@@ -132,10 +130,9 @@ clear stale cursors.
   can require archive reads beyond the chart's time range.
 - **Track** and the status panel each read `GET /api/benchmark-tracks`
   from PostgreSQL for the choices and next cursor.
-- **Unit** calls `GET /api/benchmark-points` with the opaque `track` key
-  and inclusive RFC3339 `since` and `until`. **History page** adds `unit`
-  and an optional `cursor` for the measurements. With no track selected
-  the dashboard calls `/api/ping`.
+- **Unit** reads available units from `GET /api/benchmark-points`.
+  **History page** and **Benchmark history** share one request to that
+  endpoint for the selected unit.
 - Each history read checks the series catalogs of all archive files with
   default-branch commits in the window, across repositories. An unreadable
   catalog makes the request fail, even if it belongs to another benchmark.
