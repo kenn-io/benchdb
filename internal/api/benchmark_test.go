@@ -264,13 +264,13 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	var upgrade struct {
 		ID string `json:"id"`
 	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &upgrade))
+	decode(t, resp.Body.Bytes(), &upgrade)
 	drainVerdicts(t, ctx, pool)
 	get := func(path string, out any) {
 		t.Helper()
 		resp := h.Get(path)
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), out))
+		decode(t, resp.Body.Bytes(), out)
 	}
 	const tracks = "/api/benchmark-tracks?page_size=1&repository=" + defaultRepo
 	var a, b api.TracksOutput
@@ -282,8 +282,17 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	require.Len(t, b.Body.Tracks, 1)
 	assert.Equal(t, "m1", b.Body.Tracks[0].Machine)
 	assert.Nil(t, b.Body.NextPageCursor)
+
+	// An older consumer must reject a different track format, including
+	// when the same token is passed back as a paging cursor.
+	raw, err := base64.RawURLEncoding.DecodeString(*a.Body.NextPageCursor)
+	require.NoError(t, err)
+	raw[0] = '9'
+	future := base64.RawURLEncoding.EncodeToString(raw)
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(tracks+"&cursor="+future).Code)
 	const path = "/api/benchmark-points?track="
 	const window = "&since=2025-12-31T19:00:00-05:00&until=2026-01-02T00:00:00Z"
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(path+future+window).Code)
 	unnamed := path + a.Body.Tracks[0].Track + window
 	named := path + b.Body.Tracks[0].Track
 	var empty, units api.TrackHistoryOutput
@@ -303,6 +312,44 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	assert.Equal(t, upgrade.ID, first.Body.Points[0].ResultID)
 	assert.Equal(t, ids[2], second.Body.Points[0].ResultID)
 	assert.NotEqual(t, first.Body.Points[0].HistoryFingerprint, second.Body.Points[0].HistoryFingerprint)
+
+	raw, err = base64.RawURLEncoding.DecodeString(*first.Body.NextPageCursor)
+	require.NoError(t, err)
+	for _, field := range []string{"version", "future_filter", "unversioned"} {
+		var fields map[string]any
+		decode(t, raw, &fields)
+		if field == "unversioned" {
+			delete(fields, "version")
+		} else {
+			fields[field] = 99
+		}
+		changed, err := json.Marshal(fields)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnprocessableEntity, h.Get(hardware+"&cursor="+base64.RawURLEncoding.EncodeToString(changed)).Code, field)
+	}
+
+	// Keep both tied points, but exclude midnight even one nanosecond later.
+	const afterMidnight = "&since=2025-12-31T19:00:00.000000001-05:00"
+	exact := named + afterMidnight + "&until=2026-01-02T00:00:00Z&unit=s&page_size=1"
+	var left, right api.TrackHistoryOutput
+	get(exact, &left.Body)
+	require.NotNil(t, left.Body.NextPageCursor)
+	get(exact+"&cursor="+*left.Body.NextPageCursor, &right.Body)
+	// The same storage window with different nanoseconds is a new filter.
+	moved := named + "&since=2026-01-01T00:00:00.000000002Z&until=2026-01-02T00:00:00Z&unit=s"
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(moved+"&cursor="+*left.Body.NextPageCursor).Code)
+	require.Len(t, right.Body.Points, 1)
+	assert.Equal(t, min(tied, ids[1]), right.Body.Points[0].ResultID)
+	assert.Nil(t, right.Body.NextPageCursor)
+	for _, end := range []string{"2026-01-01T00:00:00.000000999Z", "2026-01-01T23:59:59.999999999Z"} {
+		for _, unit := range []string{"", "&unit=s"} {
+			var none api.TrackHistoryOutput
+			get(named+afterMidnight+"&until="+end+unit, &none.Body)
+			assert.Empty(t, none.Body.Points)
+			assert.Empty(t, none.Body.Units)
+			assert.Nil(t, none.Body.NextPageCursor)
+		}
+	}
 
 	var got []service.TrackPoint
 	query := named + window + "&unit=s&page_size=1"

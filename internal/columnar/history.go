@@ -128,7 +128,7 @@ func (s *Store) SelectHistoryForBenchmark(ctx context.Context, benchmarkID strin
 			return err
 		}
 		fingerprints, err := collectRows(ctx, snapshot, `SELECT DISTINCT history_fingerprint FROM archive_series_catalog
-WHERE md5(case_id||commit_repo_url)=$1`, []any{benchmarkID}, scanString)
+WHERE `+catalogBenchmarkID+`=$1`, []any{benchmarkID}, scanString)
 		if err != nil {
 			return err
 		}

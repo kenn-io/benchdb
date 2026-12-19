@@ -32,6 +32,10 @@ OR d.on_default_branch IS DISTINCT FROM coalesce(c.sha=c.fork_point_sha,false)`
 // ReadSnapshot.seriesSummaries, and ReadSnapshot.staleSeries.
 var summaryViews = []string{"archive_run_catalog", "archive_series_catalog"}
 
+// Existing series catalogs carry the inputs to the generated benchmark_id
+// column, not the ID itself. Use the same expression for all catalog reads.
+const catalogBenchmarkID = `md5(case_id||commit_repo_url)`
+
 const staleSeriesTable = "archive_stale_series"
 
 var summaryRelations = append(slices.Clone(summaryViews), staleSeriesTable)

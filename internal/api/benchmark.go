@@ -132,13 +132,17 @@ type TracksOutput struct {
 	}
 }
 
-// The benchmark ID has no separators. Everything after the first separator
-// is the exact machine name, including an empty name.
+const trackPrefix = "1" + cursorSeparator
+
+// Only the machine name may contain separators. Preserve it exactly,
+// including an empty name.
 func decodeTrack(token string) (storage.TrackKey, error) {
 	data, err := base64.RawURLEncoding.DecodeString(token)
-	id, machine, ok := strings.Cut(string(data), cursorSeparator)
+	payload, known := strings.CutPrefix(string(data), trackPrefix)
+	id, machine, ok := strings.Cut(payload, cursorSeparator)
 	_, idErr := hex.DecodeString(id)
-	if err != nil || !ok || len(id) != 32 || idErr != nil || !utf8.ValidString(machine) || strings.IndexByte(machine, 0) >= 0 {
+	if err != nil || !known || !ok || len(id) != 32 || idErr != nil ||
+		!utf8.ValidString(machine) || strings.IndexByte(machine, 0) >= 0 {
 		return storage.TrackKey{}, huma.Error422UnprocessableEntity("invalid track")
 	}
 	return storage.TrackKey{BenchmarkID: id, Machine: machine}, nil
@@ -161,7 +165,7 @@ func (h *ReadHandler) getTracks(ctx context.Context, in *TracksInput) (*TracksOu
 	}
 	out := &TracksOutput{}
 	for i, t := range tracks {
-		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(t.BenchmarkID + cursorSeparator + t.Machine))
+		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(trackPrefix + t.BenchmarkID + cursorSeparator + t.Machine))
 	}
 	if len(tracks) > in.PageSize {
 		tracks = tracks[:in.PageSize]
@@ -187,7 +191,10 @@ type TrackHistoryOutput struct {
 	}
 }
 
+const pointCursorVersion = 1
+
 type pointCursor struct {
+	Version      int `json:"version"`
 	Track, Unit  string
 	Since, Until time.Time
 	Before       storage.SeriesMemberBound
@@ -215,7 +222,8 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	if in.Cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
 		var cur pointCursor
-		if err != nil || json.Unmarshal(data, &cur) != nil ||
+		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil ||
+			cur.Version != pointCursorVersion ||
 			in.Unit == "" || cur.Track != in.Track || cur.Unit != in.Unit ||
 			!cur.Since.Equal(*since) || !cur.Until.Equal(*until) ||
 			cur.Before.ResultID == "" || strings.IndexByte(cur.Before.ResultID, 0) >= 0 ||
@@ -231,7 +239,10 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out := &TrackHistoryOutput{}
 	out.Body.TrackPage = *page
 	if page.Next != nil {
-		data, err := json.Marshal(pointCursor{Track: in.Track, Unit: in.Unit, Since: *since, Until: *until, Before: *page.Next})
+		data, err := json.Marshal(pointCursor{
+			Version: pointCursorVersion, Track: in.Track, Unit: in.Unit,
+			Since: *since, Until: *until, Before: *page.Next,
+		})
 		if err != nil {
 			return nil, err
 		}

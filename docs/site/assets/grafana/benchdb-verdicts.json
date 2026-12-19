@@ -88,7 +88,7 @@
       },
       {
         "name": "history",
-        "label": "History",
+        "label": "Track",
         "type": "query",
         "datasource": {
           "type": "yesoreyeram-infinity-datasource",
@@ -127,7 +127,7 @@
                 }
               ]
             },
-            "root_selector": "if (.tracks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.tracks[] | {__text: ([.name, (.tags | tojson), (if .machine == \"\" then \"(unnamed machine)\" else .machine end), .repository] | join(\" · \")), __value: (\"benchmark-points?track=\" + .track)}] end",
+            "root_selector": "if (.tracks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.tracks[] | {__text: ([.name, (.tags | tojson), (.machine | tojson), (.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?track=\" + .track)}] end",
             "columns": [
               {
                 "selector": "__text",

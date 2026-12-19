@@ -55,6 +55,16 @@ type TrackPage struct {
 // TrackHistory discovers units or reads one page in descending commit order.
 // Page raw members first so a skipped summary cannot stall the cursor.
 func (r *Reader) TrackHistory(ctx context.Context, q storage.TrackQuery, size int) (*TrackPage, error) {
+	// Both stores use microsecond timestamps. Round inward on this copy so
+	// the API still binds the cursor to the exact requested instants.
+	if lower := q.Since.Truncate(time.Microsecond); lower.Before(q.Since) {
+		q.Since = lower.Add(time.Microsecond)
+	}
+	q.Until = q.Until.Truncate(time.Microsecond)
+	if q.Since.After(q.Until) {
+		return &TrackPage{}, nil
+	}
+
 	q.Take = int32(size + 1)
 	rows, err := r.store.SelectTrackHistory(ctx, q)
 	if err != nil {

@@ -35,8 +35,10 @@ was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
       Use the exact URL BenchDB stores, as shown in the Repository column.
       Leave it empty to show all.
     - Leave the three [cursors](#pages) empty to start on the first page.
-    - In **History**, choose a benchmark by name, tags, machine and
-      repository. Then choose a **Unit** available in the time range.
+    - In **Track**, choose a benchmark by name, tags, machine and
+      repository. GitHub URLs appear as `owner/repository`. Other repositories
+      and all machine names appear in quotes. An empty machine name appears
+      as `""`. Choose a **Unit** available in the time range.
       Shared URLs omit both selections and the points cursor.
 5. Save the dashboard.
 
@@ -56,7 +58,7 @@ The **status panel** sits above the table:
 | Status | `Recomputing, statuses may change` while BenchDB has queued recompute work for the selected repository. Statuses settle within seconds. `Current` means no recompute was queued when the panel read. |
 | Regressed, improved, stable, insufficient | How many benchmarks match the filters, by status. These counts cover every matching benchmark, not only the rows in the table. |
 | Next page cursor | The cursor for the page after the one in the table. Blank on the last page. |
-| Next track cursor | The cursor for the next page of benchmark and machine pairs in **History**. Blank on the last page. |
+| Next track cursor | The cursor for the next page of benchmark and machine pairs in **Track**. Blank on the last page. |
 
 The **verdict table** lists benchmarks in BenchDB's order, regressions first,
 then by name:
@@ -127,7 +129,7 @@ clear stale cursors.
 
 - The two verdict panels each call `GET /api/benchmarks`. Counting results
   can require archive reads beyond the chart's time range.
-- **History** and the status panel each read `GET /api/benchmark-tracks`
+- **Track** and the status panel each read `GET /api/benchmark-tracks`
   from PostgreSQL for the choices and next cursor.
 - **Unit** calls `GET /api/benchmark-points` with the opaque `track` key
   and inclusive RFC3339 `since` and `until`. **History page** adds `unit`

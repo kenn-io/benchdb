@@ -214,7 +214,7 @@ WHERE c.sha=c.fork_point_sha AND c."timestamp" BETWEEN ` +
 		return nil, err
 	}
 	selected, err := collectRows(ctx, s, `SELECT DISTINCT archive_path FROM (`+catalog+`) a JOIN hardware hw ON hw.id=a.hardware_id
-WHERE md5(a.case_id||a.commit_repo_url)=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}, scanString)
+WHERE `+catalogBenchmarkID+`=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}, scanString)
 	if err != nil {
 		return nil, err
 	}

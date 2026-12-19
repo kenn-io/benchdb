@@ -678,5 +678,15 @@ func TestTrackHistoryArchiveScope(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(f.e.cfg.Dir, expected[0])))
 	_, err = f.archived.SelectTrackHistory(ctx, storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1), Until: day(1), Unit: "s", Take: 101})
 	require.Error(t, err)
+	// A window ending just before this commit must still succeed without
+	// the file. PostgreSQL can round a timestamp literal up to midnight.
+	before := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1).Add(-time.Second), Until: day(1).Add(-time.Nanosecond)}
+	for _, unit := range []string{"", "s"} {
+		before.Unit = unit
+		page, err := service.NewReader(f.archived).TrackHistory(ctx, before, 100)
+		require.NoError(t, err)
+		assert.Empty(t, page.Units)
+		assert.Empty(t, page.Points)
+	}
 	assert.Empty(t, check(local, day(1).AddDate(1, 2, 0), 1))
 }
