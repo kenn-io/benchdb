@@ -21,6 +21,14 @@ hooks = [
 repo = "local"
 hooks = [
   {
+    id = "docs-frontmatter",
+    name = "Documentation metadata",
+    language = "system",
+    entry = "make docs-frontmatter",
+    files = "(?i)\\.md$",
+    pass_filenames = false,
+  },
+  {
     id = "gofmt",
     name = "gofmt",
     language = "system",

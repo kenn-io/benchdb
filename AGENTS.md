@@ -61,6 +61,11 @@ provides browsing, comparison, and regression analysis.
 - Keep pull request titles and descriptions in sync with the current diff.
   Rewrite the description when the change moves instead of appending to it.
 
+Follow [Kit's OKF profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md)
+for Markdown. Stage new pages, then run `make docs-frontmatter` before committing.
+For substantive edits, update `generated.by` and `generated.at`. Leave the
+legal notice in `NOTICE.md` unchanged.
+
 ## CI runners
 
 Public CI profiles use Namespace's
