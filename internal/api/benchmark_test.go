@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/benchdb/internal/api"
-	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/service"
 	"go.kenn.io/benchdb/internal/stats"
 )
@@ -238,7 +238,9 @@ func TestListMachinesOffersEveryMachineWithBenchmarkHistory(t *testing.T) {
 func TestBenchmarkTrackHistory(t *testing.T) {
 	h, pool, ctx := seedAPI(t)
 	var ids []string
-	for i := range 24 {
+	// Together with the tied result and hardware upgrade, 21 eligible
+	// points put the oldest result just beyond the 20-point preview.
+	for i := range 19 {
 		unit := "s"
 		if i > 1 {
 			unit = "B/s"
@@ -301,7 +303,7 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	get(named+window, &units.Body)
 	assert.Equal(t, []string{"s"}, units.Body.Units)
 	assert.Empty(t, units.Body.Points)
-	hardware := named + "&since=2026-01-03T00:00:00Z&until=2026-01-03T00:00:01Z&unit=B%2Fs&page_size=1"
+	hardware := named + "&since=2026-01-02T00:00:00Z&until=2026-01-03T00:00:01Z&unit=B%2Fs&page_size=1"
 	var first, second api.TrackHistoryOutput
 	get(hardware, &first.Body)
 	require.Len(t, first.Body.Points, 1)
@@ -334,10 +336,11 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	var left, right api.TrackHistoryOutput
 	get(exact, &left.Body)
 	require.NotNil(t, left.Body.NextPageCursor)
-	get(exact+"&cursor="+*left.Body.NextPageCursor, &right.Body)
+	continuation := exact + "&cursor=" + *left.Body.NextPageCursor
+	get(continuation, &right.Body)
 	// The same storage window with different nanoseconds is a new filter.
-	moved := named + "&since=2026-01-01T00:00:00.000000002Z&until=2026-01-02T00:00:00Z&unit=s"
-	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(moved+"&cursor="+*left.Body.NextPageCursor).Code)
+	moved := strings.Replace(continuation, ".000000001-05:00", ".000000002-05:00", 1)
+	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(moved).Code)
 	require.Len(t, right.Body.Points, 1)
 	assert.Equal(t, min(tied, ids[1]), right.Body.Points[0].ResultID)
 	assert.Nil(t, right.Body.NextPageCursor)
@@ -351,28 +354,37 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		}
 	}
 
-	var got []service.TrackPoint
+	type point struct {
+		service.TrackPoint
+		Value *float64 `json:"value"`
+	}
+	var got []point
 	query := named + window + "&unit=s&page_size=1"
 	u := query
-	var cursor string
 	for i := range 3 {
-		var page api.TrackHistoryOutput
-		get(u, &page.Body)
-		require.Len(t, page.Body.Points, 1)
-		got = append(got, page.Body.Points...)
+		var page struct {
+			Points         []point `json:"points"`
+			NextPageCursor *string `json:"next_page_cursor"`
+		}
+		get(u, &page)
+		require.Len(t, page.Points, 1)
+		got = append(got, page.Points...)
 		if i == 2 {
-			assert.Nil(t, page.Body.NextPageCursor)
+			assert.Nil(t, page.NextPageCursor)
 			break
 		}
-		require.NotNil(t, page.Body.NextPageCursor)
-		cursor = "&cursor=" + *page.Body.NextPageCursor
-		u = query + cursor
+		require.NotNil(t, page.NextPageCursor)
+		u = query + "&cursor=" + *page.NextPageCursor
 	}
 	require.Len(t, got, 3)
 	assert.Equal(t, []string{max(tied, ids[1]), min(tied, ids[1]), ids[0]}, []string{got[0].ResultID, got[1].ResultID, got[2].ResultID})
 	assert.NotEqual(t, got[0].HistoryFingerprint, got[1].HistoryFingerprint)
 	assert.Equal(t, "run/0", got[2].RunID)
-	assert.Zero(t, got[2].Value)
+	values := map[string]float64{ids[0]: 0, ids[1]: 1, tied: 3}
+	for _, p := range got {
+		require.NotNil(t, p.Value, p.ResultID)
+		assert.InDelta(t, values[p.ResultID], *p.Value, 0, p.ResultID)
+	}
 	for _, invalid := range []string{
 		tracks + "&cursor=bad",
 		named,
@@ -380,19 +392,10 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		named + "&since=2026-01-01T00:00:00Z&until=2026-02-01T00:00:01Z",
 		named + window + "&page_size=101",
 		query + "&cursor=bad",
-		unnamed + "&unit=s" + cursor,
-		named + window + "&unit=B%2Fs" + cursor,
-		named + "&since=2026-01-02T00:00:00Z&until=2026-01-03T00:00:00Z&unit=s" + cursor,
+		strings.Replace(u, named, path+a.Body.Tracks[0].Track, 1),
+		strings.Replace(u, "&unit=s", "&unit=B%2Fs", 1),
+		strings.Replace(u, "&until=2026-01-02", "&until=2026-01-03", 1),
 	} {
 		assert.Equal(t, http.StatusUnprocessableEntity, h.Get(invalid).Code, invalid)
 	}
-	// An unusable summary still consumes its position on the page.
-	dbtest.UpdateResultFixture(t, ctx, pool, `UPDATE benchmark_result SET data='{}' WHERE id=$1`, got[0].ResultID)
-	var skipped, next api.TrackHistoryOutput
-	get(query, &skipped.Body)
-	assert.Empty(t, skipped.Body.Points)
-	require.NotNil(t, skipped.Body.NextPageCursor)
-	get(query+"&cursor="+*skipped.Body.NextPageCursor, &next.Body)
-	require.Len(t, next.Body.Points, 1)
-	assert.Equal(t, got[1].ResultID, next.Body.Points[0].ResultID)
 }

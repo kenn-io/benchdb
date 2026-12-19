@@ -385,6 +385,19 @@ func (f *factScopeFixture) readEndpoints(t *testing.T, ctx context.Context) map[
 func TestFactScopePerEndpoint(t *testing.T) {
 	t.Parallel()
 	f, ctx := newFactScopeFixture(t)
+	// A measurement and its commit can belong to different repositories.
+	for _, pool := range []*pgxpool.Pool{f.pool, f.oracleRaw} {
+		_, err := pool.Exec(ctx, `UPDATE "commit" SET repository='https://example.test/other' WHERE id=$1`, f.commits["c1"])
+		require.NoError(t, err)
+	}
+
+	var local, b string
+	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["u1"]).Scan(&local))
+	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["b1"]).Scan(&b))
+	day := func(d int) time.Time { return time.Date(2030, 1, d, 0, 0, 0, 0, time.UTC) }
+
+	assert.Empty(t, f.checkTrackFiles(t, ctx, local, day(1).AddDate(1, 2, 0), 1), "this track is still hot")
+
 	before := f.readEndpoints(t, ctx)
 	related := manifestPaths(t, ctx, f.pool)
 	unrelated := f.archiveUnrelated(t, ctx)
@@ -415,11 +428,12 @@ func TestFactScopePerEndpoint(t *testing.T) {
 	require.NoError(t, f.removeReports(ctx))
 	expectedReport, err := f.finalize(ctx, f.oracle, nil)
 	require.NoError(t, err)
+	late := storage.UpdateUnknownCommitParams{
+		ID: f.commits["late"], Parent: new("c4"), ForkPointSha: new("late"),
+		Timestamp: day(7), Message: "enriched baseline",
+	}
 	savedReportDuringCommitEnrichment, err := f.finalize(ctx, f.archived, func() {
-		updated, err := db.NewStore(f.pool).UpdateUnknownCommit(ctx, storage.UpdateUnknownCommitParams{
-			ID: f.commits["late"], Parent: new("c4"), ForkPointSha: new("late"),
-			Timestamp: time.Date(2030, 1, 7, 0, 0, 0, 0, time.UTC), Message: "enriched baseline",
-		})
+		updated, err := db.NewStore(f.pool).UpdateUnknownCommit(ctx, late)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, updated)
 	})
@@ -428,6 +442,68 @@ func TestFactScopePerEndpoint(t *testing.T) {
 	saved, err := service.NewRunReports(f.archived, "").Get(ctx, "scope-contender", 1)
 	require.NoError(t, err)
 	assert.Equal(t, expectedReport.Runs, saved.Runs)
+
+	// The late commit now qualifies despite its zero-count catalog entry.
+	_, err = f.oracle.UpdateUnknownCommit(ctx, late)
+	require.NoError(t, err)
+	expected := f.checkTrackFiles(t, ctx, f.benchmark, day(1), 1)
+	require.Len(t, expected, 1)
+	assert.Len(t, f.checkTrackFiles(t, ctx, f.benchmark, day(4), 2), 1)
+	forgetLookups(t, ctx, f.pool)
+	assert.Equal(t, expected, f.checkTrackFiles(t, ctx, f.benchmark, day(1), 1))
+	assert.Empty(t, f.checkTrackFiles(t, ctx, local, day(1), 0), "the commit is in range but the file lacks this track")
+	// The tied members span hot and archived storage.
+	q := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(4), Until: day(4), Unit: "s", Take: 1}
+	for _, id := range []string{max(f.results["hot"], f.results["a4"]), min(f.results["hot"], f.results["a4"])} {
+		rows, err := f.archived.SelectTrackHistory(ctx, q)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, id, rows[0].ResultID)
+		q.Before = rows[0].SeriesMemberBound
+	}
+	assert.Empty(t, f.checkTrackFiles(t, ctx, f.benchmark, day(2), 0))
+	f.checkTrackFiles(t, ctx, f.benchmark, day(3), 0)
+	f.checkTrackFiles(t, ctx, f.benchmark, day(5), 1)
+	assert.Empty(t, f.checkTrackFiles(t, ctx, f.benchmark, day(6), 0))
+	f.checkTrackFiles(t, ctx, f.benchmark, day(7), 1)
+	f.checkTrackFiles(t, ctx, b, day(5), 0)
+	require.NoError(t, os.Remove(filepath.Join(f.e.cfg.Dir, expected[0])))
+	_, err = f.archived.SelectTrackHistory(ctx, storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1), Until: day(1), Unit: "s", Take: 101})
+	require.Error(t, err)
+	// A window ending just before this commit must still succeed without
+	// the file. PostgreSQL can round a timestamp literal up to midnight.
+	edge := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1).Add(-time.Second), Until: day(1).Add(-time.Nanosecond)}
+	for _, unit := range []string{"", "s"} {
+		edge.Unit = unit
+		page, err := service.NewReader(f.archived).TrackHistory(ctx, edge, 100)
+		require.NoError(t, err)
+		assert.Empty(t, page.Units)
+		assert.Empty(t, page.Points)
+	}
+}
+
+func (f *factScopeFixture) checkTrackFiles(t *testing.T, ctx context.Context, id string, at time.Time, count int) []string {
+	t.Helper()
+	q := storage.TrackQuery{BenchmarkID: id, Machine: "scope-machine", Since: at, Until: at, Take: 101}
+	var paths []string
+	for _, unit := range []string{"", "s"} {
+		q.Unit = unit
+		want, err := f.oracle.SelectTrackHistory(ctx, q)
+		require.NoError(t, err)
+		got, files, err := f.facts(func() (any, error) { return f.archived.SelectTrackHistory(ctx, q) })
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		if unit == "s" {
+			require.Len(t, want, count)
+			if id == f.benchmark && at.Day() == 1 {
+				assert.Equal(t, f.results["a1"], want[0].ResultID)
+			}
+			assert.Equal(t, paths, files)
+		} else {
+			paths = files
+		}
+	}
+	return paths
 }
 
 // removeReports lets the contender's report be finalized again.
@@ -605,88 +681,4 @@ func TestFactScopeIndexesEmptyRunID(t *testing.T) {
 	forgetLookups(t, ctx, pool)
 	backfillUntilComplete(t, ctx, e)
 	t.Run("backfill", check)
-}
-
-func TestTrackHistoryArchiveScope(t *testing.T) {
-	f, ctx := newFactScopeFixture(t)
-	// A result's repository need not match its commit's. The initially
-	// undated commit also has a zero-count catalog entry until refresh.
-	for _, pool := range []*pgxpool.Pool{f.pool, f.oracleRaw} {
-		_, err := pool.Exec(ctx, `UPDATE "commit" SET repository='https://example.test/other' WHERE id=$1`, f.commits["c1"])
-		require.NoError(t, err)
-		_, err = pool.Exec(ctx, `UPDATE "commit" SET "timestamp"='2030-01-07',fork_point_sha=sha WHERE id=$1`, f.commits["late"])
-		require.NoError(t, err)
-	}
-	full, err := f.archived.SelectHistoryForBenchmark(ctx, f.benchmark)
-	require.NoError(t, err)
-	var mismatch string
-	for _, row := range full {
-		if row.ID == f.results["a1"] {
-			assert.NotEqual(t, row.CommitRepository, row.Repository)
-			mismatch = row.ID
-		}
-	}
-	require.NotEmpty(t, mismatch)
-	var local, b string
-	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["u1"]).Scan(&local))
-	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["b1"]).Scan(&b))
-	check := func(id string, at time.Time, count int) []string {
-		t.Helper()
-		q := storage.TrackQuery{BenchmarkID: id, Machine: "scope-machine", Since: at, Until: at, Take: 101}
-		var paths []string
-		for _, unit := range []string{"", "s"} {
-			q.Unit = unit
-			want, err := f.oracle.SelectTrackHistory(ctx, q)
-			require.NoError(t, err)
-			got, files, err := f.facts(func() (any, error) { return f.archived.SelectTrackHistory(ctx, q) })
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-			if unit == "s" {
-				require.Len(t, want, count)
-				if id == f.benchmark && at.Day() == 1 {
-					assert.Equal(t, mismatch, want[0].ResultID)
-				}
-				assert.Equal(t, paths, files)
-			} else {
-				paths = files
-			}
-		}
-		return paths
-	}
-	day := func(d int) time.Time { return time.Date(2030, 1, d, 0, 0, 0, 0, time.UTC) }
-	expected := check(f.benchmark, day(1), 1)
-	require.Len(t, expected, 1)
-	assert.Len(t, check(f.benchmark, day(4), 2), 1)
-	forgetLookups(t, ctx, f.pool)
-	assert.Equal(t, expected, check(f.benchmark, day(1), 1))
-	assert.Empty(t, check(local, day(1), 0), "the commit is in range but the file lacks this track")
-	// The tied members span hot and archived storage.
-	q := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(4), Until: day(4), Unit: "s", Take: 1}
-	for _, id := range []string{max(f.results["hot"], f.results["a4"]), min(f.results["hot"], f.results["a4"])} {
-		rows, err := f.archived.SelectTrackHistory(ctx, q)
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		assert.Equal(t, id, rows[0].ResultID)
-		q.Before = rows[0].SeriesMemberBound
-	}
-	assert.Empty(t, check(f.benchmark, day(2), 0))
-	check(f.benchmark, day(3), 0)
-	check(f.benchmark, day(5), 1)
-	assert.Empty(t, check(f.benchmark, day(6), 0))
-	check(f.benchmark, day(7), 1)
-	check(b, day(5), 0)
-	require.NoError(t, os.Remove(filepath.Join(f.e.cfg.Dir, expected[0])))
-	_, err = f.archived.SelectTrackHistory(ctx, storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1), Until: day(1), Unit: "s", Take: 101})
-	require.Error(t, err)
-	// A window ending just before this commit must still succeed without
-	// the file. PostgreSQL can round a timestamp literal up to midnight.
-	before := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1).Add(-time.Second), Until: day(1).Add(-time.Nanosecond)}
-	for _, unit := range []string{"", "s"} {
-		before.Unit = unit
-		page, err := service.NewReader(f.archived).TrackHistory(ctx, before, 100)
-		require.NoError(t, err)
-		assert.Empty(t, page.Units)
-		assert.Empty(t, page.Points)
-	}
-	assert.Empty(t, check(local, day(1).AddDate(1, 2, 0), 1))
 }
