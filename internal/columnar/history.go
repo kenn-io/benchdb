@@ -236,3 +236,38 @@ func scanSeriesBoundary(row rowScanner) (out storage.SeriesBoundary, err error) 
 	err = row.Scan(&out.HistoryFingerprint, &out.ResultID, &out.CommitTimestamp, &out.Unit, &out.ChangeAnnotations)
 	return
 }
+
+// SelectTrackHistory checks live commits and the mutation overlay again
+// after pruning files. Catalog membership alone cannot qualify a point.
+func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) (out []storage.TrackRow, err error) {
+	const members = ` FROM benchmark_result br JOIN "commit" c ON c.id=br.commit_id JOIN hardware hw ON hw.id=br.hardware_id
+WHERE ` + historyMembership + ` AND br.benchmark_id=$1 AND hw.name=$2 AND c."timestamp" BETWEEN $3 AND $4`
+	args := []any{p.BenchmarkID, p.Machine, p.Since, p.Until}
+	err = s.read(ctx, queryScope{Track: &p}, func(ctx context.Context, q queryer) error {
+		if p.Unit == "" {
+			const units = `SELECT DISTINCT br.unit` + members + ` AND br.unit IS NOT NULL ORDER BY br.unit`
+			out, err = collectRows(ctx, q, units, args, func(row rowScanner) (r storage.TrackRow, e error) {
+				e = row.Scan(&r.Unit)
+				return
+			})
+			return err
+		}
+		var before *time.Time
+		if p.Before.ResultID != "" {
+			before = &p.Before.CommitTimestamp
+		}
+		args = append(args, p.Unit, before, p.Before.ResultID, p.Take)
+		const points = `WITH page AS (
+ SELECT br.id,br.run_id,br.history_fingerprint,c."timestamp" AS commit_time,br.unit,br.data,br.context_id` + members + `
+ AND br.unit=$5 AND ($6::TIMESTAMP IS NULL OR (c."timestamp",br.id)<($6::TIMESTAMP,$7))
+ ORDER BY c."timestamp" DESC,br.id DESC LIMIT $8)
+SELECT p.id,p.run_id,p.history_fingerprint,p.commit_time,p.unit,p.data,ctx.tags
+FROM page p JOIN context ctx ON ctx.id=p.context_id ORDER BY p.commit_time DESC,p.id DESC`
+		out, err = collectRows(ctx, q, points, args, func(row rowScanner) (r storage.TrackRow, e error) {
+			e = row.Scan(&r.ResultID, &r.RunID, &r.HistoryFingerprint, &r.CommitTimestamp, &r.Unit, denseFloats{&r.Data}, &r.ContextTags)
+			return
+		})
+		return err
+	})
+	return
+}

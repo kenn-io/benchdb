@@ -813,43 +813,6 @@ export interface MeOutputBody {
   name: string;
 }
 
-export type PreviewChoiceTags = { [key: string]: unknown };
-
-export interface PreviewChoice {
-  benchmark_id: string;
-  machine: string;
-  name: string;
-  repository: string;
-  tags: PreviewChoiceTags;
-  unit: string;
-}
-
-export type PreviewMeasurementContext = { [key: string]: unknown };
-
-export interface PreviewMeasurement {
-  commit_timestamp: string;
-  context: PreviewMeasurementContext;
-  history_fingerprint: string;
-  result_id: string;
-  run_id: string;
-  /** @nullable */
-  unit: string | null;
-  value: number;
-}
-
-export interface PreviewOutputBody {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
-  /** @nullable */
-  choices: PreviewChoice[] | null;
-  /** At least one benchmark on this page has history outside its stored preview. */
-  limited: boolean;
-  /** @nullable */
-  next_page_cursor: string | null;
-  /** @nullable */
-  points: PreviewMeasurement[] | null;
-}
-
 export type RecentRunAttentionStatus = typeof RecentRunAttentionStatus[keyof typeof RecentRunAttentionStatus];
 
 
@@ -1293,6 +1256,48 @@ export interface SubmitRequest {
   validation?: SubmitRequestValidation;
 }
 
+export type TrackChoiceTags = { [key: string]: unknown };
+
+export interface TrackChoice {
+  machine: string;
+  name: string;
+  repository: string;
+  tags: TrackChoiceTags;
+  track: string;
+}
+
+export type TrackPointContext = { [key: string]: unknown };
+
+export interface TrackPoint {
+  commit_timestamp: string;
+  context: TrackPointContext;
+  history_fingerprint: string;
+  result_id: string;
+  run_id: string;
+  unit: string;
+  value: number;
+}
+
+export interface TrackHistoryOutputBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @nullable */
+  next_page_cursor: string | null;
+  /** @nullable */
+  points: TrackPoint[] | null;
+  /** @nullable */
+  units: string[] | null;
+}
+
+export interface TracksOutputBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @nullable */
+  next_page_cursor: string | null;
+  /** @nullable */
+  tracks: TrackChoice[] | null;
+}
+
 /**
  * @nullable
  */
@@ -1320,27 +1325,23 @@ export type AuthCliStartParams = {
   state?: string;
 };
 
-export type GetBenchmarkPreviewParams = {
-  /** Filter by repository URL. */
-  repository?: string;
-  /** Cursor from a previous preview page. */
+export type GetTrackHistoryParams = {
+  /** Opaque key from /api/benchmark-tracks. */
+  track: string;
+  /** Inclusive lower commit time, RFC3339. */
+  since: string;
+  /** Inclusive upper commit time, at most 31 days after since. */
+  until: string;
+  /** Omit to discover units. Set to page through measurements. */
+  unit?: string;
+  /** Next points cursor for these exact filters. */
   cursor?: string;
   /**
-   * Benchmarks per page before point filtering.
+   * Members examined before skipping unusable summaries.
    * @minimum 1
-   * @maximum 500
+   * @maximum 100
    */
   page_size?: number;
-  /** Inclusive lower commit time, RFC3339. */
-  since?: string;
-  /** Inclusive upper commit time, RFC3339. */
-  until?: string;
-  /** Select one preview with hardware and unit. */
-  benchmark_id?: string;
-  /** Selected machine name. */
-  hardware?: string;
-  /** Selected measurement unit. */
-  unit?: string;
 };
 
 export type ListBenchmarkResultsParams = {
@@ -1363,6 +1364,18 @@ export type ListBenchmarkResultsParams = {
 export type UploadResultArtifactParams = {
   name: string;
   kind?: string;
+};
+
+export type ListBenchmarkTracksParams = {
+  /** Filter by repository URL. */
+  repository?: string;
+  /** Next track cursor from the preceding page. */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  page_size?: number;
 };
 
 export type ListBenchmarksParams = {
@@ -1801,24 +1814,24 @@ const getAuthLogoutUrl = () => {
 }
 
 /**
- * @summary List recent benchmark choices or read up to 20 points for one machine and unit
+ * @summary List units or page through one unit of default-branch history within 31 days
  */
-const getBenchmarkPreview = (
-    params?: GetBenchmarkPreviewParams, options?: AxiosRequestConfig
- ): Promise<AxiosResponse<PreviewOutputBody>> => {
+const getTrackHistory = (
+    params: GetTrackHistoryParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<TrackHistoryOutputBody>> => {
     return axiosInstance.get(
-      `/api/benchmark-previews`,{
+      `/api/benchmark-points`,{
     ...options,
         params: {...params, ...options?.params},}
     );
   }
-const getGetBenchmarkPreviewUrl = (params?: GetBenchmarkPreviewParams,) => {
+const getGetTrackHistoryUrl = (params: GetTrackHistoryParams,) => {
 
   return axiosInstance.create({
     baseURL: '',
     params: null,
   }).getUri({
-    url: `/api/benchmark-previews`,
+    url: `/api/benchmark-points`,
     baseURL: '',
     params,
 
@@ -2024,6 +2037,31 @@ const getSetResultBaselineOverrideUrl = (id: string,) => {
     url: `/api/benchmark-results/${encodeURIComponent(id)}/baseline-override`,
     baseURL: '',
 
+
+  });
+}
+
+/**
+ * @summary List benchmark and machine pairs across all dates
+ */
+const listBenchmarkTracks = (
+    params?: ListBenchmarkTracksParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<TracksOutputBody>> => {
+    return axiosInstance.get(
+      `/api/benchmark-tracks`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getListBenchmarkTracksUrl = (params?: ListBenchmarkTracksParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/benchmark-tracks`,
+    baseURL: '',
+    params,
 
   });
 }
@@ -2536,7 +2574,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getBenchmarkPreview,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetBenchmarkPreviewUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarkTracks,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarkTracksUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2549,7 +2587,7 @@ export type AuthCliExchangeResult = AxiosResponse<CliExchangeOutputBody>
 export type AuthCliStartResult = AxiosResponse<ErrorModel>
 export type AuthLoginResult = AxiosResponse<ErrorModel>
 export type AuthLogoutResult = AxiosResponse<void>
-export type GetBenchmarkPreviewResult = AxiosResponse<PreviewOutputBody>
+export type GetTrackHistoryResult = AxiosResponse<TrackHistoryOutputBody>
 export type ListBenchmarkResultsResult = AxiosResponse<ResultPage>
 export type DeleteResultResult = AxiosResponse<void>
 export type GetBenchmarkResultResult = AxiosResponse<ResultDetail>
@@ -2558,6 +2596,7 @@ export type UploadResultArtifactResult = AxiosResponse<ArtifactMetadata>
 export type DeleteResultArtifactResult = AxiosResponse<void>
 export type DownloadResultArtifactResult = AxiosResponse<Blob>
 export type SetResultBaselineOverrideResult = AxiosResponse<ResultDetail>
+export type ListBenchmarkTracksResult = AxiosResponse<TracksOutputBody>
 export type ListBenchmarksResult = AxiosResponse<BenchmarkPage>
 export type GetBenchmarkHistoryResult = AxiosResponse<BenchmarkHistory>
 export type GetCiReportResult = AxiosResponse<CIReport>

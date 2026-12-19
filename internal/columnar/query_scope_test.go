@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,12 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/benchdb/internal/api"
 	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/service"
@@ -610,39 +607,76 @@ func TestFactScopeIndexesEmptyRunID(t *testing.T) {
 	t.Run("backfill", check)
 }
 
-func TestBenchmarkPreviewArchiveScope(t *testing.T) {
+func TestTrackHistoryArchiveScope(t *testing.T) {
 	f, ctx := newFactScopeFixture(t)
-	unrelated := f.archiveUnrelated(t, ctx)
-	require.NotEmpty(t, unrelated)
-	_, h := humatest.New(t)
-	api.NewReadHandler(service.NewReader(f.archived)).Register(h)
-	page := "/api/benchmark-previews?repository=" + scopeRepository
-	selection := "/api/benchmark-previews?benchmark_id=" + f.benchmark + "&hardware=scope-machine&unit=s&until=2030-01-01T00:00:00Z"
-
-	read := func(path string, status int) []string {
-		t.Helper()
-		_, files, err := f.facts(func() (any, error) {
-			resp := h.Get(path)
-			assert.Equal(t, status, resp.Code, resp.Body.String())
-			if path == selection && status == http.StatusOK {
-				var result service.PreviewPage
-				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
-				require.Len(t, result.Points, 1)
-				assert.Equal(t, f.results["a1"], result.Points[0].ResultID)
-				assert.Equal(t, "scope-run-1", result.Points[0].RunID)
-			}
-			return nil, nil
-		})
+	// A result's repository need not match its commit's. The initially
+	// undated commit also has a zero-count catalog entry until refresh.
+	for _, pool := range []*pgxpool.Pool{f.pool, f.oracleRaw} {
+		_, err := pool.Exec(ctx, `UPDATE "commit" SET repository='https://example.test/other' WHERE id=$1`, f.commits["c1"])
 		require.NoError(t, err)
-		return files
+		_, err = pool.Exec(ctx, `UPDATE "commit" SET "timestamp"='2030-01-07',fork_point_sha=sha WHERE id=$1`, f.commits["late"])
+		require.NoError(t, err)
 	}
-	assert.Empty(t, read(page, http.StatusOK))
-	files := read(selection, http.StatusOK)
-	require.Len(t, files, 1)
-	assert.NotContains(t, unrelated, files[0])
-
+	full, err := f.archived.SelectHistoryForBenchmark(ctx, f.benchmark)
+	require.NoError(t, err)
+	var mismatch string
+	for _, row := range full {
+		if row.ID == f.results["a1"] {
+			assert.NotEqual(t, row.CommitRepository, row.Repository)
+			mismatch = row.ID
+		}
+	}
+	require.NotEmpty(t, mismatch)
+	var local, b string
+	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["u1"]).Scan(&local))
+	require.NoError(t, f.oracleRaw.QueryRow(ctx, "SELECT benchmark_id FROM benchmark_result WHERE id=$1", f.results["b1"]).Scan(&b))
+	check := func(id string, at time.Time, count int) []string {
+		t.Helper()
+		q := storage.TrackQuery{BenchmarkID: id, Machine: "scope-machine", Since: at, Until: at, Take: 101}
+		var paths []string
+		for _, unit := range []string{"", "s"} {
+			q.Unit = unit
+			want, err := f.oracle.SelectTrackHistory(ctx, q)
+			require.NoError(t, err)
+			got, files, err := f.facts(func() (any, error) { return f.archived.SelectTrackHistory(ctx, q) })
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			if unit == "s" {
+				require.Len(t, want, count)
+				if id == f.benchmark && at.Day() == 1 {
+					assert.Equal(t, mismatch, want[0].ResultID)
+				}
+				assert.Equal(t, paths, files)
+			} else {
+				paths = files
+			}
+		}
+		return paths
+	}
+	day := func(d int) time.Time { return time.Date(2030, 1, d, 0, 0, 0, 0, time.UTC) }
+	expected := check(f.benchmark, day(1), 1)
+	require.Len(t, expected, 1)
+	assert.Len(t, check(f.benchmark, day(4), 2), 1)
 	forgetLookups(t, ctx, f.pool)
-	assert.Empty(t, read(page, http.StatusOK))
-	assert.Empty(t, read(selection, http.StatusServiceUnavailable))
-	assert.NotEmpty(t, read("/api/benchmark-results/"+f.results["a1"], http.StatusOK))
+	assert.Equal(t, expected, check(f.benchmark, day(1), 1))
+	assert.Empty(t, check(local, day(1), 0), "the commit is in range but the file lacks this track")
+	// The tied members span hot and archived storage.
+	q := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(4), Until: day(4), Unit: "s", Take: 1}
+	for _, id := range []string{max(f.results["hot"], f.results["a4"]), min(f.results["hot"], f.results["a4"])} {
+		rows, err := f.archived.SelectTrackHistory(ctx, q)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, id, rows[0].ResultID)
+		q.Before = rows[0].SeriesMemberBound
+	}
+	assert.Empty(t, check(f.benchmark, day(2), 0))
+	check(f.benchmark, day(3), 0)
+	check(f.benchmark, day(5), 1)
+	assert.Empty(t, check(f.benchmark, day(6), 0))
+	check(f.benchmark, day(7), 1)
+	check(b, day(5), 0)
+	require.NoError(t, os.Remove(filepath.Join(f.e.cfg.Dir, expected[0])))
+	_, err = f.archived.SelectTrackHistory(ctx, storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Since: day(1), Until: day(1), Unit: "s", Take: 101})
+	require.Error(t, err)
+	assert.Empty(t, check(local, day(1).AddDate(1, 2, 0), 1))
 }

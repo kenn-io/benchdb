@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/benchdb/internal/api"
+	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/service"
 	"go.kenn.io/benchdb/internal/stats"
 )
@@ -234,52 +235,117 @@ func TestListMachinesOffersEveryMachineWithBenchmarkHistory(t *testing.T) {
 	assert.Equal(t, []string{}, machines("?repository="+url.QueryEscape("https://github.com/org/none")))
 }
 
-func TestBenchmarkPreview(t *testing.T) {
-	tapi, pool, ctx := seedAPI(t)
+func TestBenchmarkTrackHistory(t *testing.T) {
+	h, pool, ctx := seedAPI(t)
 	var ids []string
-	for i := range 22 {
-		ids = append(ids, seedResult(t, tapi, seedOpts{
-			sha: fmt.Sprint(i), ts: day(i), data: []float64{float64(i)},
-			context: map[string]any{"compiler": fmt.Sprint(i % 2)}, runID: fmt.Sprintf("run/%d", i),
-		}))
+	for i := range 24 {
+		unit := "s"
+		if i > 1 {
+			unit = "B/s"
+		}
+		ids = append(ids, seedResult(t, h, seedOpts{sha: fmt.Sprint(i), ts: day(i), runID: fmt.Sprintf("run/%d", i), unit: unit, data: []float64{float64(i)}}))
 	}
-	seedResult(t, tapi, seedOpts{machine: "other", sha: "other", ts: day(4), data: []float64{99}})
-	seedResult(t, tapi, seedOpts{machine: "other", sha: "bytes", ts: day(4), unit: "B/s", data: []float64{20}})
+	tied := seedResult(t, h, seedOpts{sha: "same", ts: day(1), data: []float64{3}, context: map[string]any{"compiler": "clang"}})
+	seedResult(t, h, seedOpts{sha: "excluded", ts: day(1), data: []float64{4}, changeAnnotations: map[string]any{"exclude_from_history": true}})
+	seedResult(t, h, seedOpts{sha: "repo", ts: day(1), repo: "https://github.com/demo/other", data: []float64{4}})
+	body := validBody()
+	body["machine_info"].(map[string]any)["name"] = ""
+	body["machine_info"].(map[string]any)["cpu_core_count"] = 12
+	body["timestamp"] = "2026-01-01T00:00:00Z"
+	resp := h.Post("/api/results", "Authorization: Bearer "+testToken, body)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	// Same name and context as the original machine, different hardware.
+	body["machine_info"].(map[string]any)["name"] = "m1"
+	body["github"] = map[string]string{"commit": "upgrade", "repository": defaultRepo}
+	body["timestamp"] = "2026-01-03T00:00:00.000123Z"
+	body["stats"] = map[string]any{"data": []float64{7}, "unit": "B/s"}
+	resp = h.Post("/api/results", "Authorization: Bearer "+testToken, body)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	var upgrade struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &upgrade))
 	drainVerdicts(t, ctx, pool)
-	id := getResultDetail(t, tapi, ids[0]).BenchmarkID
-	const path = "/api/benchmark-previews?"
-	get := func(query string) service.PreviewPage {
+	get := func(path string, out any) {
 		t.Helper()
-		resp := tapi.Get(path + query)
+		resp := h.Get(path)
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-		var page service.PreviewPage
-		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
-		return page
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), out))
 	}
-	const window = "since=2026-01-03T00:00:00Z&until=2026-01-09T00:00:00Z"
-	page := get(window)
-	require.Len(t, page.Choices, 3)
-	assert.Empty(t, page.Points)
-	assert.True(t, page.Limited)
-	assert.Empty(t, get(window+"&repository=another").Choices)
-	selection := "benchmark_id=" + id + "&hardware=m1&unit=s"
-	selected := get(selection + "&" + window)
-	require.Len(t, selected.Points, 7)
-	assert.True(t, selected.Limited)
-	for i, point := range selected.Points {
-		assert.Equal(t, ids[i+2], point.ResultID)
-		assert.Equal(t, fmt.Sprintf("run/%d", i+2), point.RunID)
-		assert.Equal(t, fmt.Sprint(i%2), point.Context["compiler"])
-		assert.Equal(t, fpForResult(t, tapi, ids[i+2]), point.HistoryFingerprint)
+	const tracks = "/api/benchmark-tracks?page_size=1&repository=" + defaultRepo
+	var a, b api.TracksOutput
+	get(tracks, &a.Body)
+	require.Len(t, a.Body.Tracks, 1)
+	assert.Empty(t, a.Body.Tracks[0].Machine)
+	require.NotNil(t, a.Body.NextPageCursor)
+	get(tracks+"&cursor="+*a.Body.NextPageCursor, &b.Body)
+	require.Len(t, b.Body.Tracks, 1)
+	assert.Equal(t, "m1", b.Body.Tracks[0].Machine)
+	assert.Nil(t, b.Body.NextPageCursor)
+	const path = "/api/benchmark-points?track="
+	const window = "&since=2025-12-31T19:00:00-05:00&until=2026-01-02T00:00:00Z"
+	unnamed := path + a.Body.Tracks[0].Track + window
+	named := path + b.Body.Tracks[0].Track
+	var empty, units api.TrackHistoryOutput
+	get(unnamed+"&unit=s", &empty.Body)
+	require.Len(t, empty.Body.Points, 1)
+	get(named+window, &units.Body)
+	assert.Equal(t, []string{"s"}, units.Body.Units)
+	assert.Empty(t, units.Body.Points)
+	hardware := named + "&since=2026-01-03T00:00:00Z&until=2026-01-03T00:00:01Z&unit=B%2Fs&page_size=1"
+	var first, second api.TrackHistoryOutput
+	get(hardware, &first.Body)
+	require.Len(t, first.Body.Points, 1)
+	require.NotNil(t, first.Body.NextPageCursor)
+	get(hardware+"&cursor="+*first.Body.NextPageCursor, &second.Body)
+	require.Len(t, second.Body.Points, 1)
+	assert.Nil(t, second.Body.NextPageCursor)
+	assert.Equal(t, upgrade.ID, first.Body.Points[0].ResultID)
+	assert.Equal(t, ids[2], second.Body.Points[0].ResultID)
+	assert.NotEqual(t, first.Body.Points[0].HistoryFingerprint, second.Body.Points[0].HistoryFingerprint)
+
+	var got []service.TrackPoint
+	query := named + window + "&unit=s&page_size=1"
+	u := query
+	var cursor string
+	for i := range 3 {
+		var page api.TrackHistoryOutput
+		get(u, &page.Body)
+		require.Len(t, page.Body.Points, 1)
+		got = append(got, page.Body.Points...)
+		if i == 2 {
+			assert.Nil(t, page.Body.NextPageCursor)
+			break
+		}
+		require.NotNil(t, page.Body.NextPageCursor)
+		cursor = "&cursor=" + *page.Body.NextPageCursor
+		u = query + cursor
 	}
-	assert.Len(t, get(selection).Points, 20)
-	assert.Empty(t, get(selection+"&until=2026-01-02T00:00:00Z").Points)
-	other := get("benchmark_id=" + id + "&hardware=other&unit=s")
-	assert.False(t, other.Limited)
-	require.Len(t, other.Points, 1)
-	assert.InDelta(t, 99.0, other.Points[0].Value, 1e-9)
-	assert.Empty(t, get("benchmark_id="+id+"&hardware=m1&unit=B%2Fs").Points)
-	for _, query := range []string{"page_size=501", "unit=s", "since=bad", "until=bad", "cursor=bad", selection + "&cursor=bad"} {
-		assert.Equal(t, http.StatusUnprocessableEntity, tapi.Get(path+query).Code, query)
+	require.Len(t, got, 3)
+	assert.Equal(t, []string{max(tied, ids[1]), min(tied, ids[1]), ids[0]}, []string{got[0].ResultID, got[1].ResultID, got[2].ResultID})
+	assert.NotEqual(t, got[0].HistoryFingerprint, got[1].HistoryFingerprint)
+	assert.Equal(t, "run/0", got[2].RunID)
+	assert.Zero(t, got[2].Value)
+	for _, invalid := range []string{
+		tracks + "&cursor=bad",
+		named,
+		named + "&since=2026-02-01T00:00:00Z&until=2026-01-01T00:00:00Z",
+		named + "&since=2026-01-01T00:00:00Z&until=2026-02-01T00:00:01Z",
+		named + window + "&page_size=101",
+		query + "&cursor=bad",
+		unnamed + "&unit=s" + cursor,
+		named + window + "&unit=B%2Fs" + cursor,
+		named + "&since=2026-01-02T00:00:00Z&until=2026-01-03T00:00:00Z&unit=s" + cursor,
+	} {
+		assert.Equal(t, http.StatusUnprocessableEntity, h.Get(invalid).Code, invalid)
 	}
+	// An unusable summary still consumes its position on the page.
+	dbtest.UpdateResultFixture(t, ctx, pool, `UPDATE benchmark_result SET data='{}' WHERE id=$1`, got[0].ResultID)
+	var skipped, next api.TrackHistoryOutput
+	get(query, &skipped.Body)
+	assert.Empty(t, skipped.Body.Points)
+	require.NotNil(t, skipped.Body.NextPageCursor)
+	get(query+"&cursor="+*skipped.Body.NextPageCursor, &next.Body)
+	require.Len(t, next.Body.Points, 1)
+	assert.Equal(t, got[1].ResultID, next.Body.Points[0].ResultID)
 }

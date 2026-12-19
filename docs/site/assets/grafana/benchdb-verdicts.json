@@ -77,8 +77,8 @@
         }
       },
       {
-        "name": "history_cursor",
-        "label": "History cursor",
+        "name": "track_cursor",
+        "label": "Track cursor",
         "type": "textbox",
         "query": "",
         "current": {
@@ -109,7 +109,7 @@
             "source": "url",
             "parser": "jq-backend",
             "format": "table",
-            "url": "/api/benchmark-previews",
+            "url": "/api/benchmark-tracks",
             "url_options": {
               "method": "GET",
               "params": [
@@ -123,19 +123,11 @@
                 },
                 {
                   "key": "cursor",
-                  "value": "${history_cursor}"
-                },
-                {
-                  "key": "since",
-                  "value": "${__from:date:iso}"
-                },
-                {
-                  "key": "until",
-                  "value": "${__to:date:iso}"
+                  "value": "${track_cursor}"
                 }
               ]
             },
-            "root_selector": "if (.choices | length) == 0 then [{__text: (if .limited then \"No matching preview · preview limited\" else \"No matching preview\" end), __value: \"ping\"}] else [.choices[] | {__text: ([.name, (.tags | tojson), .machine, .unit, .repository] | join(\" · \")), __value: (\"benchmark-previews?benchmark_id=\" + .benchmark_id + \"&hardware=\" + (.machine | @uri) + \"&unit=\" + (.unit | @uri))}] end",
+            "root_selector": "if (.tracks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.tracks[] | {__text: ([.name, (.tags | tojson), (if .machine == \"\" then \"(unnamed machine)\" else .machine end), .repository] | join(\" · \")), __value: (\"benchmark-points?track=\" + .track)}] end",
             "columns": [
               {
                 "selector": "__text",
@@ -150,6 +142,70 @@
             ]
           }
         }
+      },
+      {
+        "name": "unit",
+        "label": "Unit",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "refresh": 2,
+        "skipUrlSync": true,
+        "allowCustomValue": false,
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "A",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "${DS_INFINITY}"
+            },
+            "type": "json",
+            "source": "url",
+            "parser": "jq-backend",
+            "format": "table",
+            "url": "/api/${history:raw}",
+            "url_options": {
+              "method": "GET",
+              "params": [
+                {
+                  "key": "since",
+                  "value": "${__from:date:iso}"
+                },
+                {
+                  "key": "until",
+                  "value": "${__to:date:iso}"
+                }
+              ]
+            },
+            "root_selector": "if (.units | length) == 0 then [{__text: \"No matching units\", __value: \"\"}] else [.units[] | {__text: ., __value: .}] end",
+            "columns": [
+              {
+                "selector": "__text",
+                "text": "__text",
+                "type": "string"
+              },
+              {
+                "selector": "__value",
+                "text": "__value",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "points_cursor",
+        "label": "Points cursor",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "skipUrlSync": true
       }
     ]
   },
@@ -249,7 +305,7 @@
           "source": "url",
           "parser": "backend",
           "format": "table",
-          "url": "/api/benchmark-previews",
+          "url": "/api/benchmark-tracks",
           "url_options": {
             "method": "GET",
             "params": [
@@ -263,15 +319,7 @@
               },
               {
                 "key": "cursor",
-                "value": "${history_cursor}"
-              },
-              {
-                "key": "since",
-                "value": "${__from:date:iso}"
-              },
-              {
-                "key": "until",
-                "value": "${__to:date:iso}"
+                "value": "${track_cursor}"
               }
             ]
           },
@@ -279,7 +327,7 @@
           "columns": [
             {
               "selector": "next_page_cursor",
-              "text": "Next history cursor",
+              "text": "Next track cursor",
               "type": "string"
             }
           ]
@@ -387,7 +435,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Next history cursor"
+              "options": "Next track cursor"
             },
             "properties": [
               {
@@ -415,7 +463,7 @@
               "Stable": 3,
               "Insufficient": 4,
               "Next page cursor": 5,
-              "Next history cursor": 6
+              "Next track cursor": 6
             }
           }
         }
@@ -709,10 +757,10 @@
       }
     },
     {
-      "id": 3,
-      "title": "Recent history · up to 20 points",
-      "description": "In-range points from the latest 20 eligible default-branch results per machine across units and contexts. Preview limited means some history is missing. Check Next history cursor for more benchmarks. Click a dot to open its run or result.",
-      "type": "timeseries",
+      "id": 4,
+      "title": "History page",
+      "description": "Each page examines up to 100 default-branch results. Clear Points cursor after changing the track, unit or dates. Use a fixed range of up to 31 days for paging.",
+      "type": "table",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "${DS_INFINITY}"
@@ -721,7 +769,7 @@
         "x": 0,
         "y": 19,
         "w": 24,
-        "h": 8
+        "h": 3
       },
       "targets": [
         {
@@ -739,20 +787,24 @@
             "method": "GET",
             "params": [
               {
-                "key": "repository",
-                "value": "${repository}"
-              },
-              {
                 "key": "since",
                 "value": "${__from:date:iso}"
               },
               {
                 "key": "until",
                 "value": "${__to:date:iso}"
+              },
+              {
+                "key": "unit",
+                "value": "${unit}"
+              },
+              {
+                "key": "cursor",
+                "value": "${points_cursor}"
               }
             ]
           },
-          "root_selector": ".limited as $limited | [ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end) + (if $limited then \" · preview limited\" else \"\" end)), Group: (\"series-\" + (($i % 5) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)})",
+          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + (($i % 5) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
           "columns": [
             {
               "selector": "Time",
@@ -778,11 +830,134 @@
               "selector": "Path",
               "text": "Path",
               "type": "string"
+            },
+            {
+              "selector": "Measurements",
+              "text": "Measurements",
+              "type": "string"
+            },
+            {
+              "selector": "Next points cursor",
+              "text": "Next points cursor",
+              "type": "string"
             }
           ]
         }
       ],
       "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Measurements",
+                "config": {
+                  "id": "isNotNull"
+                }
+              }
+            ],
+            "match": "all",
+            "type": "include"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Measurements",
+                "Next points cursor"
+              ]
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Measurements"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Next points cursor"
+            },
+            "properties": [
+              {
+                "id": "custom.inspect",
+                "value": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Benchmark history · ${unit:text}",
+      "description": "Measurements by commit time, grouped by context, hardware and unit. Click a dot to open its run or result.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 4,
+          "withTransforms": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Time",
+                "config": {
+                  "id": "isNotNull"
+                }
+              }
+            ],
+            "match": "all",
+            "type": "include"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Time",
+                "Value",
+                "Series",
+                "Group",
+                "Path"
+              ]
+            }
+          }
+        },
         {
           "id": "sortBy",
           "options": {

@@ -206,24 +206,3 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 	})
 	return
 }
-
-// SelectPreviewDetails reads a single machine's stored preview in one snapshot.
-// Unlike ordinary detail reads, this must never fall back to all fact files.
-func (s *Store) SelectPreviewDetails(ctx context.Context, ids []string) (out []storage.PreviewDetail, err error) {
-	err = s.pinned(ctx, func(ctx context.Context, q *ReadSnapshot) error {
-		if !q.lookups && len(q.files) != 0 {
-			return storage.ErrPreviewIndexPending
-		}
-		if err := q.selectFacts(ctx, queryScope{ResultIDs: ids}); err != nil {
-			return err
-		}
-		out, err = collectRows(ctx, q, `SELECT br.id, br.run_id, br.history_fingerprint, c.tags
-FROM benchmark_result br JOIN context c ON c.id=br.context_id
-WHERE br.id IN (SELECT unnest($1::VARCHAR[]))`, []any{ids}, func(row rowScanner) (d storage.PreviewDetail, err error) {
-			err = row.Scan(&d.ID, &d.RunID, &d.HistoryFingerprint, &d.ContextTags)
-			return
-		})
-		return err
-	})
-	return
-}

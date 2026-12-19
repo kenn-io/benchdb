@@ -97,12 +97,18 @@ func (h *ReadHandler) Register(api huma.API) {
 	}, h.getBenchmarks)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "get-benchmark-preview",
-		Summary:     "List recent benchmark choices or read up to 20 points for one machine and unit",
+		OperationID: "list-benchmark-tracks",
+		Summary:     "List benchmark and machine pairs across all dates",
 		Method:      http.MethodGet,
-		Path:        "/api/benchmark-previews",
-		Errors:      []int{http.StatusServiceUnavailable},
-	}, h.getPreview)
+		Path:        "/api/benchmark-tracks",
+	}, h.getTracks)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-track-history",
+		Summary:     "List units or page through one unit of default-branch history within 31 days",
+		Method:      http.MethodGet,
+		Path:        "/api/benchmark-points",
+	}, h.getTrackHistory)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-benchmark-history",

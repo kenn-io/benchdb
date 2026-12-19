@@ -1589,18 +1589,42 @@ func ciReportRunKeyArrays(keys []storage.CIReportRunKey) ([]string, []string) {
 	return runIDs, commitIDs
 }
 
-// SelectPreviewPage uses the stored PostgreSQL tracks even on an archive
-// store. A preview needs neither window counts nor archived latest values.
-func (s *Store) SelectPreviewPage(ctx context.Context, p storage.BenchmarkListParams) ([]storage.BenchmarkPageRow, error) {
-	return benchmarkPageRows(ctx, s.q, p)
-}
-
-func (s *Store) SelectPreviewDetails(ctx context.Context, ids []string) ([]storage.PreviewDetail, error) {
-	rows, err := s.q.db.Query(ctx, `SELECT br.id, br.run_id, br.history_fingerprint, c.tags
-FROM benchmark_result_local br JOIN context c ON c.id=br.context_id
-WHERE br.id=ANY($1::text[])`, ids)
+func (s *Store) SelectBenchmarkTracks(ctx context.Context, repo *string, after storage.TrackKey, take int32) ([]storage.TrackLabel, error) {
+	rows, err := s.q.SelectBenchmarkTracks(ctx, SelectBenchmarkTracksParams{
+		Repository: repo, AfterID: after.BenchmarkID, AfterMachine: after.Machine, Take: take,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[storage.PreviewDetail])
+	tracks := make([]storage.TrackLabel, len(rows))
+	for i, r := range rows {
+		tracks[i] = storage.TrackLabel{BenchmarkID: r.BenchmarkID, Machine: r.MachineName, Repository: r.Repository, Name: r.Name, Tags: r.Tags}
+	}
+	return tracks, nil
+}
+
+func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
+	params := SelectTrackHistoryParams{
+		BenchmarkID: p.BenchmarkID, Machine: p.Machine, Since: p.Since, Until: p.Until,
+		SelectedUnit: p.Unit, Take: p.Take,
+	}
+	if p.Before.ResultID != "" {
+		params.BeforeTime, params.BeforeID = &p.Before.CommitTimestamp, p.Before.ResultID
+	}
+	rows, err := s.q.SelectTrackHistory(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrackRow, len(rows))
+	for i, r := range rows {
+		if p.Unit == "" {
+			out[i].Unit = *r.Unit
+			continue
+		}
+		out[i] = storage.TrackRow{
+			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
+			HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
+		}
+	}
+	return out, nil
 }

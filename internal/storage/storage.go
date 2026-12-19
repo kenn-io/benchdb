@@ -67,8 +67,8 @@ type Store interface {
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
 	GetBenchmarkResultDetail(ctx context.Context, id string) (ResultDetailRow, error)
-	SelectPreviewPage(ctx context.Context, p BenchmarkListParams) ([]BenchmarkPageRow, error)
-	SelectPreviewDetails(ctx context.Context, ids []string) ([]PreviewDetail, error)
+	SelectBenchmarkTracks(ctx context.Context, repo *string, after TrackKey, take int32) ([]TrackLabel, error)
+	SelectTrackHistory(ctx context.Context, p TrackQuery) ([]TrackRow, error)
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
@@ -963,11 +963,30 @@ type CIReportResultRow struct {
 	ChangeAnnotations     []byte
 }
 
-// PreviewDetail supplies the identity fields absent from stored preview points.
-type PreviewDetail struct {
-	ID, RunID, HistoryFingerprint string
-	ContextTags                   []byte
+// TrackKey identifies one benchmark on one machine. The empty machine name
+// is an exact key, never a wildcard.
+type TrackKey struct {
+	BenchmarkID, Machine string
 }
 
-// ErrPreviewIndexPending prevents a preview from scanning an unindexed archive.
-var ErrPreviewIndexPending = errors.New("archive lookups are still being built")
+type TrackLabel struct {
+	TrackKey
+	Repository, Name string
+	Tags             []byte
+}
+
+type TrackQuery struct {
+	TrackKey
+	Since, Until time.Time
+	Unit         string
+	Before       SeriesMemberBound
+	Take         int32
+}
+
+// TrackRow contains only Unit during unit discovery.
+type TrackRow struct {
+	SeriesMemberBound
+	Unit, RunID, HistoryFingerprint string
+	Data                            []float64
+	ContextTags                     []byte
+}

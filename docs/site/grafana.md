@@ -1,15 +1,15 @@
-# Grafana verdicts and recent history
+# Grafana verdicts and benchmark history
 
 Use the Grafana dashboard to check a benchmark's current verdict and plot
-up to 20 recent default-branch results for one machine and unit.
+default-branch measurements beside your telemetry for one machine and unit.
 Click a point to investigate it in BenchDB.
 
 BenchDB computes the [benchmark statuses](regression-analysis.md#benchmark-statuses)
 (`regressed`, `improved`, `stable`, or `insufficient`). The chart shows
 measurements. Changing the time range does not recalculate the verdicts.
 
-Use a BenchDB server that provides `GET /api/benchmark-previews`. This
-dashboard was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
+Use a server with the [history endpoints](#api-reads) below. The dashboard
+was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
 
 ## Setup
 
@@ -34,10 +34,10 @@ dashboard was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
     - **Repository** (`repository`): a repository URL to show one repository.
       Use the exact URL BenchDB stores, as shown in the Repository column.
       Leave it empty to show all.
-    - **Page cursor** and **History cursor** start empty. See
-      [Pages](#pages).
-    - **History**: choose a benchmark by name, tags, machine, unit and
-      repository on the current history page. Shared URLs omit the selection.
+    - Leave the three [cursors](#pages) empty to start on the first page.
+    - In **History**, choose a benchmark by name, tags, machine and
+      repository. Then choose a **Unit** available in the time range.
+      Shared URLs omit both selections and the points cursor.
 5. Save the dashboard.
 
 ## Keep BenchDB private
@@ -56,7 +56,7 @@ The **status panel** sits above the table:
 | Status | `Recomputing, statuses may change` while BenchDB has queued recompute work for the selected repository. Statuses settle within seconds. `Current` means no recompute was queued when the panel read. |
 | Regressed, improved, stable, insufficient | How many benchmarks match the filters, by status. These counts cover every matching benchmark, not only the rows in the table. |
 | Next page cursor | The cursor for the page after the one in the table. Blank on the last page. |
-| Next history cursor | The cursor for the next page of benchmarks in **History**. Blank on the last page. |
+| Next track cursor | The cursor for the next page of benchmark and machine pairs in **History**. Blank on the last page. |
 
 The **verdict table** lists benchmarks in BenchDB's order, regressions first,
 then by name:
@@ -72,8 +72,8 @@ then by name:
 | Change % | How far that machine's latest result moved from its history mean. Positive means the value went up, whatever the unit's direction, so the sign alone does not mean a regression. Blank when units are missing or differ, or the mean is zero. |
 | Unit | The result unit. Blank when units are missing or differ, and the status is then `insufficient`. |
 
-**Recent history** plots each result's single value summary at its commit
-time. A change in context or hardware starts a separate line, even if the
+**Benchmark history** plots each result's single value summary at its
+commit time. A change in context or hardware starts a separate line, even if the
 machine name stays the same. The legend shows the context, unit and first
 eight characters of the series fingerprint so you can distinguish hardware
 changes. When several results in the same series share a millisecond,
@@ -86,63 +86,57 @@ Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
 For the full trend, click the benchmark name in the table. Extend the time
 range to include its latest commit if the benchmark is missing there.
 
-The panels and **History** selector read separately, so they can disagree
-briefly. Refresh after a recompute finishes to update the verdicts and points.
-If the selector fails to refresh, Grafana can keep the previous points.
-Resolve the error and refresh before using the chart.
+The selectors and verdict panels refresh separately. A new track can
+take a few seconds to appear while BenchDB recomputes. If a selector
+request fails, Grafana can keep an earlier selection. Check the error
+and refresh before using the chart. **History page** and the chart share
+one response.
 
-With no matching benchmarks, the table shows Grafana's **No data** message. The
-status panel still shows the zero counts and whether BenchDB is recomputing.
-If a request fails, check the panel's error for details.
+## Time range
+
+The default is the last 30 days. Choose up to 31 days at a time. Both ends
+are inclusive. A rerun appears at the original commit time. Older points
+remain available even if the machine's latest commit falls outside the
+range and the verdict table shows **No data**.
+
+Only default-branch results with a dated commit and a recognized unit
+qualify. BenchDB skips errors and results marked `exclude_from_history`.
+**No tracks** means the current repository page is empty. **No matching
+units** means the selected track has no eligible unit in this range.
 
 ## Pages
 
-The verdict table and **History** have separate pages of up to 500
-benchmarks. The table filters machines by latest commit before paging.
-**History** pages through the repository first, then offers machines and
-units with preview points in range. Even an empty history page can have
-a next page.
+Use absolute dates when paging through points. Relative dates move on
+refresh and invalidate the points cursor. Copy the entire next cursor
+with the cell's inspect button, paste it into the matching field, and
+press Enter. A blank next cursor marks the last page.
 
-1. Copy **Next page cursor** for the table or **Next history cursor** for
-   the chart from the status panel. Use the cell's inspect button to copy
-   all of a long value.
-2. Paste the value into **Page cursor** or **History cursor**, respectively,
-   and press Enter. Repeat until the corresponding next cursor is blank.
+| Copy | Paste into | What advances |
+| --- | --- | --- |
+| Next page cursor | Page cursor | Up to 500 verdicts, filtered by latest commit. |
+| Next track cursor | Track cursor | Up to 500 benchmark and machine pairs across all dates in the repository. |
+| Next points cursor | Points cursor | Up to 100 results for the selected track, unit and range, newest first. |
 
-Clear a cursor to return to the first page. Clear both after changing
-repository or time range, or after a recompute, since statuses can move
-benchmarks between pages. If a cursor causes a `422` error, clear it or
-copy it again.
+A result without a usable summary takes a place on the page. **0 plotted ·
+more** means you can still advance. Clear **Points cursor** before changing
+the track, unit or dates. Clear all cursors after changing repositories,
+or to restart after a recompute. For a `422` error, check the range and
+clear stale cursors.
 
-## Time range and limits
+## API reads
 
-The default range is the last 30 days. Both ends are inclusive. The chart
-checks each point's commit time, so a later commit can hide a machine in
-the verdict table while its earlier points still appear in **History**.
-
-BenchDB keeps the latest 20 eligible points per benchmark and machine
-across units and contexts. Only default-branch results with a commit time
-and a usable summary qualify. BenchDB skips errors and results marked
-`exclude_from_history`. Moving the range back cannot recover points that
-have left this preview.
-
-**Preview limited** in the legend means the machine has history outside
-its stored preview. The omitted points may be outside the selected range
-or use another unit. **No matching preview** means no stored points match
-on this page. In that case the limit indicator applies to the whole page.
-
-### API reads
-
-- The two verdict panels each read `/api/benchmarks`. Their existing counts
-  can require archive reads across the page.
-- **History** and the status panel each read a page of
-  `/api/benchmark-previews` for the choices and next cursor. These reads
-  use stored PostgreSQL previews without opening archive files.
-- The chart reads the same endpoint once with `benchmark_id`, `hardware`
-  and `unit`. BenchDB resolves at most 20 result IDs together, including
-  indexed archived results. While archive lookups are incomplete this read
-  returns `503`. Retry after indexing finishes. With no selection the chart
-  calls `/api/ping` instead.
+- The two verdict panels each call `GET /api/benchmarks`. Counting results
+  can require archive reads beyond the chart's time range.
+- **History** and the status panel each read `GET /api/benchmark-tracks`
+  from PostgreSQL for the choices and next cursor.
+- **Unit** calls `GET /api/benchmark-points` with the opaque `track` key
+  and inclusive RFC3339 `since` and `until`. **History page** adds `unit`
+  and an optional `cursor` for the measurements. With no track selected
+  the dashboard calls `/api/ping`.
+- Each history read checks archived catalogs for commits in the window
+  and reads only candidate files that also contain the track. A page
+  limit bounds the rows returned. The number of files depends on how
+  the measurements are distributed.
 
 BenchDB's service metrics on `/metrics` are separate. See
 [Metrics](operations.md#metrics) in Operations.

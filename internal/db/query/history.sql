@@ -125,3 +125,46 @@ WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
   AND br.error IS NULL
   AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
 ORDER BY br.history_fingerprint, c."timestamp", br.id;
+
+-- name: SelectBenchmarkTracks :many
+-- Page the stored machine keys before fetching labels. Discovery never
+-- filters on the latest verdict's date or decodes its preview.
+WITH page AS MATERIALIZED (
+  SELECT benchmark_id, machine_name, case_id, repository
+  FROM benchmark_verdict
+  WHERE (sqlc.narg('repository')::text IS NULL OR repository = sqlc.narg('repository'))
+    AND (benchmark_id, machine_name) > (sqlc.arg('after_id')::text, sqlc.arg('after_machine')::text)
+  ORDER BY benchmark_id, machine_name
+  LIMIT sqlc.arg('take')
+)
+SELECT p.benchmark_id, p.machine_name, p.repository, cs.name, cs.tags
+FROM page p JOIN "case" cs ON cs.id = p.case_id
+ORDER BY p.benchmark_id, p.machine_name;
+
+-- name: SelectTrackHistory :many
+-- Discovery and points use the same membership, including the live commit
+-- date. The empty-unit branch projects only distinct unit names.
+WITH eligible AS NOT MATERIALIZED (
+  SELECT br.id, br.run_id, br.history_fingerprint, br.context_id, br.unit, br.data,
+         c."timestamp" AS commit_time
+  FROM benchmark_result_local br
+  JOIN hardware hw ON hw.id = br.hardware_id
+  JOIN commit c ON c.id = br.commit_id
+  WHERE br.benchmark_id = sqlc.arg('benchmark_id') AND hw.name = sqlc.arg('machine')
+    AND br.error IS NULL AND br.unit IS NOT NULL
+    AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+    AND c.sha = c.fork_point_sha
+    AND c."timestamp" BETWEEN sqlc.arg('since')::timestamp AND sqlc.arg('until')::timestamp
+), page AS (
+  SELECT * FROM eligible
+  WHERE sqlc.arg('selected_unit')::text <> '' AND unit = sqlc.arg('selected_unit')
+    AND (sqlc.narg('before_time')::timestamp IS NULL OR
+      (commit_time, id) < (sqlc.narg('before_time'), sqlc.arg('before_id')::text))
+  ORDER BY commit_time DESC, id DESC LIMIT sqlc.arg('take')
+)
+SELECT p.id, p.run_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
+FROM page p JOIN context ctx ON ctx.id = p.context_id
+UNION ALL
+SELECT DISTINCT '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
+FROM eligible WHERE sqlc.arg('selected_unit')::text = ''
+ORDER BY commit_time DESC, id DESC, unit;
