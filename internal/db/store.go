@@ -1588,3 +1588,19 @@ func ciReportRunKeyArrays(keys []storage.CIReportRunKey) ([]string, []string) {
 	}
 	return runIDs, commitIDs
 }
+
+// SelectPreviewPage uses the stored PostgreSQL tracks even on an archive
+// store. A preview needs neither window counts nor archived latest values.
+func (s *Store) SelectPreviewPage(ctx context.Context, p storage.BenchmarkListParams) ([]storage.BenchmarkPageRow, error) {
+	return benchmarkPageRows(ctx, s.q, p)
+}
+
+func (s *Store) SelectPreviewDetails(ctx context.Context, ids []string) ([]storage.PreviewDetail, error) {
+	rows, err := s.q.db.Query(ctx, `SELECT br.id, br.run_id, br.history_fingerprint, c.tags
+FROM benchmark_result_local br JOIN context c ON c.id=br.context_id
+WHERE br.id=ANY($1::text[])`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[storage.PreviewDetail])
+}

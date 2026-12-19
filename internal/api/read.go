@@ -97,6 +97,14 @@ func (h *ReadHandler) Register(api huma.API) {
 	}, h.getBenchmarks)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "get-benchmark-preview",
+		Summary:     "List recent benchmark choices or read up to 20 points for one machine and unit",
+		Method:      http.MethodGet,
+		Path:        "/api/benchmark-previews",
+		Errors:      []int{http.StatusServiceUnavailable},
+	}, h.getPreview)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "get-benchmark-history",
 		Summary:     "Get all machine tracks for a logical benchmark",
 		Method:      http.MethodGet,

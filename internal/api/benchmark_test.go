@@ -233,3 +233,53 @@ func TestListMachinesOffersEveryMachineWithBenchmarkHistory(t *testing.T) {
 	assert.Equal(t, []string{"arm-1"}, machines("?repository="+url.QueryEscape(other)))
 	assert.Equal(t, []string{}, machines("?repository="+url.QueryEscape("https://github.com/org/none")))
 }
+
+func TestBenchmarkPreview(t *testing.T) {
+	tapi, pool, ctx := seedAPI(t)
+	var ids []string
+	for i := range 22 {
+		ids = append(ids, seedResult(t, tapi, seedOpts{
+			sha: fmt.Sprint(i), ts: day(i), data: []float64{float64(i)},
+			context: map[string]any{"compiler": fmt.Sprint(i % 2)}, runID: fmt.Sprintf("run/%d", i),
+		}))
+	}
+	seedResult(t, tapi, seedOpts{machine: "other", sha: "other", ts: day(4), data: []float64{99}})
+	seedResult(t, tapi, seedOpts{machine: "other", sha: "bytes", ts: day(4), unit: "B/s", data: []float64{20}})
+	drainVerdicts(t, ctx, pool)
+	id := getResultDetail(t, tapi, ids[0]).BenchmarkID
+	const path = "/api/benchmark-previews?"
+	get := func(query string) service.PreviewPage {
+		t.Helper()
+		resp := tapi.Get(path + query)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		var page service.PreviewPage
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
+		return page
+	}
+	const window = "since=2026-01-03T00:00:00Z&until=2026-01-09T00:00:00Z"
+	page := get(window)
+	require.Len(t, page.Choices, 3)
+	assert.Empty(t, page.Points)
+	assert.True(t, page.Limited)
+	assert.Empty(t, get(window+"&repository=another").Choices)
+	selection := "benchmark_id=" + id + "&hardware=m1&unit=s"
+	selected := get(selection + "&" + window)
+	require.Len(t, selected.Points, 7)
+	assert.True(t, selected.Limited)
+	for i, point := range selected.Points {
+		assert.Equal(t, ids[i+2], point.ResultID)
+		assert.Equal(t, fmt.Sprintf("run/%d", i+2), point.RunID)
+		assert.Equal(t, fmt.Sprint(i%2), point.Context["compiler"])
+		assert.Equal(t, fpForResult(t, tapi, ids[i+2]), point.HistoryFingerprint)
+	}
+	assert.Len(t, get(selection).Points, 20)
+	assert.Empty(t, get(selection+"&until=2026-01-02T00:00:00Z").Points)
+	other := get("benchmark_id=" + id + "&hardware=other&unit=s")
+	assert.False(t, other.Limited)
+	require.Len(t, other.Points, 1)
+	assert.InDelta(t, 99.0, other.Points[0].Value, 1e-9)
+	assert.Empty(t, get("benchmark_id="+id+"&hardware=m1&unit=B%2Fs").Points)
+	for _, query := range []string{"page_size=501", "unit=s", "since=bad", "until=bad", "cursor=bad", selection + "&cursor=bad"} {
+		assert.Equal(t, http.StatusUnprocessableEntity, tapi.Get(path+query).Code, query)
+	}
+}

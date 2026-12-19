@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/benchdb/internal/service"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 type ListBenchmarksInput struct {
@@ -111,4 +114,59 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 		return nil, &cursorError{reason: "unknown status " + parts[0]}
 	}
 	return &service.BenchmarkCursor{Status: parts[0], ID: parts[1], Name: parts[2]}, nil
+}
+
+type PreviewInput struct {
+	Repository  string `query:"repository" doc:"Filter by repository URL."`
+	Cursor      string `query:"cursor" doc:"Cursor from a previous preview page."`
+	PageSize    int    `query:"page_size" default:"100" minimum:"1" maximum:"500" doc:"Benchmarks per page before point filtering."`
+	Since       string `query:"since" doc:"Inclusive lower commit time, RFC3339."`
+	Until       string `query:"until" doc:"Inclusive upper commit time, RFC3339."`
+	BenchmarkID string `query:"benchmark_id" doc:"Select one preview with hardware and unit."`
+	Hardware    string `query:"hardware" doc:"Selected machine name."`
+	Unit        string `query:"unit" doc:"Selected measurement unit."`
+}
+
+type PreviewOutput struct {
+	Body struct {
+		service.PreviewPage
+		NextPageCursor *string `json:"next_page_cursor"`
+	}
+}
+
+func (h *ReadHandler) getPreview(ctx context.Context, in *PreviewInput) (*PreviewOutput, error) {
+	q := service.BenchmarkQuery{PageSize: in.PageSize}
+	setIfNonEmpty(&q.Repository, in.Repository)
+	if in.BenchmarkID != "" || in.Hardware != "" || in.Unit != "" {
+		if in.BenchmarkID == "" || in.Hardware == "" || in.Unit == "" || in.Cursor != "" {
+			return nil, huma.Error422UnprocessableEntity("select benchmark_id, hardware and unit together without a cursor")
+		}
+		q.BenchmarkID, q.Hardware = &in.BenchmarkID, &in.Hardware
+	} else if in.Cursor != "" {
+		cursor, err := decodeBenchmarkCursor(in.Cursor)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity("invalid cursor: " + err.Error())
+		}
+		q.Cursor = cursor
+	}
+	var since, until *time.Time
+	if err := parseUTCBound(in.Since, "since", &since); err != nil {
+		return nil, err
+	}
+	if err := parseUTCBound(in.Until, "until", &until); err != nil {
+		return nil, err
+	}
+	page, err := h.reader.BenchmarkPreview(ctx, q, in.Unit, since, until)
+	if errors.Is(err, storage.ErrPreviewIndexPending) {
+		return nil, huma.Error503ServiceUnavailable(err.Error())
+	}
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	out := &PreviewOutput{}
+	out.Body.PreviewPage = *page
+	if page.NextCursor != nil {
+		out.Body.NextPageCursor = new(encodeBenchmarkCursor(*page.NextCursor))
+	}
+	return out, nil
 }

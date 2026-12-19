@@ -77,6 +77,16 @@
         }
       },
       {
+        "name": "history_cursor",
+        "label": "History cursor",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
         "name": "history",
         "label": "History",
         "type": "query",
@@ -99,7 +109,7 @@
             "source": "url",
             "parser": "jq-backend",
             "format": "table",
-            "url": "/api/benchmarks",
+            "url": "/api/benchmark-previews",
             "url_options": {
               "method": "GET",
               "params": [
@@ -112,20 +122,20 @@
                   "value": "${repository}"
                 },
                 {
-                  "key": "active_since",
+                  "key": "cursor",
+                  "value": "${history_cursor}"
+                },
+                {
+                  "key": "since",
                   "value": "${__from:date:iso}"
                 },
                 {
-                  "key": "active_until",
+                  "key": "until",
                   "value": "${__to:date:iso}"
-                },
-                {
-                  "key": "cursor",
-                  "value": "${cursor}"
                 }
               ]
             },
-            "root_selector": "[.benchmarks[] as $b | $b.preview_tracks[] | .machine_name as $m | .points | group_by(.unit)[] | .[0].unit as $u | select($u != null and $u != \"\") | {__text: ([$b.name, ($b.tags | del(.name) | tojson), $m, $u, $b.repository] | join(\" · \")), __value: (.[-5:] | group_by(.commit_timestamp) | map(to_entries[] | \"benchmark-results/\" + .value.result_id + (if .key == 0 then \"\" else \"#repeat\" end)) | join(\",\"))}] | if length == 0 then [{__text:\"No history\", __value:\"ping\"}] else . end",
+            "root_selector": "if (.choices | length) == 0 then [{__text: (if .limited then \"No matching preview · preview limited\" else \"No matching preview\" end), __value: \"ping\"}] else [.choices[] | {__text: ([.name, (.tags | tojson), .machine, .unit, .repository] | join(\" · \")), __value: (\"benchmark-previews?benchmark_id=\" + .benchmark_id + \"&hardware=\" + (.machine | @uri) + \"&unit=\" + (.unit | @uri))}] end",
             "columns": [
               {
                 "selector": "__text",
@@ -225,6 +235,51 @@
             {
               "selector": "next_page_cursor",
               "text": "Next page cursor",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "${DS_INFINITY}"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/benchmark-previews",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "page_size",
+                "value": "500"
+              },
+              {
+                "key": "repository",
+                "value": "${repository}"
+              },
+              {
+                "key": "cursor",
+                "value": "${history_cursor}"
+              },
+              {
+                "key": "since",
+                "value": "${__from:date:iso}"
+              },
+              {
+                "key": "until",
+                "value": "${__to:date:iso}"
+              }
+            ]
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "next_page_cursor",
+              "text": "Next history cursor",
               "type": "string"
             }
           ]
@@ -328,10 +383,28 @@
                 "value": true
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Next history cursor"
+            },
+            "properties": [
+              {
+                "id": "custom.inspect",
+                "value": true
+              }
+            ]
           }
         ]
       },
       "transformations": [
+        {
+          "id": "concatenate",
+          "options": {
+            "frameNameMode": "drop"
+          }
+        },
         {
           "id": "organize",
           "options": {
@@ -341,7 +414,8 @@
               "Improved": 2,
               "Stable": 3,
               "Insufficient": 4,
-              "Next page cursor": 5
+              "Next page cursor": 5,
+              "Next history cursor": 6
             }
           }
         }
@@ -636,8 +710,8 @@
     },
     {
       "id": 3,
-      "title": "Recent history · up to 5 points",
-      "description": "Click a point to open it in BenchDB. When several results share a commit time, extra points appear separately with a result ID suffix.",
+      "title": "Recent history · up to 20 points",
+      "description": "In-range points from the latest 20 eligible default-branch results per machine across units and contexts. Preview limited means some history is missing. Check Next history cursor for more benchmarks. Click a dot to open its run or result.",
       "type": "timeseries",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -660,16 +734,25 @@
           "source": "url",
           "parser": "jq-backend",
           "format": "table",
-          "url": "/api/${__pagination.path}",
+          "url": "/api/${history:raw}",
           "url_options": {
-            "method": "GET"
+            "method": "GET",
+            "params": [
+              {
+                "key": "repository",
+                "value": "${repository}"
+              },
+              {
+                "key": "since",
+                "value": "${__from:date:iso}"
+              },
+              {
+                "key": "until",
+                "value": "${__to:date:iso}"
+              }
+            ]
           },
-          "pagination_mode": "list",
-          "pagination_max_pages": 5,
-          "pagination_param_list_field_name": "path",
-          "pagination_param_list_field_type": "replace",
-          "pagination_param_list_value": "${history:raw}",
-          "root_selector": "[select(.id != null) | .id as $id | (if (\"${history:raw}\" | contains($id + \"#repeat\")) then $id else \"\" end) as $repeat | {Time: .commit.timestamp, Value: .single_value_summary, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if $repeat == \"\" then \"\" else \" · \" + $repeat[-8:] end)), Group: (.history_fingerprint + $repeat), Unit: .unit, Path: (if .run_id == \".\" or .run_id == \"..\" then \"results/\" + .id else \"runs/\" + (.run_id | @uri) end)}]",
+          "root_selector": ".limited as $limited | [ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end) + (if $limited then \" · preview limited\" else \"\" end)), Group: (\"series-\" + (($i % 5) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)})",
           "columns": [
             {
               "selector": "Time",
@@ -689,11 +772,6 @@
             {
               "selector": "Group",
               "text": "Group",
-              "type": "string"
-            },
-            {
-              "selector": "Unit",
-              "text": "Unit",
               "type": "string"
             },
             {
@@ -720,7 +798,6 @@
           "options": {
             "fields": [
               "Group",
-              "Unit",
               "Series"
             ]
           }
@@ -732,7 +809,6 @@
             "showPoints": "always",
             "pointSize": 8
           },
-          "displayName": "${__field.labels.Series}",
           "links": [
             {
               "title": "Open in BenchDB",
@@ -741,7 +817,95 @@
             }
           ]
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/series-0-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#157bc0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/series-1-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ad6700"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/series-2-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00856f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/series-3-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ae58ad"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/series-4-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d04753"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.Series}"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "tooltip": {

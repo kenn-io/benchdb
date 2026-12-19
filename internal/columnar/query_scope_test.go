@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,10 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/benchdb/internal/api"
 	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/service"
@@ -605,4 +608,41 @@ func TestFactScopeIndexesEmptyRunID(t *testing.T) {
 	forgetLookups(t, ctx, pool)
 	backfillUntilComplete(t, ctx, e)
 	t.Run("backfill", check)
+}
+
+func TestBenchmarkPreviewArchiveScope(t *testing.T) {
+	f, ctx := newFactScopeFixture(t)
+	unrelated := f.archiveUnrelated(t, ctx)
+	require.NotEmpty(t, unrelated)
+	_, h := humatest.New(t)
+	api.NewReadHandler(service.NewReader(f.archived)).Register(h)
+	page := "/api/benchmark-previews?repository=" + scopeRepository
+	selection := "/api/benchmark-previews?benchmark_id=" + f.benchmark + "&hardware=scope-machine&unit=s&until=2030-01-01T00:00:00Z"
+
+	read := func(path string, status int) []string {
+		t.Helper()
+		_, files, err := f.facts(func() (any, error) {
+			resp := h.Get(path)
+			assert.Equal(t, status, resp.Code, resp.Body.String())
+			if path == selection && status == http.StatusOK {
+				var result service.PreviewPage
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+				require.Len(t, result.Points, 1)
+				assert.Equal(t, f.results["a1"], result.Points[0].ResultID)
+				assert.Equal(t, "scope-run-1", result.Points[0].RunID)
+			}
+			return nil, nil
+		})
+		require.NoError(t, err)
+		return files
+	}
+	assert.Empty(t, read(page, http.StatusOK))
+	files := read(selection, http.StatusOK)
+	require.Len(t, files, 1)
+	assert.NotContains(t, unrelated, files[0])
+
+	forgetLookups(t, ctx, f.pool)
+	assert.Empty(t, read(page, http.StatusOK))
+	assert.Empty(t, read(selection, http.StatusServiceUnavailable))
+	assert.NotEmpty(t, read("/api/benchmark-results/"+f.results["a1"], http.StatusOK))
 }

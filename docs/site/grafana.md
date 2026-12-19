@@ -1,14 +1,15 @@
 # Grafana verdicts and recent history
 
 Use the Grafana dashboard to check a benchmark's current verdict and plot
-up to five recent default-branch results from BenchDB's history preview.
+up to 20 recent default-branch results for one machine and unit.
 Click a point to investigate it in BenchDB.
 
 BenchDB computes the [benchmark statuses](regression-analysis.md#benchmark-statuses)
 (`regressed`, `improved`, `stable`, or `insufficient`). The chart shows
 measurements. Changing the time range does not recalculate the verdicts.
 
-Tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
+Use a BenchDB server that provides `GET /api/benchmark-previews`. This
+dashboard was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
 
 ## Setup
 
@@ -33,10 +34,10 @@ Tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
     - **Repository** (`repository`): a repository URL to show one repository.
       Use the exact URL BenchDB stores, as shown in the Repository column.
       Leave it empty to show all.
-    - **Page cursor** (`cursor`): leave it empty. See
+    - **Page cursor** and **History cursor** start empty. See
       [Pages](#pages).
     - **History**: choose a benchmark by name, tags, machine, unit and
-      repository on the current page. The selection stays out of shared URLs.
+      repository on the current history page. Shared URLs omit the selection.
 5. Save the dashboard.
 
 ## Keep BenchDB private
@@ -55,6 +56,7 @@ The **status panel** sits above the table:
 | Status | `Recomputing, statuses may change` while BenchDB has queued recompute work for the selected repository. Statuses settle within seconds. `Current` means no recompute was queued when the panel read. |
 | Regressed, improved, stable, insufficient | How many benchmarks match the filters, by status. These counts cover every matching benchmark, not only the rows in the table. |
 | Next page cursor | The cursor for the page after the one in the table. Blank on the last page. |
+| Next history cursor | The cursor for the next page of benchmarks in **History**. Blank on the last page. |
 
 The **verdict table** lists benchmarks in BenchDB's order, regressions first,
 then by name:
@@ -74,13 +76,15 @@ then by name:
 time. A change in context or hardware starts a separate line, even if the
 machine name stays the same. The legend shows the context, unit and first
 eight characters of the series fingerprint so you can distinguish hardware
-changes. At a shared commit time, each additional result gets a separate
-dot labeled with the end of its result ID. Dots with identical times and
-values overlap. Select a series in the legend to isolate it.
+changes. When several results in the same series share a millisecond,
+the first by result ID stays on the line. Each additional result gets a
+dot labeled with the end of its ID. Dots with identical times and values
+overlap. Select a series in the legend to isolate it.
 
-Click a dot and choose **Open in BenchDB** to see the run. Run IDs
-`.` and `..` open the result instead because browsers normalize those paths.
-For the full trend, click the benchmark name in the table.
+Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
+`.` or `..` opens the result instead because the run has no usable URL.
+For the full trend, click the benchmark name in the table. Extend the time
+range to include its latest commit if the benchmark is missing there.
 
 The panels and **History** selector read separately, so they can disagree
 briefly. Refresh after a recompute finishes to update the verdicts and points.
@@ -93,41 +97,52 @@ If a request fails, check the panel's error for details.
 
 ## Pages
 
-The table shows one page of up to 500 benchmarks per refresh. An empty
-**Page cursor** shows the first page. To see the next page:
+The verdict table and **History** have separate pages of up to 500
+benchmarks. The table filters machines by latest commit before paging.
+**History** pages through the repository first, then offers machines and
+units with preview points in range. Even an empty history page can have
+a next page.
 
-1. Copy the **Next page cursor** from the status panel. Select the text, or
-   use the cell's inspect button to see and copy all of it.
-2. Paste it into **Page cursor** as is and press Enter.
+1. Copy **Next page cursor** for the table or **Next history cursor** for
+   the chart from the status panel. Use the cell's inspect button to copy
+   all of a long value.
+2. Paste the value into **Page cursor** or **History cursor**, respectively,
+   and press Enter. Repeat until the corresponding next cursor is blank.
 
-Repeat until **Next page cursor** is blank, which means the table shows the
-last page. Clear **Page cursor** to go back to the first page.
-
-A cursor belongs to the filters it came from. Clear **Page cursor** after you
-change `repository` or the time range, and after a recompute finishes, since
-statuses can move benchmarks between pages. The dashboard does not clear it
-for you.
-
-If the panels fail with a `422` error after you paste a cursor, the cursor is
-incomplete or damaged. Copy it again, or clear **Page cursor**.
+Clear a cursor to return to the first page. Clear both after changing
+repository or time range, or after a recompute, since statuses can move
+benchmarks between pages. If a cursor causes a `422` error, clear it or
+copy it again.
 
 ## Time range and limits
 
-- A machine appears only if its latest eligible commit falls within the
-  range, including both endpoints. The default is the last 30 days.
-- BenchDB keeps the latest 20 preview points per benchmark and machine
-  across units and contexts. Only default-branch results with a commit time
-  and a usable summary qualify. BenchDB skips errored results and those
-  marked `exclude_from_history`.
-- The chart takes the last five in-range preview points for the chosen unit,
-  breaking commit-time ties by result ID. Points without a unit are omitted.
-  If no choices remain, **History** shows **No history** and the chart shows
-  **No data**.
-- A full refresh reads `/api/benchmarks` three times with the same filters
-  and cursor, once per table and once for **History**. Each page holds up to
-  500 benchmarks. The chart reads at most five `/api/benchmark-results/{id}`
-  paths using Infinity list pagination, or calls `/api/ping` once for an
-  empty selection. BenchDB looks up archived results by ID. These limits
-  bound requests and rows, but the work per read varies with the data.
-- BenchDB's service metrics on `/metrics` are separate. See
-  [Metrics](operations.md#metrics) in Operations.
+The default range is the last 30 days. Both ends are inclusive. The chart
+checks each point's commit time, so a later commit can hide a machine in
+the verdict table while its earlier points still appear in **History**.
+
+BenchDB keeps the latest 20 eligible points per benchmark and machine
+across units and contexts. Only default-branch results with a commit time
+and a usable summary qualify. BenchDB skips errors and results marked
+`exclude_from_history`. Moving the range back cannot recover points that
+have left this preview.
+
+**Preview limited** in the legend means the machine has history outside
+its stored preview. The omitted points may be outside the selected range
+or use another unit. **No matching preview** means no stored points match
+on this page. In that case the limit indicator applies to the whole page.
+
+### API reads
+
+- The two verdict panels each read `/api/benchmarks`. Their existing counts
+  can require archive reads across the page.
+- **History** and the status panel each read a page of
+  `/api/benchmark-previews` for the choices and next cursor. These reads
+  use stored PostgreSQL previews without opening archive files.
+- The chart reads the same endpoint once with `benchmark_id`, `hardware`
+  and `unit`. BenchDB resolves at most 20 result IDs together, including
+  indexed archived results. While archive lookups are incomplete this read
+  returns `503`. Retry after indexing finishes. With no selection the chart
+  calls `/api/ping` instead.
+
+BenchDB's service metrics on `/metrics` are separate. See
+[Metrics](operations.md#metrics) in Operations.

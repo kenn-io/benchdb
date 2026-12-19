@@ -473,6 +473,50 @@ func (o *AuthCliStartRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetBenchmarkPreviewRequestOptions is the options needed to make a request to GetBenchmarkPreview.
+type GetBenchmarkPreviewRequestOptions struct {
+	Query *GetBenchmarkPreviewQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetBenchmarkPreviewRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetBenchmarkPreviewRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetBenchmarkPreviewRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetBenchmarkPreviewRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetBenchmarkPreviewRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListBenchmarkResultsRequestOptions is the options needed to make a request to ListBenchmarkResults.
 type ListBenchmarkResultsRequestOptions struct {
 	Query *ListBenchmarkResultsQuery
@@ -1751,6 +1795,7 @@ type ClientInterface interface {
 	AuthCliStartWithResponse(ctx context.Context, options *AuthCliStartRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AuthCliStartResp, error)
 	AuthLoginWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*AuthLoginResp, error)
 	AuthLogoutWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*AuthLogoutResp, error)
+	GetBenchmarkPreviewWithResponse(ctx context.Context, options *GetBenchmarkPreviewRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetBenchmarkPreviewResp, error)
 	ListBenchmarkResultsWithResponse(ctx context.Context, options *ListBenchmarkResultsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListBenchmarkResultsResp, error)
 	DeleteResultWithResponse(ctx context.Context, options *DeleteResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteResultResp, error)
 	GetBenchmarkResultWithResponse(ctx context.Context, options *GetBenchmarkResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetBenchmarkResultResp, error)
@@ -2465,6 +2510,101 @@ func (c *Client) AuthLogoutWithResponse(ctx context.Context, reqEditors ...runti
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetBenchmarkPreview List recent benchmark choices or read up to 20 points for one machine and unit
+func (c *Client) GetBenchmarkPreviewWithResponse(ctx context.Context, options *GetBenchmarkPreviewRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetBenchmarkPreviewResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/benchmark-previews",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/benchmark-previews")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetBenchmarkPreviewResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetBenchmarkPreviewResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetBenchmarkPreviewResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 422:
+		out.ApplicationProblemPlusJSON422 = new(GetBenchmarkPreviewErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetBenchmarkPreviewErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.ApplicationProblemPlusJSON500 = new(GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.ApplicationProblemPlusJSON503 = new(GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	}
 }
 
@@ -4787,6 +4927,36 @@ type AuthCliStartQuery struct {
 	State       *string `json:"state,omitempty"`
 }
 
+type GetBenchmarkPreviewQuery struct {
+	// Repository Filter by repository URL.
+	Repository *string `json:"repository,omitempty"`
+
+	// Cursor Cursor from a previous preview page.
+	Cursor *string `json:"cursor,omitempty"`
+
+	// PageSize Benchmarks per page before point filtering.
+	PageSize *int64 `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=500"`
+
+	// Since Inclusive lower commit time, RFC3339.
+	Since *string `json:"since,omitempty"`
+
+	// Until Inclusive upper commit time, RFC3339.
+	Until *string `json:"until,omitempty"`
+
+	// BenchmarkID Select one preview with hardware and unit.
+	BenchmarkID *string `json:"benchmark_id,omitempty"`
+
+	// Hardware Selected machine name.
+	Hardware *string `json:"hardware,omitempty"`
+
+	// Unit Selected measurement unit.
+	Unit *string `json:"unit,omitempty"`
+}
+
+func (g GetBenchmarkPreviewQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type ListBenchmarkResultsQuery struct {
 	// RunID Filter by run id.
 	RunID *string `json:"run_id,omitempty"`
@@ -5058,6 +5228,14 @@ type AuthLoginResponse = ErrorModel
 
 type AuthLogoutErrorResponse = ErrorModel
 
+type GetBenchmarkPreviewResponse = PreviewOutputBody
+
+type GetBenchmarkPreviewErrorResponse = ErrorModel
+
+type GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON = ErrorModel
+
+type GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON503 = ErrorModel
+
 type ListBenchmarkResultsResponse = ResultPage
 
 type ListBenchmarkResultsErrorResponse = ErrorModel
@@ -5288,6 +5466,16 @@ type AuthLogoutResp struct {
 	StatusCode                        int
 	Headers204                        *AuthLogoutResp204Headers
 	ApplicationProblemPlusJSONDefault *AuthLogoutErrorResponse
+}
+
+type GetBenchmarkPreviewResp struct {
+	HTTPResponse                  *http.Response
+	Body                          []byte
+	StatusCode                    int
+	JSON200                       *GetBenchmarkPreviewResponse
+	ApplicationProblemPlusJSON422 *GetBenchmarkPreviewErrorResponse
+	ApplicationProblemPlusJSON500 *GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON
+	ApplicationProblemPlusJSON503 *GetBenchmarkPreviewErrorResponseApplicationProblemPlusJSON503
 }
 
 type ListBenchmarkResultsResp struct {
@@ -6864,6 +7052,77 @@ func (p PairwiseAnalysis) Validate() error {
 		if v, ok := any(p.Tolerance).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Tolerance", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PreviewChoice struct {
+	BenchmarkID string         `json:"benchmark_id" validate:"required"`
+	Machine     string         `json:"machine" validate:"required"`
+	Name        string         `json:"name" validate:"required"`
+	Repository  string         `json:"repository" validate:"required"`
+	Tags        map[string]any `json:"tags"`
+	Unit        string         `json:"unit" validate:"required"`
+}
+
+func (p PreviewChoice) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PreviewMeasurement struct {
+	CommitTimestamp    time.Time      `json:"commit_timestamp" validate:"required"`
+	Context            map[string]any `json:"context"`
+	HistoryFingerprint string         `json:"history_fingerprint" validate:"required"`
+	ResultID           string         `json:"result_id" validate:"required"`
+	RunID              string         `json:"run_id" validate:"required"`
+	Unit               *string        `json:"unit" validate:"required"`
+	Value              float64        `json:"value"`
+}
+
+func (p PreviewMeasurement) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PreviewOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema  *string         `json:"$schema,omitempty"`
+	Choices []PreviewChoice `json:"choices" validate:"required"`
+
+	// Limited At least one benchmark on this page has history outside its stored preview.
+	Limited        bool                 `json:"limited"`
+	NextPageCursor *string              `json:"next_page_cursor" validate:"required"`
+	Points         []PreviewMeasurement `json:"points" validate:"required"`
+}
+
+func (p PreviewOutputBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Choices, "required"); err != nil {
+		errors = errors.Append("Choices", err)
+	}
+	for i, item := range p.Choices {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Choices[%d]", i), err)
+			}
+		}
+	}
+	if p.NextPageCursor != nil {
+		if err := typesValidator.Var(p.NextPageCursor, "required"); err != nil {
+			errors = errors.Append("NextPageCursor", err)
+		}
+	}
+	if err := typesValidator.Var(p.Points, "required"); err != nil {
+		errors = errors.Append("Points", err)
+	}
+	for i, item := range p.Points {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Points[%d]", i), err)
 			}
 		}
 	}

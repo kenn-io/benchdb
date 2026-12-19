@@ -67,6 +67,8 @@ type Store interface {
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
 	GetBenchmarkResultDetail(ctx context.Context, id string) (ResultDetailRow, error)
+	SelectPreviewPage(ctx context.Context, p BenchmarkListParams) ([]BenchmarkPageRow, error)
+	SelectPreviewDetails(ctx context.Context, ids []string) ([]PreviewDetail, error)
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
@@ -960,3 +962,12 @@ type CIReportResultRow struct {
 	Error                 []byte
 	ChangeAnnotations     []byte
 }
+
+// PreviewDetail supplies the identity fields absent from stored preview points.
+type PreviewDetail struct {
+	ID, RunID, HistoryFingerprint string
+	ContextTags                   []byte
+}
+
+// ErrPreviewIndexPending prevents a preview from scanning an unindexed archive.
+var ErrPreviewIndexPending = errors.New("archive lookups are still being built")
