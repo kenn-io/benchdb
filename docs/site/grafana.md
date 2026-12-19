@@ -2,7 +2,7 @@
 type: Guide
 title: Grafana verdict table
 description: Display BenchDB benchmark verdicts in a Grafana dashboard.
-generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
 ---
 # Grafana verdict table
 

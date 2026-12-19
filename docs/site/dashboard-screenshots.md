@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboard screenshots
 description: View dashboard screenshots and learn how contributors capture and check them.
-generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
 ---
 # Dashboard screenshots
 

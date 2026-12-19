@@ -2,7 +2,7 @@
 type: Guide
 title: Quickstart
 description: Build the CLI and submit a first result to a BenchDB server.
-generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+generated: {by: codex/gpt-6-astra, at: "2026-10-15T02:10:17Z", x-model-estimated: true}
 ---
 # Quickstart
 

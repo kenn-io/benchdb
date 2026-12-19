@@ -2,7 +2,7 @@
 type: Instructions
 title: Review guidance
 description: Review BenchDB changes for correctness, maintainability, and user impact.
-generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+generated: {by: claude-code/claude-opus-5-5, at: "2026-11-01T20:31:26Z"}
 ---
 # Review guidance
 

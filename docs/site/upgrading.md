@@ -2,7 +2,7 @@
 type: Guide
 title: Upgrading BenchDB
 description: Upgrade or roll back a server while preserving its database and archive.
-generated: {by: codex/gpt-6.1-terra, at: "2026-12-19T08:40:57Z"}
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-29T20:15:48Z"}
 ---
 # Upgrading BenchDB
 
