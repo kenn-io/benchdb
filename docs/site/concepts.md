@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Concepts
+description: Learn about concepts in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Concepts
 
 This page defines the records BenchDB stores and the statuses it reports. Read

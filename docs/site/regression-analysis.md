@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Regression analysis
+description: Learn about regression analysis in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Regression analysis
 
 This page explains how BenchDB decides that a benchmark regressed or improved.

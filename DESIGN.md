@@ -150,6 +150,9 @@ components:
     rounded: "{rounded.sm}"
     padding: "0 10px"
     height: "34px"
+type: Design
+title: 'Design System: BenchDB'
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 
 # Design System: BenchDB

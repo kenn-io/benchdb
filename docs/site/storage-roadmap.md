@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Managed Parquet storage
+description: Learn about managed parquet storage in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Managed Parquet storage
 
 BenchDB keeps active ingestion and transactional application metadata in

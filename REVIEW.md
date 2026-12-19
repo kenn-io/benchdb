@@ -1,3 +1,9 @@
+---
+type: Instructions
+title: Review guidance
+description: Review BenchDB changes for correctness, maintainability, and user impact.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Review guidance
 
 Review agents must never assess or predict whether code compiles. Compilation

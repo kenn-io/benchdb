@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Quickstart
+description: Learn about quickstart in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Quickstart
 
 This page takes you from a source checkout to one result stored in BenchDB. You

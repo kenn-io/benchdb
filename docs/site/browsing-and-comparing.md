@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Browsing and comparing
+description: Learn about browsing and comparing in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Browsing and comparing
 
 This page describes the BenchDB dashboard, page by page. Use it to find a

@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Submitting results
+description: Learn about submitting results in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Submitting results
 
 This page is for benchmark authors and CI owners who publish results to

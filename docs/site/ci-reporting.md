@@ -1,3 +1,9 @@
+---
+type: Guide
+title: CI reporting
+description: Learn about ci reporting in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # CI reporting
 
 This page is for CI owners who want a pass or fail benchmark verdict in their

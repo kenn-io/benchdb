@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Operations
+description: Learn about operations in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Operations
 
 This page is for operators who deploy and run a BenchDB server. It covers

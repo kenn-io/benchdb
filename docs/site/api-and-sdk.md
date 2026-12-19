@@ -1,3 +1,9 @@
+---
+type: Guide
+title: API and SDK
+description: Learn about api and sdk in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # API and SDK
 
 This page lists BenchDB's HTTP endpoints and the generated Go and TypeScript

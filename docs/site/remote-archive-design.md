@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Remote archive storage design
+description: Learn about remote archive storage design in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Remote archive storage design
 
 This is the proposed extension to [managed Parquet storage](storage-roadmap.md).

@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Dashboard screenshots
+description: Learn about dashboard screenshots in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Dashboard screenshots
 
 This page shows the main dashboard pages at desktop and phone sizes. It also

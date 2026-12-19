@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Upgrading BenchDB
+description: Learn about upgrading benchdb in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Upgrading BenchDB
 
 This page is for operators moving a BenchDB server to a newer version. It

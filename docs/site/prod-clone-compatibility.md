@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Temporary production-clone migration gate
+description: Learn about temporary production-clone migration gate in BenchDB.
+generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
+---
 # Temporary production-clone migration gate
 
 This page is for maintainers who need to collect PostgreSQL diagnostics and
