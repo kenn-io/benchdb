@@ -241,8 +241,9 @@ func scanSeriesBoundary(row rowScanner) (out storage.SeriesBoundary, err error) 
 // after pruning files. Catalog membership alone cannot qualify a point.
 func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
 	const members = ` FROM benchmark_result br JOIN "commit" c ON c.id=br.commit_id JOIN hardware hw ON hw.id=br.hardware_id
-WHERE ` + historyMembership + ` AND br.benchmark_id=$1 AND hw.name=$2 AND c."timestamp" BETWEEN $3 AND $4`
-	args := []any{p.BenchmarkID, p.Machine, p.Since, p.Until}
+WHERE ` + historyMembership + ` AND br.benchmark_id=$1 AND hw.name=$2 AND c."timestamp" BETWEEN $3 AND $4
+AND ($5::VARCHAR IS NULL OR br.commit_repo_url=$5)`
+	args := []any{p.BenchmarkID, p.Machine, p.Since, p.Until, p.Repository}
 	scope := queryScope{Track: &p}
 	if p.Unit == "" {
 		const units = `SELECT DISTINCT br.unit` + members + ` AND br.unit IS NOT NULL ORDER BY br.unit`
@@ -256,14 +257,28 @@ WHERE ` + historyMembership + ` AND br.benchmark_id=$1 AND hw.name=$2 AND c."tim
 		before = &p.Before.CommitTimestamp
 	}
 	args = append(args, p.Unit, before, p.Before.ResultID, p.Take)
-	const points = `WITH page AS (
+	const page = `WITH page AS (
  SELECT br.id,br.run_id,br.history_fingerprint,c."timestamp" AS commit_time,br.unit,br.data,br.context_id` + members + `
- AND br.unit=$5 AND ($6::TIMESTAMP IS NULL OR (c."timestamp",br.id)<($6::TIMESTAMP,$7))
- ORDER BY c."timestamp" DESC,br.id DESC LIMIT $8)
-SELECT p.id,p.run_id,p.history_fingerprint,p.commit_time,p.unit,p.data,ctx.tags
-FROM page p JOIN context ctx ON ctx.id=p.context_id ORDER BY p.commit_time DESC,p.id DESC`
-	return readRows(ctx, s, scope, points, args, func(row rowScanner) (r storage.TrackRow, e error) {
-		e = row.Scan(&r.ResultID, &r.RunID, &r.HistoryFingerprint, &r.CommitTimestamp, &r.Unit, denseFloats{&r.Data}, &r.ContextTags)
-		return
+ AND br.unit=$6 AND ($7::TIMESTAMP IS NULL OR (c."timestamp",br.id)<($7::TIMESTAMP,$8))
+ ORDER BY c."timestamp" DESC,br.id DESC LIMIT $9)
+`
+	return s.trackPoints(ctx, scope, page, args)
+}
+
+func (s *Store) trackPoints(ctx context.Context, scope queryScope, page string, args []any) (out []storage.TrackRow, err error) {
+	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
+		rows, err := referencedRows(ctx, q, page+`SELECT DISTINCT context_id FROM page`, args, "context")
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, page+`SELECT p.id,p.run_id,p.history_fingerprint,p.commit_time,p.unit,p.data,ctx.tags
+FROM page p JOIN `+rows[0]+` ctx ON ctx.id=p.context_id ORDER BY p.commit_time DESC,p.id DESC`, args, scanTrackPoint)
+		return err
 	})
+	return
+}
+
+func scanTrackPoint(row rowScanner) (r storage.TrackRow, err error) {
+	err = row.Scan(&r.ResultID, &r.RunID, &r.HistoryFingerprint, &r.CommitTimestamp, &r.Unit, denseFloats{&r.Data}, &r.ContextTags)
+	return
 }

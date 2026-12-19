@@ -151,6 +151,7 @@ WITH eligible AS NOT MATERIALIZED (
   JOIN hardware hw ON hw.id = br.hardware_id
   JOIN commit c ON c.id = br.commit_id
   WHERE br.benchmark_id = sqlc.arg('benchmark_id') AND hw.name = sqlc.arg('machine')
+    AND (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository'))
     AND br.error IS NULL AND br.unit IS NOT NULL
     AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
     AND c.sha = c.fork_point_sha

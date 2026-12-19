@@ -164,24 +164,25 @@ func (h *ReadHandler) getTracks(ctx context.Context, in *TracksInput) (*TracksOu
 		return nil, mapReadError(err)
 	}
 	out := &TracksOutput{}
-	for i, t := range tracks {
-		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(trackPrefix + t.BenchmarkID + cursorSeparator + t.Machine))
-	}
 	if len(tracks) > in.PageSize {
 		tracks = tracks[:in.PageSize]
 		out.Body.NextPageCursor = &tracks[len(tracks)-1].Track
+	}
+	for i, t := range tracks {
+		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(trackPrefix + t.BenchmarkID + cursorSeparator + t.Machine))
 	}
 	out.Body.Tracks = tracks
 	return out, nil
 }
 
 type TrackHistoryInput struct {
-	Track    string `query:"track" required:"true" doc:"Opaque key from /api/benchmark-tracks."`
-	Since    string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
-	Until    string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
-	Unit     string `query:"unit" doc:"Omit to discover units. Set to page through measurements."`
-	Cursor   string `query:"cursor" doc:"Next points cursor for these exact filters."`
-	PageSize int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Members examined before skipping unusable summaries."`
+	Track      string `query:"track" required:"true" doc:"Opaque key from /api/benchmark-tracks."`
+	Repository string `query:"repository" doc:"Filter by repository URL."`
+	Since      string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
+	Until      string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
+	Unit       string `query:"unit" doc:"Omit to discover units. Set to page through measurements."`
+	Cursor     string `query:"cursor" doc:"Next points cursor for these exact filters."`
+	PageSize   int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Members examined before skipping unusable summaries."`
 }
 
 type TrackHistoryOutput struct {
@@ -194,10 +195,18 @@ type TrackHistoryOutput struct {
 const pointCursorVersion = 1
 
 type pointCursor struct {
-	Version      int `json:"version"`
-	Track, Unit  string
-	Since, Until time.Time
-	Before       storage.SeriesMemberBound
+	Version                 int `json:"version"`
+	Track, Repository, Unit string
+	Since, Until            time.Time
+	Before                  storage.SeriesMemberBound
+}
+
+func (cur pointCursor) matches(in *TrackHistoryInput, q storage.TrackQuery) bool {
+	return cur.Version == pointCursorVersion && in.Unit != "" && cur.Unit == in.Unit &&
+		cur.Track == in.Track && cur.Repository == in.Repository &&
+		cur.Since.Equal(q.Since) && cur.Until.Equal(q.Until) &&
+		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0 &&
+		!cur.Before.CommitTimestamp.Before(q.Since) && !cur.Before.CommitTimestamp.After(q.Until)
 }
 
 func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput) (*TrackHistoryOutput, error) {
@@ -219,16 +228,12 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 		return nil, huma.Error422UnprocessableEntity("unknown unit")
 	}
 	q := storage.TrackQuery{TrackKey: key, Since: *since, Until: *until, Unit: in.Unit}
+	setIfNonEmpty(&q.Repository, in.Repository)
 	if in.Cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
 		var cur pointCursor
-		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil ||
-			cur.Version != pointCursorVersion ||
-			in.Unit == "" || cur.Track != in.Track || cur.Unit != in.Unit ||
-			!cur.Since.Equal(*since) || !cur.Until.Equal(*until) ||
-			cur.Before.ResultID == "" || strings.IndexByte(cur.Before.ResultID, 0) >= 0 ||
-			cur.Before.CommitTimestamp.Before(*since) || cur.Before.CommitTimestamp.After(*until) {
-			return nil, huma.Error422UnprocessableEntity("invalid points cursor for this track, unit or range")
+		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in, q) {
+			return nil, huma.Error422UnprocessableEntity("invalid points cursor for these filters")
 		}
 		q.Before = cur.Before
 	}
@@ -240,7 +245,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out.Body.TrackPage = *page
 	if page.Next != nil {
 		data, err := json.Marshal(pointCursor{
-			Version: pointCursorVersion, Track: in.Track, Unit: in.Unit,
+			Version: pointCursorVersion, Track: in.Track, Repository: in.Repository, Unit: in.Unit,
 			Since: *since, Until: *until, Before: *page.Next,
 		})
 		if err != nil {

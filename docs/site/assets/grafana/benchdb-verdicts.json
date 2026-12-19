@@ -167,6 +167,10 @@
               "method": "GET",
               "params": [
                 {
+                  "key": "repository",
+                  "value": "${repository}"
+                },
+                {
                   "key": "since",
                   "value": "${__from:date:iso}"
                 },
@@ -766,6 +770,10 @@
           "url_options": {
             "method": "GET",
             "params": [
+              {
+                "key": "repository",
+                "value": "${repository}"
+              },
               {
                 "key": "since",
                 "value": "${__from:date:iso}"

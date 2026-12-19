@@ -146,7 +146,7 @@ func measureDimensionReads(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	require.NoError(t, e.Close())
 	quiescePostgresBackends(t, ctx, pool)
 	out := map[string]int64{}
-	for _, table := range []string{"info", "commit", "archive_file_commit"} {
+	for _, table := range []string{"info", "context", "commit", "archive_file_commit"} {
 		var tuples, scans int64
 		require.NoError(t, pool.QueryRow(ctx, `SELECT seq_tup_read+coalesce(idx_tup_fetch,0),seq_scan+coalesce(idx_scan,0)
 FROM pg_stat_user_tables WHERE relname=$1`, table).Scan(&tuples, &scans))

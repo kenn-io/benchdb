@@ -300,9 +300,17 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	var empty, units api.TrackHistoryOutput
 	get(unnamed+"&unit=s", &empty.Body)
 	require.Len(t, empty.Body.Points, 1)
-	get(named+window, &units.Body)
+	get(named+window+"&repository="+defaultRepo, &units.Body)
 	assert.Equal(t, []string{"s"}, units.Body.Units)
 	assert.Empty(t, units.Body.Points)
+	// Grafana can retain the old track if discovery fails after a repository switch.
+	for _, unit := range []string{"", "&unit=s"} {
+		var stale api.TrackHistoryOutput
+		get(named+window+"&repository=https://github.com/demo/other"+unit, &stale.Body)
+		assert.Empty(t, stale.Body.Units)
+		assert.Empty(t, stale.Body.Points)
+		assert.Nil(t, stale.Body.NextPageCursor)
+	}
 	hardware := named + "&since=2026-01-02T00:00:00Z&until=2026-01-03T00:00:01Z&unit=B%2Fs&page_size=1"
 	var first, second api.TrackHistoryOutput
 	get(hardware, &first.Body)
@@ -359,7 +367,7 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		Value *float64 `json:"value"`
 	}
 	var got []point
-	query := named + window + "&unit=s&page_size=1"
+	query := named + window + "&repository=" + defaultRepo + "&unit=s&page_size=1"
 	u := query
 	for i := range 3 {
 		var page struct {
@@ -393,6 +401,7 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		named + window + "&page_size=101",
 		query + "&cursor=bad",
 		strings.Replace(u, named, path+a.Body.Tracks[0].Track, 1),
+		strings.Replace(u, "&repository="+defaultRepo, "", 1),
 		strings.Replace(u, "&unit=s", "&unit=B%2Fs", 1),
 		strings.Replace(u, "&until=2026-01-02", "&until=2026-01-03", 1),
 	} {

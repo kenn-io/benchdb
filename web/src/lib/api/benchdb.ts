@@ -1328,6 +1328,8 @@ export type AuthCliStartParams = {
 export type GetTrackHistoryParams = {
   /** Opaque key from /api/benchmark-tracks. */
   track: string;
+  /** Filter by repository URL. */
+  repository?: string;
   /** Inclusive lower commit time, RFC3339. */
   since: string;
   /** Inclusive upper commit time, at most 31 days after since. */

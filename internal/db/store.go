@@ -1606,7 +1606,7 @@ func (s *Store) SelectBenchmarkTracks(ctx context.Context, repo *string, after s
 func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
 	params := SelectTrackHistoryParams{
 		BenchmarkID: p.BenchmarkID, Machine: p.Machine, Since: p.Since, Until: p.Until,
-		SelectedUnit: p.Unit, Take: p.Take,
+		Repository: p.Repository, SelectedUnit: p.Unit, Take: p.Take,
 	}
 	if p.Before.ResultID != "" {
 		params.BeforeTime, params.BeforeID = &p.Before.CommitTimestamp, p.Before.ResultID

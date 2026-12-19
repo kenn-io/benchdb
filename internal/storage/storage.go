@@ -977,6 +977,7 @@ type TrackLabel struct {
 
 type TrackQuery struct {
 	TrackKey
+	Repository   *string
 	Since, Until time.Time
 	Unit         string
 	Before       SeriesMemberBound

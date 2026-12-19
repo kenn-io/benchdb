@@ -140,9 +140,7 @@ func (s *ReadSnapshot) summaryCandidates(ctx context.Context, scope queryScope) 
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range selected {
-			paths[path] = true
-		}
+		addPaths(paths, selected)
 	}
 	if err := s.addCommitFiles(ctx, paths, scope.CommitIDs); err != nil {
 		return nil, err
@@ -165,10 +163,14 @@ func (s *ReadSnapshot) addCommitFiles(ctx context.Context, paths map[string]bool
 	if err != nil {
 		return fmt.Errorf("read archived commit membership: %w", err)
 	}
+	addPaths(paths, selected)
+	return nil
+}
+
+func addPaths(paths map[string]bool, selected []string) {
 	for _, path := range selected {
 		paths[path] = true
 	}
-	return nil
 }
 
 // manifestFiles maps selected paths to the pinned manifest, in path order.
@@ -202,9 +204,7 @@ WHERE c.sha=c.fork_point_sha AND c."timestamp" BETWEEN ` +
 		return nil, err
 	}
 	paths := make(map[string]bool, len(candidates))
-	for _, path := range candidates {
-		paths[path] = true
-	}
+	addPaths(paths, candidates)
 	files, err := s.manifestFiles(paths)
 	if err != nil {
 		return nil, err
@@ -219,8 +219,6 @@ WHERE `+catalogBenchmarkID+`=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}
 		return nil, err
 	}
 	clear(paths)
-	for _, path := range selected {
-		paths[path] = true
-	}
+	addPaths(paths, selected)
 	return s.manifestFiles(paths)
 }

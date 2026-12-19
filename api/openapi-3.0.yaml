@@ -2956,6 +2956,13 @@ paths:
           schema:
             description: Opaque key from /api/benchmark-tracks.
             type: string
+        - description: Filter by repository URL.
+          explode: false
+          in: query
+          name: repository
+          schema:
+            description: Filter by repository URL.
+            type: string
         - description: Inclusive lower commit time, RFC3339.
           explode: false
           in: query

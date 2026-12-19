@@ -5003,6 +5003,9 @@ type GetTrackHistoryQuery struct {
 	// Track Opaque key from /api/benchmark-tracks.
 	Track string `json:"track" validate:"required"`
 
+	// Repository Filter by repository URL.
+	Repository *string `json:"repository,omitempty"`
+
 	// Since Inclusive lower commit time, RFC3339.
 	Since string `json:"since" validate:"required"`
 

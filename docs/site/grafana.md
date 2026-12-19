@@ -89,8 +89,9 @@ range to include its latest commit if the benchmark is missing there.
 
 The selectors and verdict panels refresh separately. A new track can
 take a few seconds to appear while BenchDB recomputes. If a selector
-request fails, Grafana can keep an earlier selection. Check the error
-and refresh before using the chart.
+request fails, Grafana can keep an earlier selection. With a repository
+filter, BenchDB returns no units or points for a track from another
+repository. Refresh to reload the choices after the error clears.
 
 ## Time range
 

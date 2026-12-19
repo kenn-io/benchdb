@@ -448,6 +448,14 @@ func TestFactScopePerEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	expected := f.checkTrackFiles(t, ctx, f.benchmark, day(1), 1)
 	require.Len(t, expected, 1)
+	// The commit's repository must not admit a stale track from another repository.
+	for _, unit := range []string{"", "s"} {
+		stale := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Repository: new("https://example.test/other"),
+			Since: day(1), Until: day(1), Unit: unit, Take: 101}
+		rows, err := f.archived.SelectTrackHistory(ctx, stale)
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+	}
 	assert.Len(t, f.checkTrackFiles(t, ctx, f.benchmark, day(4), 2), 1)
 	forgetLookups(t, ctx, f.pool)
 	assert.Equal(t, expected, f.checkTrackFiles(t, ctx, f.benchmark, day(1), 1))
@@ -485,6 +493,9 @@ func TestFactScopePerEndpoint(t *testing.T) {
 func (f *factScopeFixture) checkTrackFiles(t *testing.T, ctx context.Context, id string, at time.Time, count int) []string {
 	t.Helper()
 	q := storage.TrackQuery{BenchmarkID: id, Machine: "scope-machine", Since: at, Until: at, Take: 101}
+	if id == f.benchmark {
+		q.Repository = new(scopeRepository)
+	}
 	var paths []string
 	for _, unit := range []string{"", "s"} {
 		q.Unit = unit

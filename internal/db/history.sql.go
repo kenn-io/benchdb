@@ -396,28 +396,30 @@ WITH eligible AS NOT MATERIALIZED (
   JOIN hardware hw ON hw.id = br.hardware_id
   JOIN commit c ON c.id = br.commit_id
   WHERE br.benchmark_id = $1 AND hw.name = $2
+    AND ($3::text IS NULL OR br.commit_repo_url = $3)
     AND br.error IS NULL AND br.unit IS NOT NULL
     AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
     AND c.sha = c.fork_point_sha
-    AND c."timestamp" BETWEEN $3::timestamp AND $4::timestamp
+    AND c."timestamp" BETWEEN $4::timestamp AND $5::timestamp
 ), page AS (
   SELECT id, run_id, history_fingerprint, context_id, unit, data, commit_time FROM eligible
-  WHERE $5::text <> '' AND unit = $5
-    AND ($6::timestamp IS NULL OR
-      (commit_time, id) < ($6, $7::text))
-  ORDER BY commit_time DESC, id DESC LIMIT $8
+  WHERE $6::text <> '' AND unit = $6
+    AND ($7::timestamp IS NULL OR
+      (commit_time, id) < ($7, $8::text))
+  ORDER BY commit_time DESC, id DESC LIMIT $9
 )
 SELECT p.id, p.run_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
 FROM page p JOIN context ctx ON ctx.id = p.context_id
 UNION ALL
 SELECT DISTINCT '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
-FROM eligible WHERE $5::text = ''
+FROM eligible WHERE $6::text = ''
 ORDER BY commit_time DESC, id DESC, unit
 `
 
 type SelectTrackHistoryParams struct {
 	BenchmarkID  string
 	Machine      string
+	Repository   *string
 	Since        time.Time
 	Until        time.Time
 	SelectedUnit string
@@ -442,6 +444,7 @@ func (q *Queries) SelectTrackHistory(ctx context.Context, arg SelectTrackHistory
 	rows, err := q.db.Query(ctx, selectTrackHistory,
 		arg.BenchmarkID,
 		arg.Machine,
+		arg.Repository,
 		arg.Since,
 		arg.Until,
 		arg.SelectedUnit,
