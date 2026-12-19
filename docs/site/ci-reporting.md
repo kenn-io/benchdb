@@ -367,23 +367,39 @@ Retries behave like this:
 
 ### Reevaluating after history arrives
 
-Use **Reevaluate** on a saved report when signed in with write access, or run:
+Suppose a benchmark took 100 seconds on run `pull` and 30 seconds on its
+baseline run `main`. At finalization, only one of the ten results needed for
+analysis was available, so BenchDB saved `skipped`. Nine earlier results have
+since arrived. From oldest to newest, they follow the sequence 10, 20, and
+30 seconds repeated three times.
+
+With write access, you can reevaluate the finalized report without rerunning
+the benchmark or resubmitting results. Choose **Reevaluate** on the saved
+report or run this command with `BENCHDB_TOKEN` set.
 
 ```sh
-benchdb ci reevaluate RUN_ID --server https://benchdb.example
+benchdb ci reevaluate pull --server https://benchdb.example
 ```
 
-The authenticated `POST /api/ci/reports/{run_id}/reevaluate` endpoint saves a new
-numbered evaluation. It uses the original measurement IDs, resolved baseline,
-and thresholds with the currently available historical results. It performs no
-benchmark runs. A newer default-branch run cannot replace the original baseline.
+Each successful `POST /api/ci/reports/{run_id}/reevaluate` appends a numbered
+evaluation, even on retry. BenchDB reuses the original contender and baseline
+result IDs and thresholds. It includes newly available history up to the
+original baseline result. Both `explicit_run` and `latest_default` keep the
+baseline selected at finalization, even if a newer default-branch run exists.
 Unavailable original measurements or an unrecorded baseline return HTTP 409.
-Each successful request creates an evaluation, including a repeated request.
 
-Original snapshots remain unchanged. `evaluation=2` on a saved-report API or
-page URL reads that exact evaluation; `evaluation=0` selects the latest. Omit
-it to read the original. Add `latest=true` to the summaries endpoint to select
-the latest evaluation for every run. Ordinary reads never trigger reevaluation.
+In this example, evaluation 2 detects a regression against `main`. You can
+compare the two verdicts with read-only access.
+
+| Request | Result after one reevaluation |
+| --- | --- |
+| `GET /api/ci/reports/pull` | Original snapshot (evaluation 1), still `skipped`. |
+| `GET /api/ci/reports/pull?evaluation=0` | Latest evaluation (now 2), `failure`. |
+| `GET /api/ci/reports/pull?evaluation=2` | Evaluation 2, even after later reevaluations. |
+
+The saved report page accepts the same `evaluation` parameter. Add `latest=true`
+to the summaries endpoint to select the latest evaluation for every run.
+Ordinary reads never trigger reevaluation.
 Alerts continue to consume the original run publication, without replaying it.
 
 Reports show the number of analyzed benchmarks alongside numerical comparisons.
@@ -425,8 +441,9 @@ outcome; none counts as a clean result. Deleting source results leaves the
 snapshot intact. Use `benchdb ci report` or `GET /api/ci/report` to compare
 against a different baseline.
 
-There is no API to reset or re-evaluate a saved report. A new
-`analysis_version` does not invalidate older reports. For corrected
+The API cannot reset or replace the original snapshot.
+[Reevaluation](#reevaluating-after-history-arrives) saves a separate verdict.
+A new `analysis_version` does not invalidate older reports. For corrected
 measurements, publish a new run. Correcting an existing snapshot takes an
 operator-managed database change, then a new finalization from a complete
 manifest of the remaining results. That evaluation uses the requested run, or

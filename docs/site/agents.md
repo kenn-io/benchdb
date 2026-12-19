@@ -65,6 +65,7 @@ running an expensive benchmark again.
 | Submit result files | `benchdb results submit` |
 | Fetch one result | `benchdb results get` |
 | Build a CI report | `benchdb ci report` |
+| [Reevaluate the finalized report for run `pull`](ci-reporting.md#reevaluating-after-history-arrives) after history arrives (requires write access) | `benchdb ci reevaluate pull --server https://benchdb.example` |
 | List series | `benchdb series list` |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |
