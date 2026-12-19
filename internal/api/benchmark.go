@@ -212,7 +212,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	if err := parseUTCBound(in.Until, "until", &until); err != nil {
 		return nil, err
 	}
-	if since == nil || until == nil || until.Before(*since) || until.Sub(*since) > 31*24*time.Hour {
+	if until.Before(*since) || until.Sub(*since) > 31*24*time.Hour {
 		return nil, huma.Error422UnprocessableEntity("choose an ordered commit range of at most 31 days")
 	}
 	if in.Unit != "" && !units.Known(in.Unit) {

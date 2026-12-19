@@ -81,7 +81,8 @@ eight characters of the series fingerprint so you can distinguish hardware
 changes. When several results in the same series share a millisecond,
 the first by result ID stays on the line. Each additional result gets a
 dot labeled with the end of its ID. Dots with identical times and values
-overlap. Select a series in the legend to isolate it.
+overlap. Colors repeat after ten series. Select a series in the legend
+to isolate it.
 
 Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
 `.` or `..` opens the result instead because the run has no usable URL.
@@ -135,10 +136,13 @@ clear stale cursors.
   and inclusive RFC3339 `since` and `until`. **History page** adds `unit`
   and an optional `cursor` for the measurements. With no track selected
   the dashboard calls `/api/ping`.
-- Each history read checks archived catalogs for commits in the window
-  and reads only candidate files that also contain the track. A page
-  limit bounds the rows returned. The number of files depends on how
-  the measurements are distributed.
+- Each history read checks the series catalogs of all archive files with
+  default-branch commits in the window, across repositories. An unreadable
+  catalog makes the request fail, even if it belongs to another benchmark.
+  Retry after restoring access to the catalog.
+- BenchDB reads measurements only from candidate files that also contain
+  the track. A page limit bounds the rows returned. The number of files
+  depends on how the measurements are distributed.
 
 BenchDB's service metrics on `/metrics` are separate. See
 [Metrics](operations.md#metrics) in Operations.
