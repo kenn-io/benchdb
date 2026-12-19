@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: API and SDK
-description: Learn about api and sdk in BenchDB.
+description: Explore the HTTP API and generated Go and TypeScript clients.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # API and SDK

@@ -1,7 +1,7 @@
 ---
-type: Guide
+type: Reference
 title: CLI reference
-description: Learn about cli reference in BenchDB.
+description: Find BenchDB CLI commands, flags, defaults, and environment variables.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # CLI reference

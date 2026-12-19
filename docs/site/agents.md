@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Agent and automation guide
-description: Learn about agent and automation guide in BenchDB.
+description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Agent and automation guide

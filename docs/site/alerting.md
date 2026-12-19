@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Alerting
-description: Learn about alerting in BenchDB.
+description: Configure scheduled alert rules and evaluate and deliver their events.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Alerting

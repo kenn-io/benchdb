@@ -1,7 +1,7 @@
 ---
-type: Guide
+type: Explanation
 title: Remote archive storage design
-description: Learn about remote archive storage design in BenchDB.
+description: Explore the proposed remote archive design, implementation status, and migration requirements.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Remote archive storage design

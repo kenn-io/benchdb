@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Contributing
-description: Learn about contributing in BenchDB.
+description: Develop and contribute changes using the fork workflow and local checks.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Contributing

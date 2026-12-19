@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: CI reporting
-description: Learn about ci reporting in BenchDB.
+description: Generate benchmark verdicts and reports for CI pipelines and pull requests.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # CI reporting

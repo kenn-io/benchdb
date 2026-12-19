@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Grafana verdict table
-description: Learn about grafana verdict table in BenchDB.
+description: Display BenchDB benchmark verdicts in a Grafana dashboard.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Grafana verdict table

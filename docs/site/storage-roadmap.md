@@ -1,7 +1,7 @@
 ---
-type: Guide
+type: Explanation
 title: Managed Parquet storage
-description: Learn about managed parquet storage in BenchDB.
+description: Understand managed Parquet storage, its lifecycle, and measured limits.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Managed Parquet storage

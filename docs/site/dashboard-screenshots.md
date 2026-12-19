@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Dashboard screenshots
-description: Learn about dashboard screenshots in BenchDB.
+description: View dashboard screenshots and learn how contributors capture and check them.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Dashboard screenshots

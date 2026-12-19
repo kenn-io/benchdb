@@ -1,7 +1,7 @@
 ---
-type: Guide
+type: Explanation
 title: Regression analysis
-description: Learn about regression analysis in BenchDB.
+description: Understand how BenchDB detects benchmark changes and tune its thresholds.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Regression analysis

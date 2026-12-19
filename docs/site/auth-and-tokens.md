@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Authentication and tokens
-description: Learn about authentication and tokens in BenchDB.
+description: Manage credentials and endpoint access for users, operators, and CI jobs.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Authentication and tokens

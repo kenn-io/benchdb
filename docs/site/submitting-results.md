@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Submitting results
-description: Learn about submitting results in BenchDB.
+description: Publish result JSON and diagnostic attachments with the BenchDB CLI.
 generated: {by: codex/gpt-6, at: "2026-12-19T08:28:56Z"}
 ---
 # Submitting results
