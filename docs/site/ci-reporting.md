@@ -369,8 +369,9 @@ Retries behave like this:
 
 Suppose a benchmark took 100 seconds on run `pull` and 30 seconds on its
 baseline run `main`. At finalization, only one of the ten results needed for
-analysis was available, so BenchDB saved `skipped`. Nine earlier results
-between 10 and 30 seconds have since arrived.
+analysis was available, so BenchDB saved `skipped`. Nine earlier results have
+since arrived. From oldest to newest, they follow the sequence 10, 20, and
+30 seconds repeated three times.
 
 With write access, you can reevaluate the finalized report without rerunning
 the benchmark or resubmitting results. Choose **Reevaluate** on the saved
