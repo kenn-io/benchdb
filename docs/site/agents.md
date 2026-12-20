@@ -45,7 +45,7 @@ running an expensive benchmark again.
 
 This exercise creates a disposable PostgreSQL database and BenchDB server. It
 uses only synthetic data and does not contact GitHub. Run it from a BenchDB
-source checkout with Go, Docker, Python 3, and `curl` installed. The PostgreSQL
+source checkout with Go, Docker, Python 3, `curl`, and `lsof` installed. The PostgreSQL
 image is the one used by the project's CI. The temporary operator token is for
 this local example only. Reads require no credential; a client with no token is
 the read-only identity. BenchDB does not offer read-scoped API tokens: its API
@@ -55,7 +55,8 @@ The project is `example/fixture`, the case is `synthetic-read`, the machine is
 `fixture-machine`, and the measurement is seconds (lower is better). The
 baseline and contender are different runs and commits. The script captures
 both returned result IDs before finalizing or retrying. It sends a duplicate,
-checks a conflicting retry and a partial failure, and finalizes `pull` with the explicit baseline.
+checks a conflicting retry and a partial failure, and finalizes `pull` with
+the explicit baseline. Separate cases show a missing case and a different machine.
 The initial report is inconclusive because it lacks history. Nine earlier
 measurements then arrive. One authorized reevaluation changes the decision to a
 regression while preserving the original. A read-only write attempt must fail.
@@ -101,12 +102,14 @@ server_pid=$!
 export BENCHDB_SERVER_URL="http://127.0.0.1:$server_port" BENCHDB_TOKEN=fixture-write
 ready=false
 for i in $(seq 1 60); do
-  if curl -fsS "$BENCHDB_SERVER_URL/api/ping" >/dev/null 2>&1; then ready=true; break; fi
   if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+  if lsof -nP -a -p "$server_pid" -iTCP:"$server_port" -sTCP:LISTEN -t >/dev/null 2>&1; then
+    if curl -fsS "$BENCHDB_SERVER_URL/api/ping" >/dev/null 2>&1; then ready=true; break; fi
+  fi
   sleep 1
 done
 if [ "$ready" != true ]; then cat "$work/server.log"; exit 1; fi
-python3 - <<'PYEXAMPLE'
+python3 -E - <<'PYEXAMPLE'
 import datetime, json, os, urllib.error, urllib.request
 
 server = os.environ['BENCHDB_SERVER_URL'].rstrip('/')
@@ -166,6 +169,28 @@ assert summary == expect(200, request('POST', '/api/ci/reports/pull', manifest, 
 original = expect(200, request('GET', '/api/ci/reports/pull'))
 print('original:', original['evaluation'], original['status'])
 assert original['status'] == 'skipped'
+row = original['runs'][0]['comparisons'][0]
+assert row['status'] == 'insufficient' and row['history_points'] == 1 and row['history_required'] == 10
+assert row['baseline']['result_id'] == base_response['id'] and row['contender']['result_id'] == contender['id']
+print('original comparison:', json.dumps(row))
+
+# Neither a new case nor the same case on other hardware matches the baseline.
+missing = result('mismatch', 'mismatch', '2026-01-03T00:00:00Z', 100)
+missing['tags']['name'] = 'new-case'
+other_machine = result('mismatch', 'mismatch', '2026-01-03T00:00:00Z', 100)
+other_machine['submission_key'] = 'fixture-mismatch-machine'
+other_machine['machine_info']['name'] = 'other-machine'
+missing_id = submit(missing)['id']
+machine_id = submit(other_machine)['id']
+missing_manifest = {'result_ids': [missing_id, machine_id], 'baseline': 'explicit_run', 'baseline_run_id': 'baseline'}
+expect(200, request('POST', '/api/ci/reports/mismatch', missing_manifest, True))
+missing_report = expect(200, request('GET', '/api/ci/reports/mismatch'))
+assert missing_report['status'] == 'action_required'
+rows = missing_report['runs'][0]['comparisons']
+assert {row['contender']['result_id'] for row in rows} == {missing_id, machine_id}
+assert all(row['status'] == 'missing_baseline' and row['baseline'] is None for row in rows)
+for row in rows:
+    print('missing baseline comparison:', json.dumps(row))
 for i, value in enumerate([10, 20, 30, 10, 20, 30, 10, 20, 30]):
     date = (datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i-9)).strftime('%Y-%m-%dT%H:%M:%SZ')
     submit(result('history-' + str(i), 'history-' + str(i), date, value))
@@ -177,6 +202,10 @@ first = expect(200, request('GET', '/api/ci/reports/pull?evaluation=1'))
 assert original == first == expect(200, request('GET', '/api/ci/reports/pull'))
 assert latest == expect(200, request('GET', '/api/ci/reports/pull?evaluation=2'))
 assert latest['evaluation'] == 2 and latest['status'] == 'failure', latest
+row = latest['runs'][0]['comparisons'][0]
+assert row['status'] == 'regressed' and row['history_points'] == 10 and row['history_required'] == 10
+assert row['baseline']['result_id'] == base_response['id'] and row['contender']['result_id'] == contender['id']
+print('latest comparison:', json.dumps(row))
 print('latest:', latest['evaluation'], latest['status'], '; original retained; read-only write rejected')
 # A correction after finalization is a new attempt and a new key.
 corrected = result('corrected', 'corrected', '2026-01-04T00:00:00Z', 25)
@@ -184,12 +213,14 @@ corrected_id = submit(corrected)['id']
 corrected_manifest = {'result_ids': [corrected_id], 'baseline': 'explicit_run', 'baseline_run_id': 'baseline'}
 expect(200, request('POST', '/api/ci/reports/corrected', corrected_manifest, True))
 assert original == expect(200, request('GET', '/api/ci/reports/pull'))
-print('corrected run ID:', corrected_id)
+print('corrected run ID:', corrected['run_id'], 'result ID:', corrected_id)
 PYEXAMPLE
 )
 ```
 
-Expect `original: 1 skipped`, followed by `latest: 2 failure`. The assertions
+Expect `original: 1 skipped`, two `missing_baseline` rows, and
+`latest: 2 failure`. The printed comparisons identify both results, the
+machine, units and available history for each decision. The assertions
 also check that the default read and `evaluation=1` return the same original,
 `evaluation=0` and `evaluation=2` return the same latest report, and the
 unauthenticated POST creates no evaluation. Save the IDs and report JSON as job
@@ -199,33 +230,29 @@ write token.
 ## Recover a partial publication
 
 A suite can contain several results. Submission is not a transaction across
-files: one can fail while others succeed. Save every successful ID and each
-failure, repair the failed file, and retry it. Give each result its own stable
-`submission_key`: identical content with that key returns the original ID;
-changed content with the same key returns 409. Without a key a retry can create
-another result. A key does not make the entire suite atomic. If a response was
-lost without a key, inspect the run before retrying. See
-[Submitting results](submitting-results.md#retries).
-
-The run ID identifies one attempt, while case tags, context, repository and
-machine determine the history fingerprint. Keep units and their direction
-consistent. Use the same run ID for all results in an attempt. Once finalized,
-the run rejects new results; a replay of an existing keyed result still works.
-For corrected measurements after finalization, publish a new run with new keys,
-then finalize its complete manifest. Do not silently substitute it into the old
-report.
+files: save successful IDs and failures, repair and retry only failed files.
+If an unkeyed response was lost, inspect the run before retrying. See
+[retry rules](submitting-results.md#retries). Use one run ID per attempt, and
+keep case tags, context, repository, machine and units consistent. After
+finalization, publish corrected measurements as a new run with new keys and
+finalize its complete manifest.
 
 ## Follow a CI decision
 
-Read the saved report linked by the CI check and retain its run ID, evaluation
-number, baseline run and result IDs. Inspect each comparison's machine, units,
-`history_points`, `history_required`, and row status. A missing baseline can
-mean no history or a different machine or case fingerprint; investigate before
-calling it a pass. `insufficient` means a pair exists but there is not enough
-usable variation or history for a statistical decision. `regressed` means the
-lookback and practical thresholds passed; a pairwise percentage alone does not
-decide the CI status. See [CI reporting](ci-reporting.md#report-status-and-exit-codes)
-and [regression analysis](regression-analysis.md).
+A check published by `benchdb ci report --github-check` links to a live report,
+which can change as baseline selection or history changes. Retain its run ID,
+comparison result IDs and report output as CI artifacts. Finalization is a
+separate publisher action; a check does not create a snapshot. If that run was
+finalized, read `GET /api/ci/reports/{run_id}` on the same server for its
+original saved report. A 404 means there is no saved report: use the preserved
+CI output and ask the publisher whether a complete manifest can be finalized;
+do not assume the current live report reproduces the original decision.
+
+For either report, inspect each row's baseline and contender IDs, machine,
+units, `history_points`, `history_required` and status. Check machine and case
+matches when a baseline is missing. The [row status table](ci-reporting.md#rows)
+explains missing, insufficient and regressed comparisons. A pairwise percentage
+alone does not decide the CI status. See [regression analysis](regression-analysis.md).
 
 A finalized report fixes its baseline and measurement IDs. When relevant
 history arrives, an authorized writer may request a new numbered evaluation;
