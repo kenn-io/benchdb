@@ -41,6 +41,239 @@ running an expensive benchmark again.
 [Submitting results](submitting-results.md) has the payload shape.
 [CI reporting](ci-reporting.md) has the report selectors and exit codes.
 
+## Try a saved report locally
+
+This exercise creates a disposable PostgreSQL database and BenchDB server. It
+uses only synthetic data and does not contact GitHub. Run it from a BenchDB
+source checkout with Go, Docker, Python 3, and `curl` installed. The PostgreSQL
+image is the one used by the project's CI. The temporary operator token is for
+this local example only. Reads require no credential; a client with no token is
+the read-only identity. BenchDB does not offer read-scoped API tokens: its API
+tokens authorize writes. Use a fresh instance for each run.
+
+The project is `example/fixture`, the case is `synthetic-read`, the machine is
+`fixture-machine`, and the measurement is seconds (lower is better). The
+baseline and contender are different runs and commits. The script captures
+both returned result IDs before finalizing or retrying. It sends a duplicate,
+checks a conflicting retry and a partial failure, and finalizes `pull` with the explicit baseline.
+The initial report is inconclusive because it lacks history. Nine earlier
+measurements then arrive. One authorized reevaluation changes the decision to a
+regression while preserving the original. A read-only write attempt must fail.
+Finally, a corrected measurement is published as a new run.
+
+The subshell keeps shell options, variables and traps out of your shell. The
+command downloads the repository's DuckDB extensions and may download the
+PostgreSQL image. Its trap stops its server and container and removes the
+temporary files, including on failure. It does not use an existing database or
+BenchDB credentials.
+
+```bash
+(
+set -eu
+work=$(mktemp -d "${TMPDIR:-/tmp}/benchdb-example.XXXXXX")
+container="benchdb-example-$(basename "$work" | tr '[:upper:]' '[:lower:]')"
+server_pid=
+cleanup() {
+  if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || :; wait "$server_pid" 2>/dev/null || :; fi
+  docker rm -f "$container" >/dev/null 2>&1 || :
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$work/home" "$work/data"
+go build -o "$work/benchdb" ./cmd/benchdb
+scripts/install_duckdb_extensions.sh "$work/extensions"
+docker run -d --rm --name "$container" -e POSTGRES_PASSWORD=fixture \
+  -p 127.0.0.1::5432 postgres:15.2-alpine >/dev/null
+port=$(docker port "$container" 5432 | sed 's/.*://')
+for i in $(seq 1 60); do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+# Pick a free local port. Startup fails if another process takes it first.
+server_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+env -i PATH="$PATH" HOME="$work/home" \
+  BENCHDB_DB_URL="postgres://postgres:fixture@127.0.0.1:$port/postgres?sslmode=disable" \
+  BENCHDB_DATA_DIR="$work/data" BENCHDB_DUCKDB_EXTENSION_DIR="$work/extensions" \
+  BENCHDB_INIT_SCHEMA=true BENCHDB_ADDR="127.0.0.1:$server_port" \
+  BENCHDB_API_TOKEN=fixture-write "$work/benchdb" serve >"$work/server.log" 2>&1 &
+server_pid=$!
+export BENCHDB_SERVER_URL="http://127.0.0.1:$server_port" BENCHDB_TOKEN=fixture-write
+ready=false
+for i in $(seq 1 60); do
+  if curl -fsS "$BENCHDB_SERVER_URL/api/ping" >/dev/null 2>&1; then ready=true; break; fi
+  if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ "$ready" != true ]; then cat "$work/server.log"; exit 1; fi
+python3 - <<'PYEXAMPLE'
+import datetime, json, os, urllib.error, urllib.request
+
+server = os.environ['BENCHDB_SERVER_URL'].rstrip('/')
+write_token = os.environ['BENCHDB_TOKEN']
+
+def request(method, path, body=None, write=False):
+    headers = {'Content-Type': 'application/json'}
+    if write:
+        headers['Authorization'] = 'Bearer ' + write_token
+    req = urllib.request.Request(server + path, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+def expect(status, response):
+    actual, body = response
+    assert actual == status, (actual, body)
+    return body
+
+def result(run, commit, date, value):
+    return {'tags': {'name': 'synthetic-read'}, 'context': {'compiler': 'fixture'},
+            'machine_info': {'name': 'fixture-machine'},
+            'github': {'repository': 'https://github.com/example/fixture', 'commit': commit},
+            'run_id': run, 'submission_key': 'fixture-' + run,
+            'timestamp': date, 'stats': {'unit': 's', 'data': [value]}}
+
+def submit(body):
+    return expect(201, request('POST', '/api/results', body, True))
+
+# Two separate submissions in one attempt: the second is invalid.
+part_a = result('partial', 'partial', '2026-01-01T00:00:00Z', 20)
+part_a['tags']['name'] = 'partial-a'
+part_b = result('partial', 'partial', '2026-01-01T00:00:00Z', 20)
+part_b['submission_key'] = 'fixture-partial-b'
+part_b['tags']['name'] = 'partial-b'
+part_a_id = submit(part_a)['id']
+invalid = dict(part_b, tags={})
+expect(422, request('POST', '/api/results', invalid, True))
+part_b_id = submit(part_b)['id']
+assert part_a_id != part_b_id
+print('partial failure repaired; IDs:', part_a_id, part_b_id)
+
+base = result('baseline', 'base', '2026-01-02T00:00:00Z', 30)
+candidate = result('pull', 'candidate', '2026-01-03T00:00:00Z', 100)
+base_response = submit(base)
+contender = submit(candidate)
+print('baseline ID:', base_response['id'], 'candidate ID:', contender['id'])
+assert submit(candidate)['id'] == contender['id']
+conflict = dict(candidate, stats={'unit': 's', 'data': [101]})
+expect(409, request('POST', '/api/results', conflict, True))
+expect(200, request('GET', '/api/benchmark-results/' + contender['id']))
+manifest = {'result_ids': [contender['id']], 'baseline': 'explicit_run', 'baseline_run_id': 'baseline'}
+summary = expect(200, request('POST', '/api/ci/reports/pull', manifest, True))
+assert summary == expect(200, request('POST', '/api/ci/reports/pull', manifest, True))
+original = expect(200, request('GET', '/api/ci/reports/pull'))
+print('original:', original['evaluation'], original['status'])
+assert original['status'] == 'skipped'
+for i, value in enumerate([10, 20, 30, 10, 20, 30, 10, 20, 30]):
+    date = (datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i-9)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    submit(result('history-' + str(i), 'history-' + str(i), date, value))
+expect(401, request('POST', '/api/ci/reports/pull/reevaluate'))
+assert original == expect(200, request('GET', '/api/ci/reports/pull?evaluation=0'))
+expect(200, request('POST', '/api/ci/reports/pull/reevaluate', write=True))
+latest = expect(200, request('GET', '/api/ci/reports/pull?evaluation=0'))
+first = expect(200, request('GET', '/api/ci/reports/pull?evaluation=1'))
+assert original == first == expect(200, request('GET', '/api/ci/reports/pull'))
+assert latest == expect(200, request('GET', '/api/ci/reports/pull?evaluation=2'))
+assert latest['evaluation'] == 2 and latest['status'] == 'failure', latest
+print('latest:', latest['evaluation'], latest['status'], '; original retained; read-only write rejected')
+# A correction after finalization is a new attempt and a new key.
+corrected = result('corrected', 'corrected', '2026-01-04T00:00:00Z', 25)
+corrected_id = submit(corrected)['id']
+corrected_manifest = {'result_ids': [corrected_id], 'baseline': 'explicit_run', 'baseline_run_id': 'baseline'}
+expect(200, request('POST', '/api/ci/reports/corrected', corrected_manifest, True))
+assert original == expect(200, request('GET', '/api/ci/reports/pull'))
+print('corrected run ID:', corrected_id)
+PYEXAMPLE
+)
+```
+
+Expect `original: 1 skipped`, followed by `latest: 2 failure`. The assertions
+also check that the default read and `evaluation=1` return the same original,
+`evaluation=0` and `evaluation=2` return the same latest report, and the
+unauthenticated POST creates no evaluation. Save the IDs and report JSON as job
+artifacts in a real integration. The example prints IDs but never prints its
+write token.
+
+## Recover a partial publication
+
+A suite can contain several results. Submission is not a transaction across
+files: one can fail while others succeed. Save every successful ID and each
+failure, repair the failed file, and retry it. Give each result its own stable
+`submission_key`: identical content with that key returns the original ID;
+changed content with the same key returns 409. Without a key a retry can create
+another result. A key does not make the entire suite atomic. If a response was
+lost without a key, inspect the run before retrying. See
+[Submitting results](submitting-results.md#retries).
+
+The run ID identifies one attempt, while case tags, context, repository and
+machine determine the history fingerprint. Keep units and their direction
+consistent. Use the same run ID for all results in an attempt. Once finalized,
+the run rejects new results; a replay of an existing keyed result still works.
+For corrected measurements after finalization, publish a new run with new keys,
+then finalize its complete manifest. Do not silently substitute it into the old
+report.
+
+## Follow a CI decision
+
+Read the saved report linked by the CI check and retain its run ID, evaluation
+number, baseline run and result IDs. Inspect each comparison's machine, units,
+`history_points`, `history_required`, and row status. A missing baseline can
+mean no history or a different machine or case fingerprint; investigate before
+calling it a pass. `insufficient` means a pair exists but there is not enough
+usable variation or history for a statistical decision. `regressed` means the
+lookback and practical thresholds passed; a pairwise percentage alone does not
+decide the CI status. See [CI reporting](ci-reporting.md#report-status-and-exit-codes)
+and [regression analysis](regression-analysis.md).
+
+A finalized report fixes its baseline and measurement IDs. When relevant
+history arrives, an authorized writer may request a new numbered evaluation;
+it reuses those IDs and the baseline, but reads available history again. It does
+not rerun or republish the benchmark. Repeated requests each append another
+evaluation. Read the original without a query parameter and the latest with
+`?evaluation=0`. An ordinary read never evaluates. To compare a different
+baseline use a live report; to correct measurements use a new run. The original
+snapshot cannot be reset through the API. See
+[reevaluation](ci-reporting.md#reevaluating-after-history-arrives).
+
+## Integrate after the local example
+
+Give each CI publisher its own user-owned reporter token, stored as a CI secret.
+A BenchDB token permits writes; a reviewer can use the unauthenticated result
+and saved-report reads without it. Restrict network access if results are not
+public. For GitHub checks and comments, the repository owner installs a GitHub
+App with the permissions in [CI reporting](ci-reporting.md#github-check-and-pull-request-comment);
+keep its private key in the CI secret store, separate from the BenchDB token.
+The dashboard links to runs, comparisons and saved evaluations.
+
+Scheduled alerts are separate from the synchronous CI check. Alert rules belong
+to the user who creates them, and evaluation and delivery are separate jobs.
+Choose the rule's repository and other filters deliberately before scheduling;
+see [Alerting](alerting.md). To roll back an integration, disable the publisher
+and scheduled jobs, revoke their tokens and remove the GitHub App access as
+appropriate. Existing results and snapshots remain readable. For server or
+schema rollback, follow the backup and restore procedure in
+[Upgrading](upgrading.md); disabling a publisher does not undo a migration.
+
+## Moving from archived Conbench
+
+1. Preserve the original results, metadata and backups in a read-only archive.
+   Record the original version and provenance before transforming anything.
+2. Inventory projects, runs, commits, benchmark tags, context, machines,
+   units and direction. Map only fields whose meaning and measurement conditions
+   match; retain the original identifiers alongside the mapping.
+3. Try a small synthetic or copied sample on an isolated BenchDB instance and
+   compare its reads with the source. Do not assume schemas, histories, CI
+   verdicts or archives can be imported unchanged.
+4. Take fresh measurements when machine, workload, unit, environment or
+   provenance cannot be matched. Start a separate history rather than claiming
+   continuity. Keep the original results for audit and rollback.
+5. Set up fresh credentials, CI reporting and alerts, then compare the new
+   dashboard with the preserved source before switching readers. See
+   [Upgrading](upgrading.md) for supported database upgrades; it does not
+   establish an in-place Conbench migration.
+
 ## Rules to keep
 
 - `github.repository` and `github.commit` in each result must match the
