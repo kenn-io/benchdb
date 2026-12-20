@@ -72,11 +72,11 @@ BenchDB credentials.
 (
 set -eu
 work=$(mktemp -d "${TMPDIR:-/tmp}/benchdb-example.XXXXXX")
-container="benchdb-example-$(basename "$work" | tr '[:upper:]' '[:lower:]')"
+container=
 server_pid=
 cleanup() {
   if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || :; wait "$server_pid" 2>/dev/null || :; fi
-  docker rm -f "$container" >/dev/null 2>&1 || :
+  if [ -n "$container" ]; then docker rm -f "$container" >/dev/null 2>&1 || :; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -84,8 +84,8 @@ trap 'exit 1' HUP INT TERM
 mkdir -p "$work/home" "$work/data"
 go build -o "$work/benchdb" ./cmd/benchdb
 scripts/install_duckdb_extensions.sh "$work/extensions"
-docker run -d --rm --name "$container" -e POSTGRES_PASSWORD=fixture \
-  -p 127.0.0.1::5432 postgres:15.2-alpine >/dev/null
+container=$(docker run -d --rm -e POSTGRES_PASSWORD=fixture \
+  -p 127.0.0.1::5432 postgres:15.2-alpine)
 port=$(docker port "$container" 5432 | sed 's/.*://')
 for i in $(seq 1 60); do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
