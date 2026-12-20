@@ -27,7 +27,7 @@ because of a database error, the server rejects the request.
 | Endpoints | Requirement | Failure |
 | --- | --- | --- |
 | Reads: results, history, series, benchmarks, machines, repositories, runs, compare, CI reports, saved run reports, artifact downloads, `GET /api/ping` | None | |
-| Writes: `POST /api/results`, `PUT` and `DELETE /api/benchmark-results/{id}`, artifact upload and delete, `POST /api/ci/reports/{run_id}` | Any credential | `401` without one |
+| Writes: `POST /api/results`, `PUT` and `DELETE /api/benchmark-results/{id}`, artifact upload and delete, `POST /api/ci/reports/{run_id}`, `POST /api/ci/reports/{run_id}/reevaluate` | Any credential | `401` without one |
 | Token management: `/api/tokens` | API token or session cookie | `401` without a credential, `403` for the static operator token |
 | Alert rules: `/api/alert-rules` | API token or session cookie | `401` without a credential, `403` for the static operator token |
 | `GET /api/users/me` | Session cookie only | `401` |

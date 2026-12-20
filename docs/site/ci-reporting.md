@@ -425,7 +425,10 @@ outcome; none counts as a clean result. Deleting source results leaves the
 snapshot intact. Use `benchdb ci report` or `GET /api/ci/report` to compare
 against a different baseline.
 
-There is no API to reset or re-evaluate a saved report. A new
+The original snapshot cannot be reset through the API. When later history
+arrives, use `POST /api/ci/reports/{run_id}/reevaluate` or
+`benchdb ci reevaluate` to append a new numbered evaluation; see
+[Reevaluating after history arrives](#reevaluating-after-history-arrives). A new
 `analysis_version` does not invalidate older reports. For corrected
 measurements, publish a new run. Correcting an existing snapshot takes an
 operator-managed database change, then a new finalization from a complete
