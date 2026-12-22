@@ -41,6 +41,40 @@ running an expensive benchmark again.
 [Submitting results](submitting-results.md) has the payload shape.
 [CI reporting](ci-reporting.md) has the report selectors and exit codes.
 
+## Following a CI decision
+
+A check published by `benchdb ci report --github-check` links to a live report,
+which can change as baseline selection or history changes. Keep the submit
+output, run ID, and report output as CI artifacts. Finalization is a separate
+publisher write (`POST /api/ci/reports/{run_id}`); a check does not save a
+snapshot on its own. For a finalized run, read the original saved report from
+`GET /api/ci/reports/{run_id}`. HTTP `404` means no saved report exists for
+that run; use the preserved CI artifacts rather than assuming a current live
+report reproduces the original decision.
+
+On each comparison row, inspect the baseline and contender result IDs, machine,
+units, `history_points`, `history_required`, and status. When a baseline is
+missing, check whether the case tags, context, or machine name differ from the
+baseline run. A pairwise percentage alone does not decide the CI status. See
+[row statuses](ci-reporting.md#rows) and
+[regression analysis](regression-analysis.md).
+
+A finalized report fixes its baseline and measurement IDs. When relevant
+history arrives later, an authorized writer can append a new numbered
+evaluation without rerunning or republishing the benchmarks:
+
+```bash
+benchdb ci reevaluate <run-id> --server "$BENCHDB_SERVER_URL"
+```
+
+Read the original snapshot from `GET /api/ci/reports/{run_id}` and the latest
+evaluation from `GET /api/ci/reports/{run_id}?evaluation=0`. Ordinary reads
+never evaluate, and the original snapshot cannot be reset through the API. To
+compare against a different baseline, run a live `benchdb ci report` (or
+`GET /api/ci/report`). To correct measurements after finalization, publish a
+new run with a new `run_id` and finalize it. See
+[Reevaluating after history arrives](ci-reporting.md#reevaluating-after-history-arrives).
+
 ## Rules to keep
 
 - `github.repository` and `github.commit` in each result must match the
@@ -65,6 +99,8 @@ running an expensive benchmark again.
 | Submit result files | `benchdb results submit` |
 | Fetch one result | `benchdb results get` |
 | Build a CI report | `benchdb ci report` |
+| Reevaluate a finalized CI report | `benchdb ci reevaluate` |
+| Finalize or read a saved CI report | `POST /api/ci/reports/{run_id}`, `GET /api/ci/reports/{run_id}` (add `?evaluation=0` for the latest evaluation) |
 | List series | `benchdb series list` |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |

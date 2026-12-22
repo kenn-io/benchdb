@@ -30,8 +30,8 @@ Exit codes follow one rule across commands:
 ### Credentials
 
 These commands send a bearer token when one is available:
-`results submit`, `history export`, `ci report`, `auth token list`, and
-`auth token revoke`. They resolve the token in this order:
+`results submit`, `history export`, `ci report`, `ci reevaluate`,
+`auth token list`, and `auth token revoke`. They resolve the token in this order:
 
 1. `--token`
 2. `BENCHDB_TOKEN`
@@ -236,6 +236,30 @@ summary. Exit codes:
 
 See [CI reporting](ci-reporting.md) for the metadata contract, a GitHub Actions
 example, baseline modes, and how the report status is chosen.
+
+### `benchdb ci reevaluate`
+
+Save a new numbered evaluation for a finalized run using its original baseline,
+measurement IDs, and thresholds against currently available history:
+
+```bash
+benchdb ci reevaluate <run-id> --server URL
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. |
+| `--token` | none | Bearer token for write authentication. |
+
+This command sends an authenticated `POST /api/ci/reports/{run_id}/reevaluate`
+request and writes the new evaluation summary as JSON to stdout. It requires
+write authentication and a finalized run whose original measurements and
+resolved baseline are still available.
+
+Original snapshots remain unchanged. Read the original report from
+`GET /api/ci/reports/{run_id}` and the latest evaluation from
+`GET /api/ci/reports/{run_id}?evaluation=0`. See
+[Reevaluating after history arrives](ci-reporting.md#reevaluating-after-history-arrives).
 
 ## Authentication
 
