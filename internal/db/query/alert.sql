@@ -265,28 +265,55 @@ WHERE id = $1 AND evaluation_lease_token = $2;
 -- name: DeleteAlertScoredRuns :exec
 DELETE FROM alert_scored_run WHERE rule_id = $1;
 
+-- name: GetAlertDeliveryProgress :one
+-- How far a target has queued, and the newest event. max(seq) reads one index
+-- entry however many events are stored.
+SELECT
+  coalesce((
+    SELECT c.last_seq FROM alert_delivery_cursor c
+    WHERE c.channel = sqlc.arg('channel') AND c.target = sqlc.arg('target')
+  ), 0)::bigint AS last_seq,
+  coalesce((SELECT max(e.seq) FROM alert_event e), 0)::bigint AS newest_seq;
+
+-- name: LockAlertEventWrites :exec
+-- Waits for transactions that are writing events and holds off new ones. An
+-- insert takes its table lock before it draws a seq, so once this lock is held
+-- every seq drawn so far is committed or will never appear.
+LOCK TABLE alert_event IN SHARE MODE;
+
 -- name: SelectAlertEventsWithoutDelivery :many
-SELECT e.* FROM alert_event e
-WHERE NOT EXISTS (
-  SELECT 1
-  FROM alert_delivery d
-  WHERE d.event_id = e.id
-    AND d.channel = sqlc.arg('channel')
-    AND d.target = sqlc.arg('target')
-)
+SELECT e.id, e.seq FROM alert_event e
+WHERE e.seq > sqlc.arg('after_seq')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM alert_delivery d
+    WHERE d.event_id = e.id
+      AND d.channel = sqlc.arg('channel')
+      AND d.target = sqlc.arg('target')
+  )
   AND (sqlc.arg('channel') NOT IN ('github-check', 'github-comment') OR e.repository = sqlc.arg('target'))
-ORDER BY e.created_at ASC, e.id ASC
+ORDER BY e.seq
 LIMIT sqlc.arg('limit')::int;
 
--- name: InsertAlertDelivery :one
+-- name: InsertAlertDeliveries :execrows
 INSERT INTO alert_delivery (
   id, event_id, channel, target, status, attempt_count, created_at, updated_at
 )
-VALUES (
-  $1, $2, $3, $4, 'pending', 0, $5, $5
-)
-ON CONFLICT (event_id, channel, target) DO NOTHING
-RETURNING *;
+SELECT
+  ids.id, events.event_id, sqlc.arg('channel'), sqlc.arg('target'),
+  'pending', 0, sqlc.arg('created_at'), sqlc.arg('created_at')
+FROM unnest(sqlc.arg('ids')::text[]) WITH ORDINALITY AS ids(id, ord)
+JOIN unnest(sqlc.arg('event_ids')::text[]) WITH ORDINALITY AS events(event_id, ord) USING (ord)
+ORDER BY ord
+ON CONFLICT (event_id, channel, target) DO NOTHING;
+
+-- name: AdvanceAlertDeliveryCursor :exec
+-- Never moves back, so an overlapping run with a smaller limit cannot undo
+-- another's progress.
+INSERT INTO alert_delivery_cursor AS c (channel, target, last_seq)
+VALUES (sqlc.arg('channel'), sqlc.arg('target'), sqlc.arg('last_seq'))
+ON CONFLICT (channel, target) DO UPDATE SET last_seq = excluded.last_seq
+WHERE c.last_seq < excluded.last_seq;
 
 -- name: ClaimPendingAlertDeliveries :many
 -- Atomically claim due deliveries so overlapping deliver runs never select the

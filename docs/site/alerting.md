@@ -246,7 +246,9 @@ benchdb admin alerts deliver --format json
 Each run does the following for its channel and target:
 
 1. Creates a pending delivery row for each event that has none yet, up to
-   `--limit`.
+   `--limit`, in one transaction. BenchDB saves how far each target has queued,
+   so a run reads only newer events. A new target starts at the first stored
+   event.
 2. Claims due rows one at a time with `FOR UPDATE SKIP LOCKED`, and sets
    `next_attempt_at` to now plus `--retry-after` before sending.
 3. Marks a successful send as `delivered`.
@@ -257,7 +259,8 @@ Delivery rows are unique per event, channel, and target. Rerunning the command
 never resends a delivered event. Overlapping runs never claim the same row. If
 a run crashes mid-send, the row becomes due again after `--retry-after`. The
 CLI requires `--retry-after` to be greater than `--timeout` so a send cannot
-outlast its claim.
+outlast its claim. Deleting a delivery row by hand does not queue its event
+again.
 
 The summary on stdout has `enqueued`, `attempted`, `delivered`, and `failed`
 counts. It never includes the database URL or target URL. Each failed send

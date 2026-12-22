@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,9 +17,10 @@ import (
 
 	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/dbtest"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
-const latestMigrationVersion = 24
+const latestMigrationVersion = 25
 
 func TestMigrateAddsSavedReportsToExistingDatabase(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
@@ -531,4 +533,61 @@ func TestMigratePreservesOriginalReportForReevaluation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT report::text FROM ci_run_report WHERE run_id='pull'`).Scan(&preserved))
 	assert.JSONEq(t, original, preserved)
+}
+
+func TestMigrateNumbersStoredAlertEventsInQueueOrder(t *testing.T) {
+	pool, ctx := dbtest.NewEmptyPool(t)
+	applyBaselineSchema(t, ctx, pool)
+	for version := 2; version <= 24; version++ {
+		files, err := filepath.Glob(fmt.Sprintf("migrations/%06d_*.up.sql", version))
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+		migration, err := os.ReadFile(files[0])
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	createMigrationLedger(t, ctx, pool, 24, false)
+	userID := dbtest.SeedUser(t, ctx, pool)
+	_, err := pool.Exec(ctx, `INSERT INTO alert_rule (
+			id, user_id, name, repository, baseline, threshold, threshold_z, created_at, updated_at)
+		VALUES ('rule', $1, 'nightly', 'https://example.com/org/repo', 'parent', 5, 5, now(), now())`, userID)
+	require.NoError(t, err)
+	const insertEvent = `INSERT INTO alert_event (
+			id, rule_id, kind, status, status_reason, report_url, summary, created_at, repository)
+		VALUES ($1, 'rule', 'opened', 'failure', 'regressions', '/ci/report', '{}', $2, 'https://example.com/org/repo')`
+	at := time.Date(2026, 6, 18, 9, 0, 0, 0, time.UTC)
+	for _, event := range []struct {
+		id string
+		at time.Time
+	}{
+		{"third", at.Add(time.Hour)},
+		{"b-tied", at},
+		{"a-tied", at},
+	} {
+		_, err := pool.Exec(ctx, insertEvent, event.id, event.at)
+		require.NoError(t, err)
+	}
+	// b-tied was never queued although a newer event was.
+	_, err = pool.Exec(ctx, `INSERT INTO alert_delivery (id, event_id, channel, target, status, created_at, updated_at)
+		SELECT 'delivery-' || id, id, 'webhook', 'https://hooks.example/benchdb', 'delivered', $1, $1
+		FROM alert_event WHERE id <> 'b-tied'`, at)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Migrate(ctx, pool))
+
+	assertCurrentMigration(t, ctx, pool)
+	_, err = pool.Exec(ctx, insertEvent, "new", at.Add(-time.Hour))
+	require.NoError(t, err)
+	rows, err := pool.Query(ctx, `SELECT id FROM alert_event ORDER BY seq`)
+	require.NoError(t, err)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-tied", "b-tied", "third", "new"}, ids, "a new event sorts after every stored one")
+
+	enqueued, err := db.NewStore(pool).EnqueueAlertDeliveries(ctx, storage.EnqueueAlertDeliveriesParams{
+		Channel: "webhook", Target: "https://hooks.example/benchdb", Limit: 10, CreatedAt: at,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, enqueued, "an event left unqueued before the upgrade is queued along with the new one")
 }
