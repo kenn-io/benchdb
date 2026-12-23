@@ -51,7 +51,7 @@ func Main(m *testing.M) {
 
 // NewPool returns an isolated database with the BenchDB schema. Copies share
 // archive_dataset.id; use NewEmptyPool and db.Migrate for a distinct dataset.
-func NewPool(t *testing.T) (*pgxpool.Pool, context.Context) {
+func NewPool(t testing.TB) (*pgxpool.Pool, context.Context) {
 	return newPool(t, "benchdb")
 }
 
@@ -60,7 +60,7 @@ func NewEmptyPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	return newPool(t, "template0")
 }
 
-func newPool(t *testing.T, template string) (*pgxpool.Pool, context.Context) {
+func newPool(t testing.TB, template string) (*pgxpool.Pool, context.Context) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping Postgres-backed test in -short mode")
@@ -158,7 +158,7 @@ func newPool(t *testing.T, template string) (*pgxpool.Pool, context.Context) {
 }
 
 // DropDatabaseOnCleanup removes a test-owned database after its pool closes.
-func DropDatabaseOnCleanup(t *testing.T, config *pgx.ConnConfig, name string) {
+func DropDatabaseOnCleanup(t testing.TB, config *pgx.ConnConfig, name string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
@@ -179,7 +179,7 @@ var userSeq atomic.Int64
 // SeedUser inserts a minimal user row (the FK target for api_token and,
 // later, sessions) and returns its id. The password column is NOT NULL in the
 // frozen schema; the marker value is unusable for login by construction.
-func SeedUser(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+func SeedUser(t testing.TB, ctx context.Context, pool *pgxpool.Pool) string {
 	t.Helper()
 	n := userSeq.Add(1)
 	id := fmt.Sprintf("testuser%024d", n)

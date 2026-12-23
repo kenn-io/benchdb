@@ -577,40 +577,65 @@ func (s *Store) SelectAlertRuns(
 	return out, nil
 }
 
+// EnqueueAlertDeliveries queues up to p.Limit events the target has no delivery
+// for, oldest first, and returns how many it queued. It starts after the
+// target's saved cursor. Events can commit out of order, so the cursor moves
+// only while event writers are locked out; a run with nothing new takes no
+// lock.
 func (s *Store) EnqueueAlertDeliveries(
 	ctx context.Context,
 	p storage.EnqueueAlertDeliveriesParams,
 ) (int, error) {
-	rows, err := s.q.SelectAlertEventsWithoutDelivery(ctx, SelectAlertEventsWithoutDeliveryParams{
-		Channel: p.Channel,
-		Target:  p.Target,
-		Limit:   p.Limit,
+	target := GetAlertDeliveryProgressParams{Channel: p.Channel, Target: p.Target}
+	progress, err := s.q.GetAlertDeliveryProgress(ctx, target)
+	if err != nil {
+		return 0, err
+	}
+	if progress.NewestSeq <= progress.LastSeq {
+		return 0, nil
+	}
+	var enqueued int64
+	err = s.inTx(ctx, func(q *Queries) error {
+		if err := q.LockAlertEventWrites(ctx); err != nil {
+			return err
+		}
+		progress, err := q.GetAlertDeliveryProgress(ctx, target)
+		if err != nil {
+			return err
+		}
+		events, err := q.SelectAlertEventsWithoutDelivery(ctx, SelectAlertEventsWithoutDeliveryParams{
+			AfterSeq: progress.LastSeq, Channel: p.Channel, Target: p.Target, Limit: p.Limit,
+		})
+		if err != nil {
+			return err
+		}
+		ids := make([]string, len(events))
+		eventIDs := make([]string, len(events))
+		for i, event := range events {
+			if ids[i], err = genID(); err != nil {
+				return err
+			}
+			eventIDs[i] = event.ID
+		}
+		enqueued, err = q.InsertAlertDeliveries(ctx, InsertAlertDeliveriesParams{
+			Ids: ids, EventIds: eventIDs, Channel: p.Channel, Target: p.Target, CreatedAt: p.CreatedAt,
+		})
+		if err != nil {
+			return err
+		}
+		// A full batch may leave events behind it, so stop at its last one.
+		lastSeq := progress.NewestSeq
+		if len(events) > 0 && len(events) == int(p.Limit) {
+			lastSeq = events[len(events)-1].Seq
+		}
+		return q.AdvanceAlertDeliveryCursor(ctx, AdvanceAlertDeliveryCursorParams{
+			Channel: p.Channel, Target: p.Target, LastSeq: lastSeq,
+		})
 	})
 	if err != nil {
 		return 0, err
 	}
-	enqueued := 0
-	for _, row := range rows {
-		id, err := genID()
-		if err != nil {
-			return enqueued, err
-		}
-		_, err = s.q.InsertAlertDelivery(ctx, InsertAlertDeliveryParams{
-			ID:        id,
-			EventID:   row.ID,
-			Channel:   p.Channel,
-			Target:    p.Target,
-			CreatedAt: p.CreatedAt,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return enqueued, err
-		}
-		enqueued++
-	}
-	return enqueued, nil
+	return int(enqueued), nil
 }
 
 func (s *Store) ClaimPendingAlertDeliveries(
