@@ -723,6 +723,7 @@ digest:
 services:
   db:
     image: postgres:15.2-alpine
+    user: postgres
     environment:
       POSTGRES_USER: benchdb
       POSTGRES_DB: benchdb
@@ -765,7 +766,8 @@ services:
 
 The server starts only after the `migrate` service exits successfully.
 Provision both database and archive directories through the normal app
-package layout. Give the archive directory to UID/GID `65532:65532`. Production
+package layout. Give the database directory to UID/GID `70:70` and
+the archive directory to UID/GID `65532:65532`. Production
 needs no custom pre-start hook, shell entrypoint, generated
 `.env`, seeded config, `BENCHDB_INIT_SCHEMA`, or `BENCHDB_SEED`. For OIDC or a
 path prefix, set `BENCHDB_INTENDED_BASE_URL` to the browser URL and add the

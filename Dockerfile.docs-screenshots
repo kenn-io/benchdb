@@ -27,4 +27,6 @@ RUN chmod -R a+rX /workspace/web && \
 
 WORKDIR /workspace/web
 
+USER 1000:1000
+
 CMD ["bun", "run", "docs:screenshots"]
