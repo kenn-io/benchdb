@@ -1580,8 +1580,14 @@ func (s *Store) SelectCIReportCandidateRows(ctx context.Context, runs []storage.
 	}
 	out := make([]storage.CIReportCandidateRow, len(rows))
 	for i, row := range rows {
+		var usable *time.Time
+		if row.HasUsable {
+			ts := row.UsableTimestamp
+			usable = &ts
+		}
 		out[i] = storage.CIReportCandidateRow{
-			RunID: row.RunID, CommitID: row.CommitID, HistoryFingerprint: row.HistoryFingerprint, ResultTimestamp: row.ResultTimestamp,
+			RunID: row.RunID, CommitID: row.CommitID, HistoryFingerprint: row.HistoryFingerprint,
+			ResultTimestamp: row.ResultTimestamp, UsableTimestamp: usable,
 		}
 	}
 	return out, nil

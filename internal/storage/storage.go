@@ -923,13 +923,14 @@ type CIReportCommitRow struct {
 }
 
 // CIReportCandidateRow summarizes one fingerprint in a baseline candidate run.
-// Ranking needs its latest result time, including failed measurements, but no
-// sample payloads or display dimensions.
+// Ranking needs its latest result time (including failed measurements) and its
+// latest non-errored result time, without sample payloads or display dimensions.
 type CIReportCandidateRow struct {
 	RunID              string
 	CommitID           string
 	HistoryFingerprint string
 	ResultTimestamp    time.Time
+	UsableTimestamp    *time.Time
 }
 
 // CIReportResultRow is a report result joined to display identity, hardware,

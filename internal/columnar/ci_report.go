@@ -106,11 +106,12 @@ func (s *Store) SelectCIReportCandidateRows(ctx context.Context, runs []storage.
 	ids, commits := ciRunKeys(runs)
 	return readRows(ctx, s, queryScope{RunIDs: ids}, `WITH selected AS (
 SELECT unnest($1::VARCHAR[]) AS run_id,unnest($2::VARCHAR[]) AS commit_id)
-SELECT br.run_id,br.commit_id,br.history_fingerprint,max(br."timestamp")
+SELECT br.run_id,br.commit_id,br.history_fingerprint,max(br."timestamp"),
+max(CASE WHEN br.error IS NULL THEN br."timestamp" END)
 FROM benchmark_result br JOIN selected s ON s.run_id=br.run_id AND s.commit_id=br.commit_id
 GROUP BY br.run_id,br.commit_id,br.history_fingerprint
 ORDER BY br.run_id,br.commit_id,br.history_fingerprint`, []any{ids, commits}, func(row rowScanner) (out storage.CIReportCandidateRow, err error) {
-		err = row.Scan(&out.RunID, &out.CommitID, &out.HistoryFingerprint, &out.ResultTimestamp)
+		err = row.Scan(&out.RunID, &out.CommitID, &out.HistoryFingerprint, &out.ResultTimestamp, &out.UsableTimestamp)
 		return
 	})
 }
@@ -135,7 +136,7 @@ FROM benchmark_result br JOIN baselines s ON s.run_id=br.run_id AND s.commit_id=
 WHERE br.history_fingerprint IN (SELECT history_fingerprint FROM contender_results)),
 baseline_results AS (
 SELECT member.* FROM (
-SELECT arg_max(baseline_members,("timestamp",id)) AS member
+SELECT arg_max(baseline_members,(error IS NULL,"timestamp",id)) AS member
 FROM baseline_members GROUP BY run_id,commit_id,history_fingerprint)),
 selected AS MATERIALIZED (SELECT *,0 AS side_order FROM contender_results UNION ALL SELECT *,1 AS side_order FROM baseline_results)
 SELECT br.id,br.run_id,br."timestamp",br.history_fingerprint,cs.name,cs.tags,ctx.tags,inf.tags,

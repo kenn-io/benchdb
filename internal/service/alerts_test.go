@@ -1081,6 +1081,162 @@ func TestAlertEvaluatorConfirmsASustainedSlowdownAgainstItsParent(t *testing.T) 
 	assert.Equal(t, 1, fixed.Resolved, "back inside its history, the benchmark no longer holds the rule open")
 }
 
+// TestAlertEvaluatorOpensAfterParentBenchmarkFailed covers a parent-baseline
+// rule when one benchmark failed on the commit right before a sustained
+// slowdown. Skipping the failed result lets the first slow commit compare
+// against the last good commit and start the streak.
+func TestAlertEvaluatorOpensAfterParentBenchmarkFailed(t *testing.T) {
+	_, store, pool, ctx := newIngester(t)
+	t0 := time.Date(2024, 4, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+	var parent *string
+	day := 0
+	nextCommit := func(sha string) time.Time {
+		ts := t0.Add(time.Duration(day) * 24 * time.Hour)
+		provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+		parent, day = &sha, day+1
+		return ts
+	}
+	for i, value := range []float64{10, 10.4, 9.6, 10.2, 9.8, 10, 10.4, 9.6, 10.2, 9.8, 10} {
+		sha := fmt.Sprintf("steady-%02d", i)
+		ts := nextCommit(sha)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, value)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, value)
+	}
+	_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+		UserID: dbtest.SeedUser(t, ctx, pool), Name: "main", Repository: testRepo,
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 2,
+		Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
+	})
+	require.NoError(t, err)
+	evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
+
+	failedTS := nextCommit("failed-parse")
+	writeRes := ciSubmitNamed(t, ing, ctx, "run-failed-parse", "failed-parse", "write", failedTS, 10)
+	parseErr := ciSubmitErrorNamed(t, ing, ctx, "run-failed-parse", "failed-parse", "parse", failedTS)
+	finalizeAlertRun(t, ctx, store, "run-failed-parse", writeRes.ID, parseErr.ID)
+	failedPass, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, failedPass.Skipped, "a run with an errored benchmark is skipped")
+
+	pass := func(sha string, parseValue float64) service.AlertEvaluationSummary {
+		t.Helper()
+		ts := nextCommit(sha)
+		parseRes := ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, parseValue)
+		writeRes := ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 10)
+		finalizeAlertRun(t, ctx, store, "run-"+sha, parseRes.ID, writeRes.ID)
+		summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+		require.NoError(t, err)
+		return summary
+	}
+
+	first := pass("slow-1", 20)
+	assert.Equal(t, 1, first.Unconfirmed, "slow-1 skips the failed parent to start the streak")
+
+	second := pass("slow-2", 20)
+	assert.Equal(t, 1, second.Opened, "slow-2 confirms the slowdown and opens the alert")
+	require.Len(t, second.Events, 1)
+	var event service.AlertEventSummary
+	require.NoError(t, jsonv2.Unmarshal(second.Events[0].Summary, &event))
+	require.Len(t, event.Regressed, 1)
+	assert.Equal(t, "parse", event.Regressed[0].Name)
+}
+
+// TestAlertEvaluatorOpensWhenConsecutiveParentsFailDifferentBenchmarks covers a
+// parent-baseline rule when the two commits right before a slowdown each failed
+// a different benchmark: per-benchmark fallback lets slow-1 still compare parse
+// against its last good commit.
+func TestAlertEvaluatorOpensWhenConsecutiveParentsFailDifferentBenchmarks(t *testing.T) {
+	_, store, pool, ctx := newIngester(t)
+	t0 := time.Date(2024, 4, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+	var parent *string
+	day := 0
+	nextCommit := func(sha string) time.Time {
+		ts := t0.Add(time.Duration(day) * 24 * time.Hour)
+		provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+		parent, day = &sha, day+1
+		return ts
+	}
+	for i, value := range []float64{10, 10.4, 9.6, 10.2, 9.8, 10, 10.4, 9.6, 10.2, 9.8, 10} {
+		sha := fmt.Sprintf("steady-%02d", i)
+		ts := nextCommit(sha)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, value)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, value)
+	}
+	_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+		UserID: dbtest.SeedUser(t, ctx, pool), Name: "main", Repository: testRepo,
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 2,
+		Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
+	})
+	require.NoError(t, err)
+	evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
+
+	failWriteTS := nextCommit("fail-write")
+	p1 := ciSubmitNamed(t, ing, ctx, "run-fail-write", "fail-write", "parse", failWriteTS, 10)
+	w1 := ciSubmitErrorNamed(t, ing, ctx, "run-fail-write", "fail-write", "write", failWriteTS)
+	finalizeAlertRun(t, ctx, store, "run-fail-write", p1.ID, w1.ID)
+	s1, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, s1.Skipped)
+
+	failParseTS := nextCommit("fail-parse")
+	p2 := ciSubmitErrorNamed(t, ing, ctx, "run-fail-parse", "fail-parse", "parse", failParseTS)
+	w2 := ciSubmitNamed(t, ing, ctx, "run-fail-parse", "fail-parse", "write", failParseTS, 10)
+	finalizeAlertRun(t, ctx, store, "run-fail-parse", p2.ID, w2.ID)
+	s2, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, s2.Skipped)
+
+	pass := func(sha string, parseValue float64) service.AlertEvaluationSummary {
+		t.Helper()
+		ts := nextCommit(sha)
+		parseRes := ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, parseValue)
+		writeRes := ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 10)
+		finalizeAlertRun(t, ctx, store, "run-"+sha, parseRes.ID, writeRes.ID)
+		summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+		require.NoError(t, err)
+		return summary
+	}
+
+	first := pass("slow-1", 20)
+	assert.Equal(t, 1, first.Unconfirmed)
+
+	second := pass("slow-2", 20)
+	assert.Equal(t, 1, second.Opened)
+	require.Len(t, second.Events, 1)
+	var event service.AlertEventSummary
+	require.NoError(t, jsonv2.Unmarshal(second.Events[0].Summary, &event))
+	require.Len(t, event.Regressed, 1)
+	assert.Equal(t, "parse", event.Regressed[0].Name)
+}
+
+func TestAlertEvaluatorSkipsRunWithNotComparableRow(t *testing.T) {
+	store := newFakeAlertStore(storage.AlertRule{
+		ID: "rule-1", Name: "main", Repository: "https://github.com/org/repo",
+		Baseline: "parent", Threshold: 5, ThresholdZ: 2, Enabled: true,
+		State: storage.AlertRuleStateInactive, ConfirmRuns: 2,
+		RegressionStreaks: map[string]int{"fp-parse": 1},
+	})
+	store.finalizeRun("run-nc", "sha-nc")
+	reporter := &fakeAlertReporter{next: &service.CIReport{
+		Status:       service.CIReportStatusActionRequired,
+		StatusReason: "benchmark results are not comparable",
+		Summary:      service.CIReportSummary{Compared: 1, Analyzed: 1, NotComparable: 1},
+		Runs: []service.CIReportRun{{Comparisons: []service.CIReportComparison{
+			{Status: service.CIReportRowStatusNotComparable, HistoryFingerprint: "fp-other"},
+			{Status: service.CIReportRowStatusStable, HistoryFingerprint: "fp-parse", Analysis: &service.CIReportAnalysis{LookbackZScore: &service.LookbackAnalysis{}}},
+		}}},
+	}}
+	summary, err := service.NewAlertEvaluator(store, reporter, fixedAlertNow).Evaluate(t.Context(), service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Skipped)
+	assert.Equal(t, map[string]int{"fp-parse": 1}, store.rules["rule-1"].RegressionStreaks,
+		"a skipped action_required run preserves existing streaks")
+}
+
 // cleanReport is a success report in which each named series was analyzed
 // and stayed inside its history, as a real success report always analyzes rows.
 func cleanReport(fingerprints ...string) *service.CIReport {

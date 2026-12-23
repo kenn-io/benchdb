@@ -129,9 +129,13 @@ starts:
 | `latest_default` | The newest default-branch commit BenchDB knows for the repository, whatever the selected commit is. Use it when no parent or fork-point run exists. |
 
 BenchDB then searches that commit and its ancestors, up to 20 commits, for
-runs with matching benchmarks. It picks the run that shares the most benchmarks
-with the contender. Ties go to a run with the same `run_reason`, then to the
-newest commit.
+runs with matching benchmarks. It picks the primary baseline run with the most
+matching benchmarks among runs that have at least one usable result. Ties go to
+a run with the same `run_reason`, then to the newest commit. Within a baseline
+run, usable results take precedence over failed ones for the same benchmark. If
+an individual benchmark failed or is absent in the primary baseline run, BenchDB
+falls back to the newest usable result for that benchmark in the same 20-commit
+ancestry without moving other benchmarks to an older commit.
 
 `fork_point` does not apply to a commit already on the default branch. Such a
 run gets a `default_branch_run` baseline error and the report is
@@ -166,7 +170,8 @@ BenchDB picks one status for the whole report. The first matching rule wins:
    on a default-branch commit all stop the search.
 1. `failure` when at least one row is `regressed`.
 1. `action_required` when one or more contender results have no matching
-   baseline. A regression found elsewhere in the report still wins.
+   baseline or are `not_comparable`. A regression found elsewhere in the report
+   still wins.
 1. `skipped` when every contender has a matching baseline but no row has
    enough history for lookback analysis.
 1. `success` when at least one row was analyzed and no rule above applies.
@@ -189,9 +194,9 @@ The report's `summary` counts rows:
 
 ## Rows
 
-Each row is one contender result paired with the baseline run's result for the
-same history fingerprint, when there is one. Rows are grouped by run. Each row
-names its own hardware, because one run can hold results from several
+Each row is one contender result paired with the selected baseline result for
+the same history fingerprint, when there is one. Rows are grouped by run. Each
+row names its own hardware, because one run can hold results from several
 machines.
 
 | Status | Meaning |
