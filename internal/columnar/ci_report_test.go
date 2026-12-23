@@ -70,9 +70,10 @@ WHERE br.id=$1) TO `+literal(path)+` (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROU
 	candidates, err := NewStore(pg, e).SelectCIReportCandidateRows(ctx,
 		[]storage.CIReportRunKey{{RunID: baseline.RunID, CommitID: *baseline.CommitID}})
 	require.NoError(t, err)
+	ts := time.Date(2030, 1, 1, 0, 0, 0, 99999*1000, time.UTC)
 	assert.Equal(t, []storage.CIReportCandidateRow{{
 		RunID: baseline.RunID, CommitID: *baseline.CommitID, HistoryFingerprint: baseline.HistoryFingerprint,
-		ResultTimestamp: time.Date(2030, 1, 1, 0, 0, 0, 99999*1000, time.UTC),
+		ResultTimestamp: ts, UsableTimestamp: &ts,
 	}}, candidates, "ranking collapses repeated measurements without loading their samples")
 }
 
@@ -147,4 +148,117 @@ func TestCIReportRetainsToleranceAfterArchive(t *testing.T) {
 	var remaining int64
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM benchmark_result`).Scan(&remaining))
 	require.Zero(t, remaining)
+}
+
+func TestCIReportIgnoresErroredBaselinesAcrossArchive(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	pg := db.NewStore(pool)
+	summary, err := seed.Run(ctx, pg)
+	require.NoError(t, err)
+	baseline, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.BaselineResultID)
+	require.NoError(t, err)
+	contender, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.ContenderResultID)
+	require.NoError(t, err)
+
+	// Add a later failed measurement to the existing baseline run, plus a
+	// second fingerprint whose only baseline measurement failed.
+	_, err = pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
+		RunID: baseline.RunID, RunTags: baseline.RunTags, RunReason: baseline.RunReason,
+		CommitID: baseline.CommitID, CommitRepoUrl: baseline.CommitRepoUrl, HistoryFingerprint: baseline.HistoryFingerprint,
+		Timestamp: baseline.Timestamp.Add(time.Minute), Error: []byte(`{"message":"runner lost network"}`),
+	})
+	require.NoError(t, err)
+
+	const failedOnlyFP = "fp-failed-only-baseline"
+	failedOnlyBaseID, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
+		RunID: baseline.RunID, RunTags: baseline.RunTags, RunReason: baseline.RunReason,
+		CommitID: baseline.CommitID, CommitRepoUrl: baseline.CommitRepoUrl, HistoryFingerprint: failedOnlyFP,
+		Timestamp: baseline.Timestamp.Add(2 * time.Minute), Error: []byte(`{"message":"only failure"}`),
+	})
+	require.NoError(t, err)
+	_, err = pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
+		RunID: contender.RunID, RunTags: contender.RunTags, RunReason: contender.RunReason,
+		CommitID: contender.CommitID, CommitRepoUrl: contender.CommitRepoUrl, HistoryFingerprint: failedOnlyFP,
+		Timestamp: contender.Timestamp.Add(time.Minute), Unit: contender.Unit, Data: []*float64{new(50.0)},
+	})
+	require.NoError(t, err)
+
+	baseKeys := []storage.CIReportRunKey{{RunID: baseline.RunID, CommitID: *baseline.CommitID}}
+	contKeys := []storage.CIReportRunKey{{RunID: contender.RunID, CommitID: *contender.CommitID}}
+
+	wantCandidates, err := pg.SelectCIReportCandidateRows(ctx, baseKeys)
+	require.NoError(t, err)
+	wantRows, err := pg.SelectCIReportRows(ctx, contKeys, baseKeys)
+	require.NoError(t, err)
+
+	// Confirm PostgreSQL records nil UsableTimestamp for the failed-only
+	// fingerprint, keeps UsableTimestamp at the good measurement on the mixed
+	// fingerprint, and still surfaces the failed-only row when that run is read.
+	var sawGoodCand, sawFailedOnlyCand bool
+	for _, cand := range wantCandidates {
+		switch cand.HistoryFingerprint {
+		case failedOnlyFP:
+			assert.Nil(t, cand.UsableTimestamp, "failed-only fingerprint has no usable timestamp")
+			assert.True(t, cand.ResultTimestamp.Equal(baseline.Timestamp.Add(2*time.Minute)))
+			sawFailedOnlyCand = true
+		case baseline.HistoryFingerprint:
+			require.NotNil(t, cand.UsableTimestamp)
+			assert.True(t, cand.UsableTimestamp.Equal(baseline.Timestamp),
+				"later errored row must not advance usable timestamp")
+			assert.True(t, cand.ResultTimestamp.Equal(baseline.Timestamp.Add(time.Minute)))
+			sawGoodCand = true
+		}
+	}
+	require.True(t, sawGoodCand)
+	require.True(t, sawFailedOnlyCand)
+	var sawGoodBase, sawFailedOnlyBase bool
+	for _, row := range wantRows {
+		if row.RunID != baseline.RunID {
+			continue
+		}
+		switch row.HistoryFingerprint {
+		case baseline.HistoryFingerprint:
+			assert.Equal(t, baseline.ID, row.ResultID)
+			assert.Nil(t, row.Error)
+			sawGoodBase = true
+		case failedOnlyFP:
+			assert.Equal(t, failedOnlyBaseID, row.ResultID)
+			assert.NotNil(t, row.Error)
+			sawFailedOnlyBase = true
+		}
+	}
+	require.True(t, sawGoodBase)
+	require.True(t, sawFailedOnlyBase)
+
+	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1, BatchRows: 7, Settle: time.Nanosecond})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, e.Close()) })
+	store := NewStore(pg, e)
+	for _, phase := range []string{"hot", "mixed", "archived"} {
+		if phase != "hot" {
+			for {
+				stats, err := e.Maintain(ctx)
+				require.NoError(t, err)
+				if phase == "mixed" {
+					require.EqualValues(t, 7, stats.ExportedRows)
+					break
+				}
+				if stats.ExportedRows == 0 {
+					break
+				}
+			}
+		}
+		t.Run(phase, func(t *testing.T) {
+			gotCandidates, err := store.SelectCIReportCandidateRows(ctx, baseKeys)
+			require.NoError(t, err)
+			assert.Equal(t, wantCandidates, gotCandidates)
+
+			gotRows, err := store.SelectCIReportRows(ctx, contKeys, baseKeys)
+			require.NoError(t, err)
+			assert.Equal(t, wantRows, gotRows)
+		})
+	}
 }

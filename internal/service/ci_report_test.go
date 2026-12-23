@@ -880,3 +880,633 @@ func TestCIReportTreatsAnUnenrichedAncestorAsIncomplete(t *testing.T) {
 	require.NotNil(t, repaired.Runs[0].BaselineRunID)
 	assert.Equal(t, "gap-run", *repaired.Runs[0].BaselineRunID)
 }
+
+func ciSubmitNamed(t *testing.T, ing *service.Ingester, ctx context.Context, runID, sha, name string, ts time.Time, value float64) *service.Result {
+	t.Helper()
+	req := machineReq(samples(value, value+0.1, value+0.2), "s")
+	req.Tags = map[string]any{"name": name, "source": "test"}
+	req.RunID = runID
+	req.BatchID = runID + "-" + name
+	req.Timestamp = ts
+	req.GitHub.Commit = sha
+	res, err := ing.Submit(ctx, req)
+	require.NoError(t, err)
+	return res
+}
+
+func ciSubmitErrorNamed(t *testing.T, ing *service.Ingester, ctx context.Context, runID, sha, name string, ts time.Time) *service.Result {
+	t.Helper()
+	req := machineReq(nil, "")
+	req.Stats = nil
+	req.Error = service.JSONObject{Present: true, Value: map[string]any{"message": "runner lost network"}}
+	req.Tags = map[string]any{"name": name, "source": "test"}
+	req.RunID = runID
+	req.BatchID = runID + "-" + name + "-err"
+	req.Timestamp = ts
+	req.GitHub.Commit = sha
+	res, err := ing.Submit(ctx, req)
+	require.NoError(t, err)
+	return res
+}
+
+func TestCIReportSkipsFailedBaselineOnForkPointAndDetectsRegression(t *testing.T) {
+	_, store, _, ctx := newIngester(t)
+	t0 := time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+
+	var parent *string
+	for i := range 12 {
+		sha := fmt.Sprintf("main-%02d", i)
+		ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+		provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+		val := []float64{10, 10.2, 9.8}[i%3]
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, val)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+		parent = &sha
+	}
+	failedTS := t0.Add(12 * 24 * time.Hour)
+	provider["main-failed"] = ciCommitInfo("main-failed", parent, "main-failed", failedTS)
+	ciSubmitNamed(t, ing, ctx, "run-main-failed", "main-failed", "write", failedTS, 10)
+	ciSubmitErrorNamed(t, ing, ctx, "run-main-failed", "main-failed", "parse", failedTS)
+
+	prTS := t0.Add(13 * 24 * time.Hour)
+	provider["pr-slow"] = ciCommitInfo("pr-slow", new("main-failed"), "main-failed", prTS)
+	ciSubmitNamed(t, ing, ctx, "pr-run", "pr-slow", "write", prTS, 10)
+	ciSubmitNamed(t, ing, ctx, "pr-run", "pr-slow", "parse", prTS, 20)
+
+	report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo,
+		CommitSHA:  "pr-slow",
+		Baseline:   service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, service.CIReportStatusFailure, report.Status)
+	assert.Equal(t, 1, report.Summary.Regressions)
+	assert.Zero(t, report.Summary.NotComparable)
+	require.Len(t, report.Runs, 1)
+	require.NotNil(t, report.Runs[0].BaselineCommit)
+	assert.Equal(t, "main-failed", report.Runs[0].BaselineCommit.Sha,
+		"primary baseline stays on main-failed for healthy benchmarks")
+	assert.Empty(t, report.Runs[0].CommitsSkipped)
+	byName := map[string]service.CIReportComparison{}
+	for _, comp := range report.Runs[0].Comparisons {
+		byName[comp.Name] = comp
+	}
+	assert.Equal(t, service.CIReportRowStatusRegressed, byName["parse"].Status)
+	require.NotNil(t, byName["parse"].Baseline)
+	require.NotNil(t, byName["parse"].Baseline.CommitSHA)
+	assert.Equal(t, "main-11", *byName["parse"].Baseline.CommitSHA,
+		"failed parse on main-failed falls back to its last good commit")
+	assert.Equal(t, service.CIReportRowStatusStable, byName["write"].Status)
+	require.NotNil(t, byName["write"].Baseline)
+	require.NotNil(t, byName["write"].Baseline.CommitSHA)
+	assert.Equal(t, "main-failed", *byName["write"].Baseline.CommitSHA)
+
+	// A PR that only ran the failed benchmark also skips main-failed instead of
+	// stopping on the failed result.
+	provider["pr-parse-only"] = ciCommitInfo("pr-parse-only", new("main-failed"), "main-failed", prTS.Add(time.Hour))
+	ciSubmitNamed(t, ing, ctx, "pr-parse-only-run", "pr-parse-only", "parse", prTS.Add(time.Hour), 20)
+
+	singleReport, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo,
+		CommitSHA:  "pr-parse-only",
+		Baseline:   service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, service.CIReportStatusFailure, singleReport.Status)
+	require.Len(t, singleReport.Runs, 1)
+	require.NotNil(t, singleReport.Runs[0].BaselineCommit)
+	assert.Equal(t, "main-11", singleReport.Runs[0].BaselineCommit.Sha)
+	assert.Equal(t, []string{"main-failed"}, singleReport.Runs[0].CommitsSkipped)
+
+	// When every ancestor only has failed results for the benchmark, no usable
+	// baseline exists and the report requires action.
+	provider["pr-never-passed"] = ciCommitInfo("pr-never-passed", new("main-failed"), "main-failed", prTS.Add(2*time.Hour))
+	ciSubmitErrorNamed(t, ing, ctx, "run-main-failed", "main-failed", "only-failed", failedTS)
+	ciSubmitNamed(t, ing, ctx, "pr-never-passed-run", "pr-never-passed", "only-failed", prTS.Add(2*time.Hour), 20)
+
+	noGoodReport, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo,
+		CommitSHA:  "pr-never-passed",
+		Baseline:   service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, service.CIReportStatusActionRequired, noGoodReport.Status)
+	assert.Equal(t, 1, noGoodReport.Summary.MissingBaseline)
+	require.Len(t, noGoodReport.Runs, 1)
+	assert.Nil(t, noGoodReport.Runs[0].BaselineRunID)
+	require.NotNil(t, noGoodReport.Runs[0].BaselineError)
+	assert.Equal(t, service.CIReportBaselineErrorNoBaselineRun, noGoodReport.Runs[0].BaselineError.Code)
+}
+
+func TestCIReportUsesLastGoodMeasurementWhenLaterBaselineMeasurementFails(t *testing.T) {
+	for _, failedLast := range []bool{false, true} {
+		name := "failed first"
+		if failedLast {
+			name = "failed last"
+		}
+		t.Run(name, func(t *testing.T) {
+			_, store, _, ctx := newIngester(t)
+			t0 := time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)
+			provider := ciCommitProvider{}
+			ing := service.NewIngester(store, provider)
+
+			var parent *string
+			for i := range 11 {
+				sha := fmt.Sprintf("main-%02d", i)
+				ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+				provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+				val := []float64{10, 10.2, 9.8}[i%3]
+				ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, val)
+				parent = &sha
+			}
+			baseTS := t0.Add(11 * 24 * time.Hour)
+			provider["main-multi"] = ciCommitInfo("main-multi", parent, "main-multi", baseTS)
+			var goodID string
+			if failedLast {
+				ciSubmitNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS, 10.0)
+				goodID = ciSubmitNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS.Add(time.Minute), 10.1).ID
+				ciSubmitErrorNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS.Add(2*time.Minute))
+			} else {
+				ciSubmitErrorNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS)
+				ciSubmitNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS.Add(time.Minute), 10.0)
+				goodID = ciSubmitNamed(t, ing, ctx, "run-main-multi", "main-multi", "parse", baseTS.Add(2*time.Minute), 10.1).ID
+			}
+
+			prTS := t0.Add(12 * 24 * time.Hour)
+			provider["pr-slow"] = ciCommitInfo("pr-slow", new("main-multi"), "main-multi", prTS)
+			ciSubmitNamed(t, ing, ctx, "pr-run", "pr-slow", "parse", prTS, 20.0)
+
+			report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+				Repository: testRepo,
+				CommitSHA:  "pr-slow",
+				Baseline:   service.CIReportBaselineForkPoint,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, service.CIReportStatusFailure, report.Status)
+			assert.Equal(t, 1, report.Summary.Regressions)
+			require.Len(t, report.Runs, 1)
+			require.Len(t, report.Runs[0].Comparisons, 1)
+			comp := report.Runs[0].Comparisons[0]
+			assert.Equal(t, service.CIReportRowStatusRegressed, comp.Status)
+			require.NotNil(t, comp.Baseline)
+			assert.Equal(t, goodID, comp.Baseline.ResultID)
+		})
+	}
+}
+
+func TestCIReportNotComparableRequiresActionUnlessRegressionWins(t *testing.T) {
+	t.Run("unit mismatch alongside stable row requires action", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			val := []float64{10, 10.2, 9.8}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+			parent = &sha
+		}
+		baseTS := t0.Add(11 * 24 * time.Hour)
+		provider["main-base"] = ciCommitInfo("main-base", parent, "main-base", baseTS)
+		ciSubmitNamed(t, ing, ctx, "run-base", "main-base", "write", baseTS, 10)
+		nsReq := machineReq(samples(1000, 1010, 1020), "ns")
+		nsReq.Tags = map[string]any{"name": "parse", "source": "test"}
+		nsReq.RunID, nsReq.BatchID, nsReq.Timestamp, nsReq.GitHub.Commit = "run-base", "run-base-parse", baseTS, "main-base"
+		_, err := ing.Submit(ctx, nsReq)
+		require.NoError(t, err)
+
+		prTS := t0.Add(12 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", new("main-base"), "main-base", prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		assert.Equal(t, "benchmark results are not comparable", report.StatusReason)
+		assert.Equal(t, 1, report.Summary.Analyzed)
+		assert.Equal(t, 1, report.Summary.NotComparable)
+	})
+
+	t.Run("explicit failed baseline requires action", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			val := []float64{10, 10.2, 9.8}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+			parent = &sha
+		}
+		baseTS := t0.Add(11 * 24 * time.Hour)
+		provider["main-base"] = ciCommitInfo("main-base", parent, "main-base", baseTS)
+		ciSubmitNamed(t, ing, ctx, "run-base", "main-base", "write", baseTS, 10)
+		failedBase := ciSubmitErrorNamed(t, ing, ctx, "run-base", "main-base", "parse", baseTS)
+
+		prTS := t0.Add(12 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", new("main-base"), "main-base", prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			RunIDs: []string{"pr-run"}, BaselineRunIDs: []string{"run-base"},
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		assert.Equal(t, "benchmark results are not comparable", report.StatusReason)
+		assert.Equal(t, 1, report.Summary.NotComparable)
+		byName := map[string]service.CIReportComparison{}
+		for _, comp := range report.Runs[0].Comparisons {
+			byName[comp.Name] = comp
+		}
+		assert.Equal(t, service.CIReportRowStatusNotComparable, byName["parse"].Status)
+		require.NotNil(t, byName["parse"].Baseline)
+		assert.Equal(t, failedBase.ID, byName["parse"].Baseline.ResultID)
+	})
+
+	t.Run("regression takes precedence over not comparable", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			val := []float64{10, 10.2, 9.8}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+			parent = &sha
+		}
+		baseTS := t0.Add(11 * 24 * time.Hour)
+		provider["main-base"] = ciCommitInfo("main-base", parent, "main-base", baseTS)
+		ciSubmitNamed(t, ing, ctx, "run-base", "main-base", "write", baseTS, 10)
+		ciSubmitErrorNamed(t, ing, ctx, "run-base", "main-base", "parse", baseTS)
+
+		prTS := t0.Add(12 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", new("main-base"), "main-base", prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 25)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			RunIDs: []string{"pr-run"}, BaselineRunIDs: []string{"run-base"},
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusFailure, report.Status)
+		assert.Equal(t, 1, report.Summary.Regressions)
+		assert.Equal(t, 1, report.Summary.NotComparable)
+	})
+
+	t.Run("winning partial baseline falls back per benchmark when older good result exists", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			val := []float64{10, 10.2, 9.8}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, val)
+			parent = &sha
+		}
+		newerTS := t0.Add(11 * 24 * time.Hour)
+		provider["main-newer"] = ciCommitInfo("main-newer", parent, "main-newer", newerTS)
+		ciSubmitNamed(t, ing, ctx, "run-newer", "main-newer", "write", newerTS, 10)
+		ciSubmitNamed(t, ing, ctx, "run-newer", "main-newer", "extra-1", newerTS, 5)
+		ciSubmitNamed(t, ing, ctx, "run-newer", "main-newer", "extra-2", newerTS, 5)
+		ciSubmitErrorNamed(t, ing, ctx, "run-newer", "main-newer", "parse", newerTS)
+
+		prTS := t0.Add(12 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", new("main-newer"), "main-newer", prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "extra-1", prTS, 5)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "extra-2", prTS, 5)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusFailure, report.Status)
+		assert.Equal(t, 1, report.Summary.Regressions)
+		assert.Zero(t, report.Summary.NotComparable)
+		require.Len(t, report.Runs, 1)
+		assert.Equal(t, "main-newer", report.Runs[0].BaselineCommit.Sha)
+		byName := map[string]service.CIReportComparison{}
+		for _, comp := range report.Runs[0].Comparisons {
+			byName[comp.Name] = comp
+		}
+		assert.Equal(t, service.CIReportRowStatusRegressed, byName["parse"].Status)
+		require.NotNil(t, byName["parse"].Baseline)
+		require.NotNil(t, byName["parse"].Baseline.CommitSHA)
+		assert.Equal(t, "main-10", *byName["parse"].Baseline.CommitSHA)
+		require.NotNil(t, byName["write"].Baseline)
+		require.NotNil(t, byName["write"].Baseline.CommitSHA)
+		assert.Equal(t, "main-newer", *byName["write"].Baseline.CommitSHA)
+	})
+
+	t.Run("failed benchmark with no good ancestor requires action", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			val := []float64{10, 10.2, 9.8}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, val)
+			ciSubmitErrorNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts)
+			parent = &sha
+		}
+		prTS := t0.Add(11 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", parent, *parent, prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		assert.Equal(t, "benchmark results are not comparable", report.StatusReason)
+		assert.Equal(t, 1, report.Summary.NotComparable)
+		assert.Equal(t, 1, report.Summary.Analyzed)
+	})
+}
+
+func TestCIReportPerBenchmarkFallbackKeepsOtherBenchmarksOnLatestBaseline(t *testing.T) {
+	t.Run("catches regression on another benchmark that sped up while parse failed", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 12 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			delta := []float64{0, 0.2, -0.2}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, 10+delta)
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 20+delta)
+			parent = &sha
+		}
+		// At main-12, write speeds up from 20s to 10s (new distribution), and
+		// parse begins failing across main-12..main-25.
+		for i := 12; i <= 25; i++ {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			delta := []float64{0, 0.2, -0.2}[i%3]
+			req := machineReq(samples(10+delta, 10.1+delta, 10.2+delta), "s")
+			req.Tags = map[string]any{"name": "write", "source": "test"}
+			req.RunID, req.BatchID, req.Timestamp, req.GitHub.Commit = "run-"+sha, "run-"+sha+"-write", ts, sha
+			if i == 12 {
+				req.ChangeAnnotations = map[string]any{"begins_distribution_change": true}
+			}
+			_, err := ing.Submit(ctx, req)
+			require.NoError(t, err)
+			ciSubmitErrorNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts)
+			parent = &sha
+		}
+
+		// PR branches from main-25, restores parse, and regresses write back to 20s.
+		prTS := t0.Add(26 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", parent, *parent, prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusFailure, report.Status)
+		assert.Equal(t, 1, report.Summary.Regressions)
+		require.Len(t, report.Runs, 1)
+		assert.Equal(t, "main-25", report.Runs[0].BaselineCommit.Sha)
+		byName := map[string]service.CIReportComparison{}
+		for _, comp := range report.Runs[0].Comparisons {
+			byName[comp.Name] = comp
+		}
+		assert.Equal(t, service.CIReportRowStatusRegressed, byName["write"].Status)
+		assert.Equal(t, "main-25", *byName["write"].Baseline.CommitSHA)
+		assert.Equal(t, service.CIReportRowStatusStable, byName["parse"].Status)
+		assert.Equal(t, "main-11", *byName["parse"].Baseline.CommitSHA)
+	})
+
+	t.Run("does not blame PR for slowdown on main while parse failed", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		var parent *string
+		for i := range 12 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			delta := []float64{0, 0.2, -0.2}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, 10+delta)
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 10+delta)
+			parent = &sha
+		}
+		// At main-12, write slows down on main to 20s while parse fails.
+		for i := 12; i <= 25; i++ {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			delta := []float64{0, 0.2, -0.2}[i%3]
+			ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 20+delta)
+			ciSubmitErrorNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts)
+			parent = &sha
+		}
+
+		// PR branches from main-25 and leaves write unchanged at 20s.
+		prTS := t0.Add(26 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", parent, *parent, prTS)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "parse", prTS, 10)
+		ciSubmitNamed(t, ing, ctx, "pr-run", "pr", "write", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusSuccess, report.Status)
+		assert.Zero(t, report.Summary.Regressions)
+		byName := map[string]service.CIReportComparison{}
+		for _, comp := range report.Runs[0].Comparisons {
+			byName[comp.Name] = comp
+		}
+		assert.Equal(t, service.CIReportRowStatusStable, byName["write"].Status)
+		assert.Equal(t, "main-25", *byName["write"].Baseline.CommitSHA)
+		assert.Equal(t, service.CIReportRowStatusStable, byName["parse"].Status)
+		assert.Equal(t, "main-11", *byName["parse"].Baseline.CommitSHA)
+	})
+
+	t.Run("fallback prefers newer usable commit over older run with same reason", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		ing := service.NewIngester(store, provider)
+
+		submitReason := func(runID, sha, name, reason string, ts time.Time, value float64) {
+			t.Helper()
+			req := machineReq(samples(value, value+0.1, value+0.2), "s")
+			req.Tags = map[string]any{"name": name, "source": "test"}
+			req.RunID, req.BatchID, req.RunReason, req.Timestamp, req.GitHub.Commit = runID, runID+"-"+name, reason, ts, sha
+			_, err := ing.Submit(ctx, req)
+			require.NoError(t, err)
+		}
+
+		var parent *string
+		for i := range 11 {
+			sha := fmt.Sprintf("main-%02d", i)
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+			delta := []float64{0, 0.2, -0.2}[i%3]
+			submitReason("run-"+sha, sha, "parse", "commit", ts, 10+delta)
+			submitReason("run-"+sha, sha, "write", "commit", ts, 10+delta)
+			parent = &sha
+		}
+		// On main-11, the scheduled "commit" run fails parse, then a manual rerun
+		// on main-11 records parse at 20s.
+		baseTS := t0.Add(11 * 24 * time.Hour)
+		provider["main-11"] = ciCommitInfo("main-11", parent, "main-11", baseTS)
+		submitReason("run-main-11", "main-11", "write", "commit", baseTS, 10)
+		errReq := machineReq(nil, "")
+		errReq.Stats = nil
+		errReq.Error = service.JSONObject{Present: true, Value: map[string]any{"message": "timeout"}}
+		errReq.Tags = map[string]any{"name": "parse", "source": "test"}
+		errReq.RunID, errReq.BatchID, errReq.RunReason, errReq.Timestamp, errReq.GitHub.Commit = "run-main-11", "run-main-11-parse", "commit", baseTS, "main-11"
+		_, err := ing.Submit(ctx, errReq)
+		require.NoError(t, err)
+		submitReason("rerun-main-11", "main-11", "parse", "manual", baseTS.Add(time.Minute), 20)
+
+		prTS := t0.Add(12 * 24 * time.Hour)
+		provider["pr"] = ciCommitInfo("pr", new("main-11"), "main-11", prTS)
+		submitReason("pr-run", "pr", "write", "commit", prTS, 10)
+		submitReason("pr-run", "pr", "parse", "commit", prTS, 20)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: "pr", Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, service.CIReportStatusSuccess, report.Status)
+		byName := map[string]service.CIReportComparison{}
+		for _, comp := range report.Runs[0].Comparisons {
+			byName[comp.Name] = comp
+		}
+		assert.Equal(t, service.CIReportRowStatusStable, byName["parse"].Status)
+		require.NotNil(t, byName["parse"].Baseline)
+		assert.Equal(t, "rerun-main-11", byName["parse"].Baseline.RunID)
+		assert.Equal(t, "main-11", *byName["parse"].Baseline.CommitSHA)
+	})
+}
+
+func TestCIReportErroredContenderRowDoesNotMoveOtherBenchmarksBaseline(t *testing.T) {
+	_, store, _, ctx := newIngester(t)
+	t0 := time.Date(2024, 8, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+
+	var parent *string
+	for i := range 12 {
+		sha := fmt.Sprintf("main-%02d", i)
+		ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+		provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+		delta := []float64{0, 0.2, -0.2}[i%3]
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts, 10+delta)
+		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 20+delta)
+		parent = &sha
+	}
+	// On main-12..main-25, parse is absent while write speeds up from 20s to 10s.
+	// If findBaselineRun counted the contender's errored parse row, main-11
+	// (2 matching fingerprints) would beat main-25 (1 matching fingerprint) and
+	// hide the write regression.
+	for i := 12; i <= 25; i++ {
+		sha := fmt.Sprintf("main-%02d", i)
+		ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+		provider[sha] = ciCommitInfo(sha, parent, sha, ts)
+		delta := []float64{0, 0.2, -0.2}[i%3]
+		req := machineReq(samples(10+delta, 10.1+delta, 10.2+delta), "s")
+		req.Tags = map[string]any{"name": "write", "source": "test"}
+		req.RunID, req.BatchID, req.Timestamp, req.GitHub.Commit = "run-"+sha, "run-"+sha+"-write", ts, sha
+		if i == 12 {
+			req.ChangeAnnotations = map[string]any{"begins_distribution_change": true}
+		}
+		_, err := ing.Submit(ctx, req)
+		require.NoError(t, err)
+		parent = &sha
+	}
+
+	// PR fails parse and regresses write back to 20s: write must still
+	// compare against main-25 and report regressed.
+	prTS := t0.Add(26 * 24 * time.Hour)
+	provider["pr-mixed"] = ciCommitInfo("pr-mixed", parent, *parent, prTS)
+	ciSubmitErrorNamed(t, ing, ctx, "pr-mixed-run", "pr-mixed", "parse", prTS)
+	ciSubmitNamed(t, ing, ctx, "pr-mixed-run", "pr-mixed", "write", prTS, 20)
+
+	report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo, CommitSHA: "pr-mixed", Baseline: service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+	assert.Equal(t, 1, report.Summary.BenchmarkErrors)
+	assert.Equal(t, 1, report.Summary.Regressions)
+	require.Len(t, report.Runs, 1)
+	assert.Equal(t, "main-25", report.Runs[0].BaselineCommit.Sha)
+	byName := map[string]service.CIReportComparison{}
+	for _, comp := range report.Runs[0].Comparisons {
+		byName[comp.Name] = comp
+	}
+	assert.Equal(t, service.CIReportRowStatusRegressed, byName["write"].Status)
+	assert.Equal(t, "main-25", *byName["write"].Baseline.CommitSHA)
+	assert.Equal(t, service.CIReportRowStatusErrored, byName["parse"].Status)
+
+	// A contender run where every benchmark errored reports benchmark errors
+	// without a spurious no_baseline_run baseline error.
+	provider["pr-all-err"] = ciCommitInfo("pr-all-err", parent, *parent, prTS.Add(time.Hour))
+	ciSubmitErrorNamed(t, ing, ctx, "pr-all-err-run", "pr-all-err", "parse", prTS.Add(time.Hour))
+
+	allErr, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo, CommitSHA: "pr-all-err", Baseline: service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, service.CIReportStatusActionRequired, allErr.Status)
+	assert.Equal(t, "benchmark errors require inspection", allErr.StatusReason)
+	assert.Equal(t, 1, allErr.Summary.BenchmarkErrors)
+	require.Len(t, allErr.Runs, 1)
+	assert.Nil(t, allErr.Runs[0].BaselineRunID)
+	assert.Nil(t, allErr.Runs[0].BaselineError)
+}

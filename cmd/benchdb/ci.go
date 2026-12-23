@@ -363,7 +363,7 @@ func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
 	if report.StatusReason != "" {
 		fmt.Fprintf(&b, "\n\nStatus reason: %s", report.StatusReason)
 	}
-	fmt.Fprintf(&b, "\n\nRuns: %d. Contender results: %d. Compared: %d. Analyzed: %d. Regressions: %d. Benchmark errors: %d. Missing baselines: %d.",
+	fmt.Fprintf(&b, "\n\nRuns: %d. Contender results: %d. Compared: %d. Analyzed: %d. Regressions: %d. Benchmark errors: %d. Missing baselines: %d. Not comparable: %d.",
 		report.Summary.Runs,
 		report.Summary.ContenderResults,
 		report.Summary.Compared,
@@ -371,6 +371,7 @@ func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
 		report.Summary.Regressions,
 		report.Summary.BenchmarkErrors,
 		report.Summary.MissingBaseline,
+		report.Summary.NotComparable,
 	)
 	if report.ReportURL != "" {
 		fmt.Fprintf(&b, "\n\nBenchDB report: %s", report.ReportURL)
@@ -386,6 +387,7 @@ func githubCheckDetails(report *benchdb.CIReport) string {
 	writeGitHubRows(&b, "Benchmark errors", ciReportRowsWithStatus(report, benchdb.Errored), 10, report.ReportURL, "")
 	writeGitHubRows(&b, "Benchmark regressions", ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed), 10, report.ReportURL, "")
 	writeGitHubRows(&b, "Missing baselines", ciReportRowsWithStatus(report, benchdb.MissingBaseline), 10, report.ReportURL, "")
+	writeGitHubRows(&b, "Not comparable", ciReportRowsWithStatus(report, benchdb.NotComparable), 10, report.ReportURL, "")
 	if b.Len() == 0 {
 		return ""
 	}
@@ -398,6 +400,7 @@ func githubPRComment(report *benchdb.CIReport, checkURL string, serverURL string
 	errors := ciReportRowsWithStatus(report, benchdb.Errored)
 	regressions := ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed)
 	missingBaselines := ciReportRowsWithStatus(report, benchdb.MissingBaseline)
+	notComparable := ciReportRowsWithStatus(report, benchdb.NotComparable)
 	switch {
 	case len(errors) > 0:
 		fmt.Fprintf(&b, "There %s %d benchmark result%s with an error:", were(len(errors)), len(errors), pluralS(len(errors)))
@@ -410,6 +413,9 @@ func githubPRComment(report *benchdb.CIReport, checkURL string, serverURL string
 	case len(missingBaselines) > 0:
 		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s because matching baseline results were unavailable:", len(missingBaselines), pluralS(len(missingBaselines)))
 		writeGitHubRows(&b, "", missingBaselines, 2, report.ReportURL, serverURL)
+	case len(notComparable) > 0:
+		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s against the selected baseline:", len(notComparable), pluralS(len(notComparable)))
+		writeGitHubRows(&b, "", notComparable, 2, report.ReportURL, serverURL)
 	case report.Summary.Analyzed == 0:
 		b.WriteString("There were not enough matching historic benchmark results to make a call on whether there were regressions.\n\n")
 	default:

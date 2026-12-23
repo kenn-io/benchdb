@@ -1898,6 +1898,46 @@ func TestGitHubOutputReportsMissingBaselineCoverage(t *testing.T) {
 	assert.Contains(t, githubCheckDetails(report), "## Missing baselines")
 }
 
+func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
+	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "benchmark results are not comparable",
+		ReportURL:    "https://benchdb.example/ci/report?run_ids=run-1",
+		Summary: benchdb.CIReportSummary{
+			Runs:             1,
+			ContenderResults: 2,
+			Compared:         1,
+			Analyzed:         1,
+			NotComparable:    1,
+		},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "run-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{
+					Status:   benchdb.NotComparable,
+					Name:     "parse",
+					Hardware: benchdb.Hardware{Name: "runner-arm64"},
+					Contender: benchdb.CIReportSide{
+						ResultID:        "result-1",
+						ResultTimestamp: resultTime,
+					},
+					Links: benchdb.CIReportRowLinks{Result: "/results/result-1"},
+				},
+				{Status: benchdb.CIReportComparisonStatusStable},
+			},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+	assert.Contains(t, comment, "BenchDB could not compare 1 benchmark result against the selected baseline:")
+	assert.Contains(t, comment, "[`parse`](https://benchdb.example/results/result-1)")
+	assert.NotContains(t, comment, "There were no benchmark performance regressions")
+
+	assert.Contains(t, githubCheckSummary(report, ""), "Not comparable: 1.")
+	assert.Contains(t, githubCheckDetails(report), "## Not comparable")
+}
+
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {
 	t.Setenv("GITHUB_API_TOKEN", "ghs_fallback")
 	t.Setenv("BENCHDB_CI_GITHUB_APP_ID", "12345")
