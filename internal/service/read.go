@@ -354,13 +354,22 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 func (r *Reader) History(ctx context.Context, fingerprint string) (*HistorySeries, error) {
 	rows, err := r.store.SelectHistoryForFingerprint(ctx, fingerprint)
 	if err != nil {
-		return nil, fmt.Errorf("select history: %w", err)
+		return nil, historyReadError("select history", err)
 	}
 	samples, err := historySamples(rows)
 	if err != nil {
 		return nil, err
 	}
 	return &HistorySeries{HistoryFingerprint: fingerprint, Samples: samples}, nil
+}
+
+// historyReadError tells the client when a history is over the size limit,
+// which a retry cannot fix.
+func historyReadError(op string, err error) error {
+	if errors.Is(err, storage.ErrHistoryTooLarge) {
+		return &ValidationError{Message: "the benchmark history is too large to load in one request"}
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }
 
 func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {

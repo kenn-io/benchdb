@@ -40,8 +40,8 @@ func (h *CIReportHandler) Register(api huma.API) {
 type CIReportInput struct {
 	Repository     string             `query:"repository" doc:"Repository URL."`
 	CommitSHA      string             `query:"commit_sha" doc:"Commit SHA."`
-	RunIDs         string             `query:"run_ids" doc:"Comma-separated contender run IDs."`
-	BaselineRunIDs string             `query:"baseline_run_ids" doc:"Comma-separated explicit baseline run IDs, paired by position with run_ids."`
+	RunIDs         string             `query:"run_ids" maxLength:"25600" doc:"Comma-separated contender run IDs."`
+	BaselineRunIDs string             `query:"baseline_run_ids" maxLength:"25600" doc:"Comma-separated explicit baseline run IDs, paired by position with run_ids."`
 	Baseline       string             `query:"baseline" enum:"fork_point,parent,latest_default" doc:"Automatic baseline selector."`
 	Threshold      optionalFloatParam `query:"threshold" doc:"Pairwise percent-change threshold. Defaults to 5."`
 	ThresholdZ     optionalFloatParam `query:"threshold_z" doc:"Lookback z-score threshold. Defaults to 2."`

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 
 	"go.kenn.io/benchdb/internal/db"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 type Store struct {
@@ -15,10 +16,12 @@ type Store struct {
 	// snapshot is set on the transaction-scoped Store of report
 	// finalization. Its reads reuse that one analytical snapshot.
 	snapshot *ReadSnapshot
+	// historyBytes bounds one history read; see storage.MaxHistoryBytes.
+	historyBytes int
 }
 
 func NewStore(postgres *db.Store, engine *Engine) *Store {
-	return &Store{Store: postgres, engine: engine}
+	return &Store{Store: postgres, engine: engine, historyBytes: storage.MaxHistoryBytes}
 }
 
 type queryer interface {

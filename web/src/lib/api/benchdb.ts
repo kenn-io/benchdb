@@ -1341,9 +1341,15 @@ export type GetCiReportParams = {
   repository?: string;
   /** Commit SHA. */
   commit_sha?: string;
-  /** Comma-separated contender run IDs. */
+  /**
+   * Comma-separated contender run IDs.
+   * @maxLength 25600
+   */
   run_ids?: string;
-  /** Comma-separated explicit baseline run IDs, paired by position with run_ids. */
+  /**
+   * Comma-separated explicit baseline run IDs, paired by position with run_ids.
+   * @maxLength 25600
+   */
   baseline_run_ids?: string;
   /** Automatic baseline selector. */
   baseline?: GetCiReportBaseline;
@@ -1409,6 +1415,7 @@ export type ListRecentRunsParams = {
   /**
    * Number of matching runs to skip.
    * @minimum 0
+   * @maximum 10000
    */
   offset?: number;
   /** Page size (max 100). */
@@ -1428,7 +1435,7 @@ export type ListSeriesParams = {
   repository?: string;
   /** Filter by history fingerprint. */
   fingerprint?: string;
-  /** Only series with this status. */
+  /** Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null. */
   status?: ListSeriesStatus;
   /** Latest commit at or after this instant, RFC3339. */
   active_since?: string;

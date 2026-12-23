@@ -22,6 +22,14 @@ import (
 // to its own not-found error for the API layer.
 var ErrNotFound = errors.New("storage: entity not found")
 
+// ErrHistoryTooLarge marks a history read stopped at MaxHistoryBytes.
+var ErrHistoryTooLarge = errors.New("storage: history is too large to load")
+
+// MaxHistoryBytes bounds the history one request holds in memory. History rows
+// carry every raw measurement, and neither the archive nor a submission limits
+// how many a series gathers.
+const MaxHistoryBytes = 512 << 20
+
 // ErrConflict marks a unique submission-key race that the service resolves by lookup.
 var ErrConflict = errors.New("storage: entity conflict")
 
@@ -70,7 +78,8 @@ type Store interface {
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
-	// fingerprint up to asOf, ordered by fingerprint and then commit time.
+	// fingerprint up to asOf, ordered by fingerprint and then commit time. It
+	// omits the tags and commit messages, which scoring does not use.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
 	GetResultForCompare(ctx context.Context, id string) (CompareResultRow, error)
 	SelectResultsForCompare(ctx context.Context, ids []string) ([]CompareResultRow, error)
@@ -622,6 +631,11 @@ type BenchmarkHistoryRow struct {
 	Repository   string
 }
 
+// Size estimates the memory the row holds, for MaxHistoryBytes.
+func (r BenchmarkHistoryRow) Size() int {
+	return r.HistoryRow.Size() + len(r.CaseTags) + len(r.ContextTags)
+}
+
 // HistoryRow is one member of a fingerprint's history series: a non-errored,
 // default-branch, commit-joined result. The read service computes the plotted
 // single value summary from Unit and Data. Data is dense ([]float64, not the
@@ -646,6 +660,15 @@ type HistoryRow struct {
 	CommitRepository      string
 	CommitMessage         string
 	CommitTimestamp       *time.Time
+}
+
+// historyRowOverhead approximates a row's fixed fields and short strings.
+const historyRowOverhead = 512
+
+// Size estimates the memory the row holds, for MaxHistoryBytes.
+func (r HistoryRow) Size() int {
+	return historyRowOverhead + 8*len(r.Data) + len(r.RunTags) + len(r.InfoTags) +
+		len(r.ChangeAnnotations) + len(r.OptionalBenchmarkInfo) + len(r.CommitMessage)
 }
 
 // CompareResultRow is the per-result input to the compare endpoint: SVS inputs,

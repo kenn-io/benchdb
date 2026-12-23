@@ -60,6 +60,20 @@ lists the exact checks and failure codes.
 | `GET /api/compare/benchmark-results` | Compare `baseline_result_id` with `contender_result_id`. `threshold` defaults to 5 and `threshold_z` to 2. Results from different series are refused unless `allow_series_change=true`; the lookback z-score then uses the baseline's series. |
 | `GET /api/runs/recent` | Recent runs. Filters: `q` (commit SHA or URL), `repository`, `needs_attention`. Pages with `offset` and `page_size` (default 25, max 100). |
 
+`GET /api/series` computes each status as it reads. With a `status` filter, a
+page can be short or empty before the last one, so follow `next_page_cursor`
+until it is `null`.
+
+A few limits keep one request from using up the server's memory:
+
+- The server runs four large reads at a time: a CI report, a saved report, a
+  history, a comparison, or one benchmark's history. Others wait up to a minute,
+  then get a `503` with `Retry-After`.
+- A history or report that needs more than 512 MiB of stored results is refused
+  with a `422`, and a report over 64 MiB cannot be saved.
+- `run_ids` and `baseline_run_ids` hold up to 25,600 characters, and the recent
+  runs `offset` goes up to 10,000.
+
 Each item from `GET /api/benchmarks` has a `status` (`regressed`, `improved`,
 `stable`, or `insufficient`) and two fields that explain it:
 

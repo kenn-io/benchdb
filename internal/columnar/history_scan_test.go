@@ -10,10 +10,20 @@ import (
 	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/seed"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 // unrelatedDimensions is how many info and commit rows no request references.
 const unrelatedDimensions = 20000
+
+// lookbackHistory drops what a lookback read leaves out from the rows of the
+// PostgreSQL query that serves as its reference.
+func lookbackHistory(rows []storage.HistoryRow, err error) ([]storage.HistoryRow, error) {
+	for i := range rows {
+		rows[i].RunTags, rows[i].InfoTags, rows[i].CommitMessage = nil, nil, ""
+	}
+	return rows, err
+}
 
 func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	t.Parallel()
@@ -30,7 +40,7 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	require.NotEmpty(t, want)
 	asOf := want[len(want)-1].CommitTimestamp
 	require.NotNil(t, asOf)
-	wantAsOf, err := pg.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf)
+	wantAsOf, err := lookbackHistory(pg.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf))
 	require.NoError(t, err)
 
 	cfg := Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1}
@@ -42,6 +52,10 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 		gotAsOf, err := store.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf)
 		require.NoError(t, err)
 		assert.Equal(t, wantAsOf, gotAsOf)
+
+		store.historyBytes = got[0].Size()
+		_, err = store.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
+		assert.ErrorIs(t, err, storage.ErrHistoryTooLarge)
 	})
 	for _, table := range []string{"info", "commit"} {
 		assert.Positive(t, reads[table], "the history reads %s rows", table)

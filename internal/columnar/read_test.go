@@ -122,7 +122,7 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		}},
 		{"history", func(st storage.Store) (any, error) { return st.SelectHistoryForFingerprint(ctx, summary.Fingerprint) }},
 		{"history-asof", func(st storage.Store) (any, error) {
-			return st.SelectHistoryForFingerprintsAsOf(ctx, []string{summary.Fingerprint}, asOf)
+			return lookbackHistory(st.SelectHistoryForFingerprintsAsOf(ctx, []string{summary.Fingerprint}, asOf))
 		}},
 		{"benchmark-history", func(st storage.Store) (any, error) { return st.SelectHistoryForBenchmark(ctx, benchmarkID) }},
 		{"series-members", func(st storage.Store) (any, error) {

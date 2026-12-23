@@ -313,11 +313,18 @@ func seriesSparkline(members []storage.HistoryRow) []float64 {
 	return out
 }
 
+const (
+	// A status is computed, not stored, so a status filter reads series until a
+	// page fills. These bound how many it reads at a time and per request.
+	seriesFilterBatch = 200
+	seriesFilterLimit = 2000
+)
+
 // ListSeries returns one filtered, cursor-paginated page of series. For each page
 // row it derives the unit/orientation/status from the row's recent member tail,
 // the latest single value summary from the row's latest measurement, and the
 // sparkline from the trailing members. The next cursor is set only when the page
-// is full; the service performs no cursor string encoding (the API layer owns
+// is full or a status filter stopped at seriesFilterLimit; the service performs no cursor string encoding (the API layer owns
 // that).
 func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, error) {
 	pageSize := q.PageSize
@@ -328,6 +335,11 @@ func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, 
 		pageSize = listPageSizeMax
 	}
 
+	batch := pageSize
+	if q.Status != nil && q.Fingerprint == nil {
+		batch = max(batch, seriesFilterBatch)
+	}
+	scanned := 0
 	cursorTs, cursorFp := q.CursorTs, q.CursorFp
 	items := make([]SeriesListItem, 0, pageSize)
 	var last *storage.SeriesPageRow
@@ -341,7 +353,7 @@ func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, 
 			ActiveUntil: q.ActiveUntil,
 			CursorTs:    cursorTs,
 			CursorFp:    cursorFp,
-			PageSize:    int32(pageSize),
+			PageSize:    int32(batch),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("list series: %w", err)
@@ -394,11 +406,14 @@ func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, 
 		}
 		// A fingerprint's next page is an earlier point of the same series, not
 		// another series, so a filter checks only the row already read.
-		if len(rows) < pageSize || q.Fingerprint != nil {
+		if len(rows) < batch || q.Fingerprint != nil {
 			break
 		}
 		tail := rows[len(rows)-1]
 		cursorTs, cursorFp = &tail.LatestCommitTimestamp, &tail.HistoryFingerprint
+		if scanned += len(rows); scanned >= seriesFilterLimit && len(items) < pageSize {
+			return &SeriesResult{Series: items, NextCursor: &SeriesCursor{Ts: *cursorTs, Fp: *cursorFp}}, nil
+		}
 	}
 
 	// The cursor is the last returned row, so the next page resumes after it

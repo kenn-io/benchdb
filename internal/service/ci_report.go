@@ -246,6 +246,8 @@ type CIReporter struct {
 	store         storage.Store
 	reader        *Reader
 	publicBaseURL string
+	// historyBytes bounds the lookback history one report holds.
+	historyBytes int
 }
 
 func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
@@ -253,7 +255,7 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 	if len(publicBaseURL) > 0 {
 		baseURL = publicBaseURL[0]
 	}
-	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL}
+	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL, historyBytes: storage.MaxHistoryBytes}
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
@@ -1098,6 +1100,7 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) history
 		}
 	}
 	loaded := map[int64]map[string][]storage.HistoryRow{}
+	held := 0
 	return func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		asOf := *baseline.CommitTimestamp
 		key := asOf.UnixNano()
@@ -1109,10 +1112,13 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) history
 			}
 			rows, err := r.store.SelectHistoryForFingerprintsAsOf(ctx, fingerprints, asOf)
 			if err != nil {
-				return nil, err
+				return nil, historyReadError("select lookback history", err)
 			}
 			byFingerprint = map[string][]storage.HistoryRow{}
 			for _, row := range rows {
+				if held += row.Size(); held > r.historyBytes {
+					return nil, historyReadError("select lookback history", storage.ErrHistoryTooLarge)
+				}
 				byFingerprint[row.HistoryFingerprint] = append(byFingerprint[row.HistoryFingerprint], row)
 			}
 			loaded[key] = byFingerprint

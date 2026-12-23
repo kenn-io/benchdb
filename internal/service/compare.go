@@ -104,7 +104,10 @@ func (r *Reader) Compare(
 
 func (r *Reader) historyAsOf(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 	rows, err := r.store.SelectHistoryForFingerprintsAsOf(ctx, []string{fingerprint}, *baseline.CommitTimestamp)
-	return historyThroughBaseline(rows, baseline), err
+	if err != nil {
+		return nil, historyReadError("select lookback history", err)
+	}
+	return historyThroughBaseline(rows, baseline), nil
 }
 
 // A commit-time query can include later executions with the same commit time.

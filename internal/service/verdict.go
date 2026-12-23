@@ -106,6 +106,11 @@ func (v *Verdicts) process(ctx context.Context, claim storage.VerdictClaim) erro
 		return v.store.FinishVerdictClaim(ctx, claim)
 	case storage.VerdictKindBenchmark:
 		rows, err := v.store.SelectHistoryForBenchmark(ctx, claim.Key)
+		if errors.Is(err, storage.ErrHistoryTooLarge) {
+			// A retry would load the same history. Keep the stored status.
+			log.Printf("verdicts: benchmark %q keeps its last status: %v", claim.Key, err)
+			return v.store.FinishVerdictClaim(ctx, claim)
+		}
 		if err != nil {
 			return err
 		}

@@ -160,6 +160,9 @@ func mapReadError(err error) error {
 	if errors.Is(err, service.ErrNotFound) {
 		return huma.Error404NotFound("not found")
 	}
+	if ve, ok := errors.AsType[*service.ValidationError](err); ok {
+		return huma.Error422UnprocessableEntity(ve.Message)
+	}
 	if errors.Is(err, service.ErrNotComparable) {
 		return huma.Error422UnprocessableEntity(err.Error())
 	}

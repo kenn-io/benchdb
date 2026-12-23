@@ -45,6 +45,21 @@ func collectRows[T any](ctx context.Context, q queryer, query string, args []any
 	return out, rows.Err()
 }
 
+// withinBytes stops a read once its rows hold more than limit bytes.
+func withinBytes[T interface{ Size() int }](limit int, scan func(rowScanner) (T, error)) func(rowScanner) (T, error) {
+	total := 0
+	return func(row rowScanner) (T, error) {
+		out, err := scan(row)
+		if err != nil {
+			return out, err
+		}
+		if total += out.Size(); total > limit {
+			return out, storage.ErrHistoryTooLarge
+		}
+		return out, nil
+	}
+}
+
 func readRows[T any](ctx context.Context, s *Store, scope queryScope, query string, args []any, scan func(rowScanner) (T, error)) (out []T, err error) {
 	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
 		out, err = collectRows(ctx, q, query, args, scan)

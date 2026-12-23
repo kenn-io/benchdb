@@ -20,6 +20,12 @@ const historyColumns = `br.id, br.history_fingerprint, br."timestamp", br.unit, 
 br.data, br.run_tags, inf.tags, br.change_annotations, br.optional_benchmark_info, hw.hash, '' AS hardware_name,
 c.sha, c.repository, c.message, c."timestamp" AS commit_timestamp`
 
+// lookbackColumns leaves out what only a history page shows. One report can
+// read hundreds of thousands of these rows.
+const lookbackColumns = `br.id, br.history_fingerprint, br."timestamp", br.unit, br.mean,
+br.data, NULL::VARCHAR AS run_tags, NULL::VARCHAR AS info_tags, br.change_annotations, br.optional_benchmark_info,
+hw.hash, '' AS hardware_name, c.sha, c.repository, '' AS message, c."timestamp" AS commit_timestamp`
+
 const historyJoins = ` FROM benchmark_result br
 JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
 JOIN "commit" c ON c.id=br.commit_id `
@@ -32,17 +38,17 @@ func scanHistory(row rowScanner) (out storage.HistoryRow, err error) {
 }
 
 func (s *Store) SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]storage.HistoryRow, error) {
-	return s.selectHistory(ctx, []string{fingerprint}, `br.history_fingerprint=$1`, fingerprint, nil, `ORDER BY c."timestamp",br.id`)
+	return s.selectHistory(ctx, historyColumns, []string{fingerprint}, `br.history_fingerprint=$1`, fingerprint, nil, `ORDER BY c."timestamp",br.id`)
 }
 
 func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]storage.HistoryRow, error) {
-	return s.selectHistory(ctx, fingerprints, `br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`, fingerprints, &asOf,
+	return s.selectHistory(ctx, lookbackColumns, fingerprints, `br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`, fingerprints, &asOf,
 		`ORDER BY br.history_fingerprint,c."timestamp",br.id`)
 }
 
 // selectHistory reads the history of the facts matching facts, whose only
 // parameter, $1, is selected.
-func (s *Store) selectHistory(ctx context.Context, fingerprints []string, facts string, selected any, asOf *time.Time, order string) (out []storage.HistoryRow, err error) {
+func (s *Store) selectHistory(ctx context.Context, columns string, fingerprints []string, facts string, selected any, asOf *time.Time, order string) (out []storage.HistoryRow, err error) {
 	err = s.read(ctx, queryScope{Fingerprints: fingerprints}, func(ctx context.Context, q queryer) error {
 		args := []any{selected}
 		rows, err := referencedRows(ctx, q, `SELECT DISTINCT br.info_id,br.hardware_id,br.commit_id FROM benchmark_result br
@@ -55,11 +61,11 @@ WHERE br.error IS NULL AND br.commit_id IS NOT NULL AND `+facts, args, "info", "
 			where += ` AND c."timestamp"<=$2`
 			args = append(args, *asOf)
 		}
-		out, err = collectRows(ctx, q, `SELECT `+historyColumns+` FROM benchmark_result br
+		out, err = collectRows(ctx, q, `SELECT `+columns+` FROM benchmark_result br
 JOIN `+rows[0]+` inf ON inf.id=br.info_id
 JOIN `+rows[1]+` hw ON hw.id=br.hardware_id
 JOIN `+rows[2]+` c ON c.id=br.commit_id
-WHERE `+where+` `+order, args, scanHistory)
+WHERE `+where+` `+order, args, withinBytes(s.historyBytes, scanHistory))
 		return err
 	})
 	return
@@ -141,7 +147,7 @@ c.sha,c.repository,c.message,c."timestamp",br.benchmark_id,br.case_id,cs.name,cs
 ctx.tags,hw.id,hw.type,br.commit_repo_url`+historyJoins+`
 JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
 WHERE `+historyMembership+` AND br.benchmark_id=$1
-ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, scanBenchmarkHistory)
+ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, withinBytes(s.historyBytes, scanBenchmarkHistory))
 		return err
 	})
 	return
