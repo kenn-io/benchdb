@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="website/favicon.svg" width="160" height="160" alt="BenchDB logo">
+</p>
+
 <div align="center">
 
 # BenchDB
@@ -8,20 +12,25 @@
   <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://benchdb.io"><img src="https://img.shields.io/badge/Docs-benchdb.io-blue" alt="Docs"></a>
+  <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
   <a href="https://benchdb.io/docs/">Documentation</a> ·
-  <a href="https://benchdb.io/docs/quickstart/">Quickstart</a> ·
-  <a href="docs/site/concepts.md">Concepts</a>
+  <a href="https://benchdb.io/docs/quickstart/">Setup Guide</a> ·
+  <a href="https://benchdb.io/docs/browsing-and-comparing/">Dashboard Guide</a>
 </p>
 
 **A self-hosted server for benchmark results.**
 
-Your benchmark harness
-writes JSON, the `benchdb` CLI uploads it, and BenchDB keeps the history of
-each benchmark on each machine. The dashboard shows trends and comparisons, and
-`benchdb ci report` tells a pull request whether it made a benchmark slower.
+Your benchmark harness writes JSON, the `benchdb` CLI uploads it, and BenchDB
+keeps the history of each benchmark on each machine. The dashboard shows trends
+and comparisons, and `benchdb ci report` tells a pull request whether it made a
+benchmark slower.
+
+<p align="center">
+  <img src="https://benchdb.io/docs/assets/screenshots/dashboard-trend-desktop.png" alt="BenchDB trend page for a demo benchmark on two machines, with a chart of its history above a table of results.">
+</p>
 
 BenchDB works with benchmarks in any language that can write JSON. It does not
 run or schedule benchmarks.
