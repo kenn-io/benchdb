@@ -100,7 +100,7 @@ func NewArchivePool(
 	password := randomPassword(t)
 	container, err := retryReaperRace(ctx, t, "start Postgres",
 		func() (*postgres.PostgresContainer, error) {
-			started, err := postgres.Run(ctx, postgresImage,
+			started, err := postgres.Run(ctx, postgresImage, asPostgres,
 				postgres.WithDatabase(archiveDatabase),
 				postgres.WithUsername(archiveUser),
 				postgres.WithPassword(password),
