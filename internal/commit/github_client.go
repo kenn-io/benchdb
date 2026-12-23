@@ -31,7 +31,8 @@ type GitHubClient struct {
 	httpc       *http.Client
 	tokens      []string
 	tokenSource GitHubTokenSource
-	cur         atomic.Int64 // rotating index into tokens
+	cur         atomic.Int64    // rotating index into tokens
+	private     map[string]bool // lower-case "org/repo" the operator allows
 }
 
 // GitHubTokenSource supplies renewable credentials to the commit client.
@@ -45,6 +46,10 @@ type GitHubTokenSource interface {
 var errQuotaExhausted = errors.New("github API quota exhausted across token pool")
 
 var errUnauthorized = errors.New("github API unauthorized")
+
+// errPrivateRepository keeps commit details out of BenchDB, where anyone who
+// can open the server can read them, unless the operator listed the repository.
+var errPrivateRepository = errors.New("private repository is not listed in BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES")
 
 type unauthorizedError struct {
 	requestURL string
@@ -84,6 +89,25 @@ func newGitHubClient(baseURL string) *GitHubClient {
 		baseURL: baseURL,
 		httpc:   &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+// AllowPrivateRepositories lets the client look up commits in the listed
+// private repositories, a comma-separated list of "org/repo". Public
+// repositories need no listing. Call it before the client is shared.
+func (c *GitHubClient) AllowPrivateRepositories(list string) error {
+	allowed := map[string]bool{}
+	for raw := range strings.SplitSeq(list, ",") {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		if !validRepoSpec(spec) {
+			return fmt.Errorf("%q is not a repository in org/repo form", spec)
+		}
+		allowed[strings.ToLower(spec)] = true
+	}
+	c.private = allowed
+	return nil
 }
 
 // parseTokenEnv splits the comma-separated token list, trims whitespace, and
@@ -179,9 +203,11 @@ func (c *GitHubClient) commitInfo(ctx context.Context, spec, sha string) (parsed
 }
 
 // defaultBranch returns the repo's default branch in "org:branch" form,
-// following source when the repo is a fork (legacy commit.py:657-674).
+// following source when the repo is a fork (legacy commit.py:657-674). It
+// fails for a private repository that the operator did not list.
 func (c *GitHubClient) defaultBranch(ctx context.Context, spec string) (string, error) {
 	var repo struct {
+		Private       bool   `json:"private"`
 		Fork          bool   `json:"fork"`
 		DefaultBranch string `json:"default_branch"`
 		Owner         struct {
@@ -196,6 +222,9 @@ func (c *GitHubClient) defaultBranch(ctx context.Context, spec string) (string, 
 	}
 	if err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s", c.baseURL, spec), &repo); err != nil {
 		return "", err
+	}
+	if repo.Private && !c.private[strings.ToLower(spec)] {
+		return "", errPrivateRepository
 	}
 	if repo.Fork && repo.Source != nil {
 		return repo.Source.Owner.Login + ":" + repo.Source.DefaultBranch, nil

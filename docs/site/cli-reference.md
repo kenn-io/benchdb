@@ -344,7 +344,9 @@ benchdb admin repair-commits --format json
 This command needs GitHub credentials. Set either `GITHUB_API_TOKEN` with at
 least one usable token, or all of `BENCHDB_COMMIT_GITHUB_APP_ID`,
 `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID`, and
-`BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE`. Setting both is an error.
+`BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE`. Setting both is an error. List
+private repositories in `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`; the
+command reports a failure for any other private repository.
 
 ### `benchdb admin archive recover-staging`
 

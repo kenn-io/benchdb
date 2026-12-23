@@ -204,6 +204,55 @@ func TestGitHubProviderNonGitHubRepoDegradesWithoutAPICall(t *testing.T) {
 	assert.Equal(t, int64(len(repos)), p.UnknownCommitCount())
 }
 
+func TestGitHubProviderSkipsUnlistedPrivateRepository(t *testing.T) {
+	const url = "https://github.com/Org/Repo"
+	for _, tc := range []struct {
+		name, listed, author string
+		jobs                 int
+	}{
+		{name: "unlisted", listed: "org/other"},
+		{name: "listed", listed: "org/other, org/repo", author: "Diana Clarke", jobs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := githubtest.NewServer(t)
+			srv.HandleJSON("/repos/Org/Repo/commits/"+childSha, githubtest.Fixture(t, "github_child.json"))
+			srv.HandleJSON("/repos/Org/Repo", []byte(`{"private":true,"owner":{"login":"org"},"default_branch":"main"}`))
+			srv.HandleJSON("/repos/Org/Repo/compare/org:main..."+childSha,
+				[]byte(`{"merge_base_commit":{"sha":"`+childSha+`"}}`))
+			client := commit.NewGitHubClient("", srv.URL)
+			require.NoError(t, client.AllowPrivateRepositories(tc.listed))
+			rec := &enqueueRecorder{}
+
+			info, err := commit.NewGitHubProvider(client, 5*time.Second, rec).
+				Resolve(t.Context(), commit.Request{Commit: childSha, Repository: url})
+
+			require.NoError(t, err)
+			assert.Equal(t, childSha, info.Sha, "the result still gets a commit row")
+			assert.Equal(t, tc.author, info.AuthorName)
+			assert.Len(t, rec.jobs, tc.jobs)
+		})
+	}
+}
+
+func TestGitHubProviderSendsOnlyRepositoriesAndSHAs(t *testing.T) {
+	srv := githubtest.NewServer(t)
+	p := newProvider(t, srv, nil)
+	const repo = "https://github.com/org/repo"
+	for _, req := range []commit.Request{
+		{Commit: childSha, Repository: repo + "/../../user"},
+		{Commit: childSha, Repository: repo + "?ref=x"},
+		{Commit: childSha, Repository: "https://github.com/org/.."},
+		{Commit: childSha, Repository: "https://github.com/org"},
+		{Commit: "main", Repository: repo},
+		{Commit: childSha + "/../../pulls", Repository: repo},
+	} {
+		info, err := p.Resolve(t.Context(), req)
+		require.NoError(t, err)
+		assert.Nil(t, info.Timestamp, "%+v", req)
+	}
+	assert.Empty(t, srv.Requests())
+}
+
 func TestGitHubProviderBudgetDegrades(t *testing.T) {
 	srv := githubtest.NewServer(t)
 	srv.Mux.HandleFunc("/repos/org/repo/commits/"+childSha, func(_ http.ResponseWriter, r *http.Request) {
