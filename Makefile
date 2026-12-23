@@ -194,11 +194,17 @@ migration-history-check:
 go-fmt:
 	gofmt -w cmd internal tools
 
+# fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and a
+# faster engine. Each fastgcl release supports exactly one golangci-lint version,
+# so update both together.
+FASTGCL_VERSION := v0.0.3
+
 # The host's suffix, not GOEXE: CI's Windows lint pass sets GOOS=windows on Linux.
 CUSTOM_GCL := .cache/golangci-lint/custom-gcl$(if $(filter Windows_NT,$(OS)),.exe)
 
-$(CUSTOM_GCL): .custom-gcl.yml
-	GOOS= GOARCH= $(DOWNLOAD_RETRY) golangci-lint custom --destination .cache/golangci-lint --name custom-gcl
+# This file pins fastgcl.
+$(CUSTOM_GCL): .custom-gcl.yml Makefile
+	GOOS= GOARCH= $(DOWNLOAD_RETRY) go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination .cache/golangci-lint -name custom-gcl
 
 .PHONY: go-lint
 go-lint: $(CUSTOM_GCL)

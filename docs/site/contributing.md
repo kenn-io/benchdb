@@ -52,7 +52,7 @@ requests to `kenn-io/benchdb`, not to the original Conbench repository.
 | Go | Server, CLI, Go tests | `go` line in `go.mod` |
 | Bun | Dashboard install, build, and tests | Pinned in `.github/workflows/ci.yml` |
 | Docker | Dev database, Postgres-backed tests, screenshots, `make e2e` | Not pinned |
-| golangci-lint | `make go-lint` and `make go-lint-ci` | Pinned in `.github/workflows/ci.yml` |
+| golangci-lint | `make go-lint` and `make go-lint-ci` | Built by the `Makefile`; nothing to install |
 | sqlc | `make sqlc` and `make sqlc-check` | Pinned in `.github/workflows/ci.yml` |
 | uv | Docs checks and the docs build | Pinned in `.github/workflows/ci.yml` |
 | prek | Git hooks from `prek.toml` | `minimum_prek_version` in `prek.toml` |
