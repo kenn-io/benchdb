@@ -92,7 +92,7 @@ func (p TolerancePolicy) evaluate(reference, measured float64) *ChangeTolerance 
 	delta := measured - reference
 	return &ChangeTolerance{
 		MetricKind: p.MetricKind, Absolute: *p.Absolute, RelativePercent: *p.RelativePercent,
-		Reference: reference, Delta: delta, MinimumChange: minimum,
+		Reference: reference, Delta: clampInf(delta), MinimumChange: clampInf(minimum),
 		WithinTolerance: math.Abs(delta) <= minimum,
 	}
 }

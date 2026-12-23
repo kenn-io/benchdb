@@ -589,6 +589,23 @@ func TestSubmitValidationErrors(t *testing.T) {
 		{"unknown unit", func(r *service.SubmitRequest) {
 			r.Stats = &service.StatsInput{Data: samples(1, 2, 3), Unit: "furlongs"}
 		}},
+		{"values that overflow when averaged", func(r *service.SubmitRequest) {
+			r.Stats = &service.StatsInput{Data: samples(1e308, 1e308), Unit: "s"}
+		}},
+		{"values that overflow when squared", func(r *service.SubmitRequest) {
+			r.Stats = &service.StatsInput{Data: samples(1, 1e200, -1e200), Unit: "s"}
+		}},
+		{"timestamp before 1970", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Date(1969, 12, 31, 23, 59, 59, 0, time.UTC)
+		}},
+		{"timestamp days ahead of the server", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Now().Add(48 * time.Hour)
+		}},
+		{"timestamp past year 9999", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+		}},
+		{"blank commit", func(r *service.SubmitRequest) { r.GitHub.Commit = " " }},
+		{"commit with a trailing newline", func(r *service.SubmitRequest) { r.GitHub.Commit = "abc123\n" }},
 		{"object tag value", func(r *service.SubmitRequest) {
 			r.Tags = map[string]any{"name": "b", "nested": map[string]any{"a": 1}}
 		}},

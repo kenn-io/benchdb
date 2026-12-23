@@ -71,10 +71,10 @@ func quantileLinear(xs []float64, q float64) float64 {
 
 // denseRank returns the 1-based dense rank of each value (equal values share a
 // rank). Matches pandas Series.rank(method="dense").
-func denseRank(xs []int64) []int {
-	uniq := append([]int64(nil), xs...)
+func denseRank(xs []int) []int {
+	uniq := slices.Clone(xs)
 	slices.Sort(uniq)
-	rankOf := make(map[int64]int, len(uniq))
+	rankOf := make(map[int]int, len(uniq))
 	r := 0
 	for i, v := range uniq {
 		if i == 0 || v != uniq[i-1] {
@@ -102,11 +102,11 @@ func rollingRowCount(xs []float64, window int, reduce func([]float64) float64) [
 }
 
 // rollingCommitRank applies reduce over a window of the last `window` distinct
-// commits (dense rank of timestamps), per the legacy _CommitIndexer. When
+// commits (dense rank of commit numbers), per the legacy _CommitIndexer. When
 // closedRight the current rank is included; otherwise it is excluded. `vals` and
-// `timestamps` are aligned and sorted ascending by timestamp. min_periods=1.
-func rollingCommitRank(vals []float64, timestamps []int64, window int, closedRight bool, reduce func([]float64) float64) []float64 {
-	ranks := denseRank(timestamps)
+// `commits` are aligned and sorted ascending by commit. min_periods=1.
+func rollingCommitRank(vals []float64, commits []int, window int, closedRight bool, reduce func([]float64) float64) []float64 {
+	ranks := denseRank(commits)
 	out := make([]float64, len(vals))
 	for i := range vals {
 		// Window = elements whose rank is in the half-open interval determined by
