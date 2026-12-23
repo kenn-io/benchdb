@@ -1450,7 +1450,10 @@ func TestCIReportErroredContenderRowDoesNotMoveOtherBenchmarksBaseline(t *testin
 		ciSubmitNamed(t, ing, ctx, "run-"+sha, sha, "write", ts, 20+delta)
 		parent = &sha
 	}
-	// On main-12..main-25, parse fails and write speeds up from 20s to 10s.
+	// On main-12..main-25, parse is absent while write speeds up from 20s to 10s.
+	// If findBaselineRun counted the contender's errored parse row, main-11
+	// (2 matching fingerprints) would beat main-25 (1 matching fingerprint) and
+	// hide the write regression.
 	for i := 12; i <= 25; i++ {
 		sha := fmt.Sprintf("main-%02d", i)
 		ts := t0.Add(time.Duration(i) * 24 * time.Hour)
@@ -1464,11 +1467,10 @@ func TestCIReportErroredContenderRowDoesNotMoveOtherBenchmarksBaseline(t *testin
 		}
 		_, err := ing.Submit(ctx, req)
 		require.NoError(t, err)
-		ciSubmitErrorNamed(t, ing, ctx, "run-"+sha, sha, "parse", ts)
 		parent = &sha
 	}
 
-	// PR also fails parse and regresses write back to 20s: write must still
+	// PR fails parse and regresses write back to 20s: write must still
 	// compare against main-25 and report regressed.
 	prTS := t0.Add(26 * 24 * time.Hour)
 	provider["pr-mixed"] = ciCommitInfo("pr-mixed", parent, *parent, prTS)
