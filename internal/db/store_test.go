@@ -16,7 +16,7 @@ import (
 
 // newTestStore starts an ephemeral Postgres, applies the numbered migrations,
 // and returns a Store.
-func newTestStore(t *testing.T) (*db.Store, *pgxpool.Pool, context.Context) {
+func newTestStore(t testing.TB) (*db.Store, *pgxpool.Pool, context.Context) {
 	t.Helper()
 	pool, ctx := dbtest.NewPool(t)
 	return db.NewStore(pool), pool, ctx
