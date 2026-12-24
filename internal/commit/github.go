@@ -123,10 +123,12 @@ type enrichment struct {
 }
 
 // enrich performs the in-request GitHub calls in legacy order: commit
-// metadata, branch resolution (explicit branch > pr_number > default branch),
-// then the fork point (merge base against the default branch). The default
+// metadata, the fork point (merge base against the default branch), then the
+// branch name (explicit branch > pr_number > default branch). The default
 // branch is fetched once and reused for the fork-point base (legacy fetches it
-// twice; same dependency set). Any error aborts the whole enrichment.
+// twice; same dependency set). An error aborts the whole enrichment, except in
+// the pull request lookup: it runs last and only names the branch, so without
+// it the commit keeps everything else.
 func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request) (enrichment, error) {
 	var zero enrichment
 	spec, ok := repoSpec(repoURL)
@@ -143,20 +145,23 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 		return zero, fmt.Errorf("resolve default branch: %w", err)
 	}
 
-	branch := req.Branch
-	if branch == "" && req.PRNumber != nil {
-		branch, err = p.client.prBranch(ctx, spec, *req.PRNumber)
-		if err != nil {
-			return zero, fmt.Errorf("resolve branch from pr %d: %w", *req.PRNumber, err)
-		}
-	}
-	if branch == "" {
-		branch = defaultBranch
-	}
-
 	forkPoint, err := p.client.mergeBase(ctx, spec, defaultBranch, req.Commit)
 	if err != nil {
 		return zero, fmt.Errorf("resolve fork point: %w", err)
+	}
+
+	branch := &defaultBranch
+	if req.Branch != "" {
+		branch = &req.Branch
+	} else if req.PRNumber != nil {
+		label, err := p.client.prBranch(ctx, spec, *req.PRNumber)
+		if err != nil {
+			slog.Warn("github pull request lookup failed; storing commit without a branch name",
+				"repository", repoURL, "sha", req.Commit, "pr_number", *req.PRNumber, "error", err)
+			branch = nil
+		} else if label != "" {
+			branch = &label
+		}
 	}
 
 	ts := meta.Timestamp
@@ -169,7 +174,7 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 		AuthorLogin:  meta.AuthorLogin,
 		AuthorAvatar: meta.AuthorAvatar,
 		Timestamp:    &ts,
-		Branch:       &branch,
+		Branch:       branch,
 		ForkPointSha: &forkPoint,
 	}
 	return enrichment{info: info, spec: spec, defaultBranch: defaultBranch}, nil

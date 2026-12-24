@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -344,6 +345,9 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		return body, false, nil
+	case resp.StatusCode == http.StatusForbidden && bytes.Contains(body, []byte("Resource not accessible")):
+		// The credential lacks a permission, so waiting cannot help.
+		return nil, false, fmt.Errorf("unexpected github response 403 for %s: %.150s", u, string(body))
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, false, &unauthorizedError{requestURL: u, token: tok, body: string(body)}
 	case resp.StatusCode == http.StatusForbidden:
