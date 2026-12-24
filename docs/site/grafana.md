@@ -73,14 +73,15 @@ then by name:
 | Unit | The result unit. Blank when units are missing or differ, and the status is then `insufficient`. |
 
 **Benchmark history** plots each result's single value summary at its
-commit time. A change in context or hardware starts a separate line, even if the
-machine name stays the same. The legend shows the context, unit and first
-eight characters of the series fingerprint so you can distinguish hardware
-changes. When several results in the same series share a millisecond,
-the first by result ID stays on the line. Each additional result gets a
-dot labeled with the end of its ID. Dots with identical times and values
-overlap. Colors repeat after six series. Select a series in the legend
-to isolate it.
+commit time. A change in context or hardware starts a separate line, even
+if the machine name stays the same. The legend shows the context, unit,
+first eight characters of the series fingerprint, and `hw` with the last
+eight characters of the hardware ID. For example, after a CPU swap the
+fingerprint can stay the same while the `hw` value changes. When several
+results in the same series share a millisecond, the first by result ID
+stays on the line. Each additional result gets a dot labeled with the end
+of its ID. Dots with identical times and values overlap. Colors repeat
+after six series. Select a series in the legend to isolate it.
 
 Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
 `.` or `..` opens the result instead because the run has no usable URL.
@@ -107,10 +108,9 @@ units** means the selected track has no eligible unit in this range.
 
 ## Pages
 
-Use absolute dates when paging through points. Relative dates move on
-refresh and invalidate the points cursor. Copy the entire next cursor
-with the cell's inspect button, paste it into the matching field, and
-press Enter. A blank next cursor marks the last page.
+Copy the entire next cursor with the cell's inspect button, paste it into
+the matching field, and press Enter. A blank next cursor marks the last
+page.
 
 | Copy | Paste into | What advances |
 | --- | --- | --- |
@@ -120,10 +120,11 @@ press Enter. A blank next cursor marks the last page.
 
 A result without a usable summary takes a place on the page. **0 plotted ·
 more** means you can still advance. Clear **Points cursor** when changing
-the track or unit. When changing dates, clear both **Page cursor** and
-**Points cursor**. Clear all cursors after changing repositories or to
-restart after a recompute. For a `422` error, check the range and clear
-stale cursors.
+the track or unit. The points cursor keeps working as a relative range
+such as the last 30 days moves forward. When choosing different dates,
+clear both **Page cursor** and **Points cursor**. Clear all cursors after
+changing repositories or to restart after a recompute. For a `422` error,
+check the range and clear stale cursors.
 
 ## API reads
 

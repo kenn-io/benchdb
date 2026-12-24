@@ -743,7 +743,7 @@
     {
       "id": 4,
       "title": "History page",
-      "description": "Each page examines up to 100 default-branch results. Clear Points cursor after changing the track, unit or dates. Use a fixed range of up to 31 days for paging.",
+      "description": "Each page examines up to 100 default-branch results. Choose a range of up to 31 days. Clear Points cursor after changing the track, repository or unit, or to return to the newest results.",
       "type": "table",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -792,7 +792,7 @@
               }
             ]
           },
-          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
+          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.hardware_id, .history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.hardware_id, .history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + \" · hw \" + .hardware_id[-8:] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
           "columns": [
             {
               "selector": "Time",
