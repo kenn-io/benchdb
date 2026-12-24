@@ -120,12 +120,12 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 
 type TrackHistoryInput struct {
 	BenchmarkID string `query:"benchmark_id" required:"true" pattern:"^[0-9a-f]{32}$" doc:"Benchmark identifier from /api/benchmarks."`
-	Machine     string `query:"machine" doc:"Exact machine name from machine_names. Omit or leave empty to select the unnamed machine."`
+	Machine     string `query:"machine" doc:"Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine."`
 	Repository  string `query:"repository" doc:"Filter by repository URL."`
 	Since       string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
 	Until       string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
-	Unit        string `query:"unit" doc:"Omit to list the track's units. Set to list its results in that unit, newest first."`
-	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same track, repository, and unit."`
+	Unit        string `query:"unit" doc:"Omit to list the units with results in the time range. Set to list the results in that unit, newest first."`
+	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same benchmark, machine, repository, and unit."`
 	PageSize    int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
 }
 

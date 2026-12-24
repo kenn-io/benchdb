@@ -39,8 +39,8 @@ Infinity datasource 4.1.8.
     - **Track**: the benchmark and machine to plot. Each choice shows the
       benchmark name, tags, machine, and repository. GitHub URLs appear as
       `owner/repository`, and an empty machine name appears as `""`. The list
-      follows the verdict table's order from the start of its current page,
-      covers up to 1,000 benchmarks, and ignores the time range.
+      ignores the time range and covers up to 1,000 benchmarks, starting at
+      **Page cursor**. See [Pages](#pages) if a benchmark is missing.
     - **Unit**: the unit to plot. The list has the units this track used in
       the time range.
 
@@ -92,10 +92,10 @@ the machine name stays the same.
   hardware ID. After a CPU swap, the fingerprint can stay the same while the
   `hw` value changes. Select a line in the legend to isolate it.
 - **Repeated results**: when several results on one line share a commit time,
-  to the millisecond, the line keeps the one whose result ID sorts first. Each of
-  the others goes to a line for its position in result ID order, whose label starts with
-  `repeat 2`, `repeat 3`, and so on. Positions are counted within one page of
-  results. Dots with the same time and value overlap.
+  to the millisecond, BenchDB's result IDs set their order. The first stays on
+  the line. The second goes on a line whose label starts with `repeat 2`, the
+  third on `repeat 3`, and so on. Each page of results is numbered separately.
+  Dots with the same time and value overlap.
 - **Colors**: they repeat after six series.
 
 Click a dot and choose **Open in BenchDB** to see its run. If the run ID is
@@ -119,7 +119,7 @@ outside the range and the verdict table leaves that machine out.
 
 The chart includes only default-branch results with a dated commit and a unit
 BenchDB recognizes. It leaves out failed results and results marked
-`exclude_from_history`. **No tracks** means this page of benchmarks is empty.
+`exclude_from_history`. **No tracks** means the **Track** list is empty.
 **No matching units** means there is no track, or the chosen track has no
 results to plot in this range.
 
@@ -136,6 +136,11 @@ page.
 
 A result whose value cannot be summarized is not plotted but still counts
 toward the 100. **0 plotted · more** means the next page may have points.
+
+**Page cursor** also sets where the **Track** list starts. That list ranks each
+benchmark by its status across all its machines, whatever the time range, so a
+benchmark in the table can be missing from **Track** on later pages. To find it,
+clear **Page cursor** or set **Repository**.
 
 The dashboard does not clear cursors for you:
 

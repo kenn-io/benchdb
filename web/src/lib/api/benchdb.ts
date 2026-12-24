@@ -1313,7 +1313,7 @@ export type GetTrackHistoryParams = {
    * @pattern ^[0-9a-f]{32}$
    */
   benchmark_id: string;
-  /** Exact machine name from machine_names. Omit or leave empty to select the unnamed machine. */
+  /** Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine. */
   machine?: string;
   /** Filter by repository URL. */
   repository?: string;
@@ -1321,9 +1321,9 @@ export type GetTrackHistoryParams = {
   since: string;
   /** Inclusive upper commit time, at most 31 days after since. */
   until: string;
-  /** Omit to list the track's units. Set to list its results in that unit, newest first. */
+  /** Omit to list the units with results in the time range. Set to list the results in that unit, newest first. */
   unit?: string;
-  /** Pagination cursor from a previous page with the same track, repository, and unit. */
+  /** Pagination cursor from a previous page with the same benchmark, machine, repository, and unit. */
   cursor?: string;
   /**
    * Page size (max 100). Results that cannot be summarized count toward it but are left out.
@@ -1791,7 +1791,7 @@ const getAuthLogoutUrl = () => {
 }
 
 /**
- * @summary List a track's units, or its default-branch results in one unit, over at most 31 days
+ * @summary List the units of one benchmark on one machine, or its default-branch results in one unit, over at most 31 days
  */
 const getTrackHistory = (
     params: GetTrackHistoryParams, options?: AxiosRequestConfig

@@ -2513,7 +2513,7 @@ func (c *Client) AuthLogoutWithResponse(ctx context.Context, reqEditors ...runti
 	}
 }
 
-// GetTrackHistory List a track's units, or its default-branch results in one unit, over at most 31 days
+// GetTrackHistory List the units of one benchmark on one machine, or its default-branch results in one unit, over at most 31 days
 func (c *Client) GetTrackHistoryWithResponse(ctx context.Context, options *GetTrackHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrackHistoryResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -4897,7 +4897,7 @@ type GetTrackHistoryQuery struct {
 	// BenchmarkID Benchmark identifier from /api/benchmarks.
 	BenchmarkID string `json:"benchmark_id" validate:"required"`
 
-	// Machine Exact machine name from machine_names. Omit or leave empty to select the unnamed machine.
+	// Machine Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine.
 	Machine *string `json:"machine,omitempty"`
 
 	// Repository Filter by repository URL.
@@ -4909,10 +4909,10 @@ type GetTrackHistoryQuery struct {
 	// Until Inclusive upper commit time, at most 31 days after since.
 	Until string `json:"until" validate:"required"`
 
-	// Unit Omit to list the track's units. Set to list its results in that unit, newest first.
+	// Unit Omit to list the units with results in the time range. Set to list the results in that unit, newest first.
 	Unit *string `json:"unit,omitempty"`
 
-	// Cursor Pagination cursor from a previous page with the same track, repository, and unit.
+	// Cursor Pagination cursor from a previous page with the same benchmark, machine, repository, and unit.
 	Cursor *string `json:"cursor,omitempty"`
 
 	// PageSize Page size (max 100). Results that cannot be summarized count toward it but are left out.

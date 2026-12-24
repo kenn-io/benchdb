@@ -847,7 +847,7 @@
     {
       "id": 3,
       "title": "Benchmark history · ${unit:text}",
-      "description": "Results by commit time, with a separate line for each context and hardware. Click a dot, then choose Open in BenchDB to see its run.",
+      "description": "Results by commit time, with a separate line for each context and hardware. Repeated results at the same commit time go on lines labeled repeat 2, repeat 3, and so on. Click a dot, then choose Open in BenchDB to see its run.",
       "type": "timeseries",
       "datasource": {
         "type": "datasource",
