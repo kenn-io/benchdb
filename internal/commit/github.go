@@ -15,8 +15,8 @@ import (
 // github.com repository.
 var ErrUnsupportedRepository = errors.New("unsupported github repository")
 
-// BackfillJob asks the ancestry backfiller to store the default-branch commit
-// From and its ancestors, as far as they are missing.
+// BackfillJob asks the ancestry backfiller to catch up the default branch of a
+// repo through From: that commit and those of its ancestors that are missing.
 type BackfillJob struct {
 	RepoURL       string // normalized https URL (commit.repository column value)
 	Spec          string // "org/repo" for API calls
