@@ -1,46 +1,45 @@
 # Contributing
 
-This page is for anyone changing BenchDB's code or documentation. It covers
-the fork workflow, the local development loop, and the checks to run before
-you push. You do not need write access to `kenn-io/benchdb` to contribute.
+This page is for collaborators who change BenchDB's code or documentation. It
+covers the branch workflow, the local development loop, and the checks to run
+before you push.
+
+Only collaborators can open pull requests. Read the
+[contribution policy](https://github.com/kenn-io/benchdb/blob/main/CONTRIBUTING.md)
+to learn how to become one, report a bug, or request a feature.
 
 The standing repository rules live in
 [AGENTS.md](https://github.com/kenn-io/benchdb/blob/main/AGENTS.md). They
 apply to people and coding agents alike. Code reviewers follow
 [REVIEW.md](https://github.com/kenn-io/benchdb/blob/main/REVIEW.md).
 
-## Submit a pull request from a fork
+## Submit a pull request
 
-1. Fork [kenn-io/benchdb](https://github.com/kenn-io/benchdb) on GitHub.
-2. Clone your fork and add BenchDB as the upstream remote. Replace
-   `YOUR-USERNAME` with your GitHub username:
+1. Clone [kenn-io/benchdb](https://github.com/kenn-io/benchdb) and create a
+   branch:
 
    ```bash
-   git clone https://github.com/YOUR-USERNAME/benchdb.git
+   git clone https://github.com/kenn-io/benchdb.git
    cd benchdb
-   git remote add upstream https://github.com/kenn-io/benchdb.git
-   git fetch upstream
-   git switch -c my-change upstream/main
+   git switch --no-track -c my-change origin/main
    ```
 
-3. Make your changes and run the [checks](#checks) that apply.
-4. Commit, confirm that `origin` points to your fork, and push:
+2. Make your changes and run the [checks](#checks) that apply.
+3. Commit, confirm that `origin` points to `kenn-io/benchdb`, and push:
 
    ```bash
    git remote -v
    git push -u origin my-change
    ```
 
-5. Open a pull request against `main` in `kenn-io/benchdb`. With the GitHub
-   CLI:
+4. Open a pull request against `main`. With the GitHub CLI:
 
    ```bash
-   gh pr create --repo kenn-io/benchdb --base main --head YOUR-USERNAME:my-change
+   gh pr create --repo kenn-io/benchdb --base main --head my-change
    ```
 
 In an existing checkout, run `git remote -v` before you push. A remote's name
-does not tell you which repository it points to. Maintainers with write access
-may push a feature branch to `kenn-io/benchdb` instead of a fork.
+does not tell you which repository it points to.
 
 BenchDB is developed independently of Conbench. Send BenchDB issues and pull
 requests to `kenn-io/benchdb`, not to the original Conbench repository.
