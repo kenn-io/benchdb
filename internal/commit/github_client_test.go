@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -280,25 +281,78 @@ func TestClientBudgetExceeded(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestClientRotatesTokenOnQuotaExhaustion(t *testing.T) {
+func TestClientUsesNextTokenWhenOneIsRefusedOrExhausted(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		header http.Header
+	}{
+		{name: "expired token", status: http.StatusUnauthorized},
+		{name: "quota spent, 403", status: http.StatusForbidden, header: http.Header{"X-Ratelimit-Remaining": {"0"}}},
+		{name: "quota spent, 429", status: http.StatusTooManyRequests, header: http.Header{"X-Ratelimit-Remaining": {"0"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := githubtest.NewServer(t)
+			var seen []string
+			srv.Mux.HandleFunc("/repos/org/repo", func(w http.ResponseWriter, r *http.Request) {
+				auth := r.Header.Get("Authorization")
+				seen = append(seen, auth)
+				if auth == "Bearer ghp_aaaaaa" {
+					maps.Copy(w.Header(), tc.header)
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = w.Write([]byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+			})
+			c := NewGitHubClient("ghp_aaaaaa,ghp_bbbbbb", srv.URL)
+
+			for range 2 {
+				b, err := c.defaultBranch(t.Context(), "org/repo")
+				require.NoError(t, err)
+				assert.Equal(t, "org:main", b)
+			}
+			assert.Equal(t, []string{"Bearer ghp_aaaaaa", "Bearer ghp_bbbbbb", "Bearer ghp_bbbbbb"}, seen,
+				"later requests stay on the token that works")
+		})
+	}
+}
+
+func TestClientReportsRefusalWhenEveryTokenIsRefused(t *testing.T) {
 	srv := githubtest.NewServer(t)
-	var seen []string
+	srv.HandleStatus("/repos/org/repo", http.StatusUnauthorized)
+	c := NewGitHubClient("ghp_aaaaaa,ghp_bbbbbb", srv.URL)
+
+	_, err := c.defaultBranch(t.Context(), "org/repo")
+	require.ErrorIs(t, err, errUnauthorized)
+	assert.LessOrEqual(t, len(srv.Requests()), 3)
+}
+
+func TestClientConcurrentRefusalsKeepTheWorkingToken(t *testing.T) {
+	srv := githubtest.NewServer(t)
+	bothRefused := make(chan struct{})
+	var refused atomic.Int32
 	srv.Mux.HandleFunc("/repos/org/repo", func(w http.ResponseWriter, r *http.Request) {
-		seen = append(seen, r.Header.Get("Authorization"))
-		if len(seen) == 1 {
-			w.Header().Set("x-ratelimit-remaining", "0")
-			w.WriteHeader(http.StatusForbidden)
+		if r.Header.Get("Authorization") == "Bearer ghp_aaaaaa" {
+			if refused.Add(1) == 2 {
+				close(bothRefused)
+			}
+			<-bothRefused
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		_, _ = w.Write([]byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
 	})
 	c := NewGitHubClient("ghp_aaaaaa,ghp_bbbbbb", srv.URL)
 
-	b, err := c.defaultBranch(t.Context(), "org/repo")
-	require.NoError(t, err)
-	assert.Equal(t, "org:main", b)
-	require.Len(t, seen, 2)
-	assert.NotEqual(t, seen[0], seen[1], "token must rotate after quota-exhausted 403")
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			_, err := c.defaultBranch(t.Context(), "org/repo")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int32(2), refused.Load(), "neither request goes back to the refused token")
 }
 
 func TestClientQuotaExhaustedAcrossPoolFails(t *testing.T) {

@@ -276,9 +276,9 @@ func isoZ(t time.Time) string {
 }
 
 // getJSON fetches url, retrying retryable failures (network errors, 5xx,
-// rate-limit 403s) with exponential backoff and jitter until ctx expires, and decodes
-// the 200 body into out. Token rotation on quota exhaustion follows
-// commit.py:944-973: rotate and retry until rotations exceed the pool size.
+// rate limits) with exponential backoff and jitter until ctx expires, and decodes
+// the 200 body into out. A refused token or an exhausted quota rotates the token
+// pool and retries until rotations exceed the pool size.
 func (c *GitHubClient) getJSON(ctx context.Context, u string, out any) error {
 	rotations := 0
 	refreshedSource := false
@@ -324,7 +324,7 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	if err != nil {
 		return nil, false, fmt.Errorf("build github request: %w", err)
 	}
-	tok, err := c.token(ctx)
+	tok, position, err := c.token(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("get github authentication token: %w", err)
 	}
@@ -345,9 +345,13 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	case resp.StatusCode == http.StatusOK:
 		return body, false, nil
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, false, &unauthorizedError{requestURL: u, token: tok, body: string(body)}
-	case resp.StatusCode == http.StatusForbidden:
-		retryable, ferr := c.handle403(resp, rotations)
+		rotated := c.rotate(position, rotations)
+		if rotated {
+			slog.Warn("github: token refused, trying the next one", "token_position", position%int64(len(c.tokens))+1)
+		}
+		return nil, rotated, &unauthorizedError{requestURL: u, token: tok, body: string(body)}
+	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusTooManyRequests:
+		retryable, ferr := c.handleRateLimit(resp, position, rotations)
 		return nil, retryable, ferr
 	case resp.StatusCode >= 500:
 		return nil, true, fmt.Errorf("github %d for %s", resp.StatusCode, u)
@@ -356,32 +360,45 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	}
 }
 
-// token returns the current auth token, or "" when unauthenticated.
-func (c *GitHubClient) token(ctx context.Context) (string, error) {
+// token returns the current auth token, or "" when unauthenticated, and the
+// pool index it was read at.
+func (c *GitHubClient) token(ctx context.Context) (string, int64, error) {
 	if c.tokenSource != nil {
-		return c.tokenSource.Token(ctx)
+		tok, err := c.tokenSource.Token(ctx)
+		return tok, 0, err
 	}
 	if len(c.tokens) == 0 {
-		return "", nil
+		return "", 0, nil
 	}
-	return c.tokens[int(c.cur.Load())%len(c.tokens)], nil
+	position := c.cur.Load()
+	return c.tokens[int(position)%len(c.tokens)], position, nil
 }
 
-// handle403 decides whether a 403 is retryable. Quota exhausted (remaining: 0)
-// rotates the token pool and retries until every token has been tried once,
-// then fails permanently with errQuotaExhausted (legacy commit.py:944-973).
-// Other 403s are transient rate limiting; the backoff loop absorbs them.
-func (c *GitHubClient) handle403(resp *http.Response, rotations *int) (bool, error) {
-	if resp.Header.Get("x-ratelimit-remaining") != "0" {
-		return true, errors.New("github 403 (rate limited, quota remaining)")
+// rotate moves the pool off the token read at position and reports whether the
+// request may try again. A request gives up after more rotations than the pool
+// has tokens. When another request already moved the pool, it stays where it
+// is, so concurrent failures of one token do not skip the next one.
+func (c *GitHubClient) rotate(position int64, rotations *int) bool {
+	if len(c.tokens) < 2 {
+		return false
 	}
-	if len(c.tokens) > 1 {
-		c.cur.Add(1)
-		*rotations++
-		if *rotations <= len(c.tokens) {
-			slog.Info("github: quota exhausted, rotated auth token")
-			return true, errors.New("github 403 (quota exhausted, token rotated)")
-		}
+	c.cur.CompareAndSwap(position, position+1)
+	*rotations++
+	return *rotations <= len(c.tokens)
+}
+
+// handleRateLimit decides whether a 403 or 429 is retryable; GitHub sends
+// either for a rate limit. An exhausted quota (remaining: 0) rotates the token
+// pool and fails permanently with errQuotaExhausted once the pool is spent
+// (legacy commit.py:944-973). Others are transient rate limiting; the backoff
+// loop absorbs them.
+func (c *GitHubClient) handleRateLimit(resp *http.Response, position int64, rotations *int) (bool, error) {
+	if resp.Header.Get("x-ratelimit-remaining") != "0" {
+		return true, fmt.Errorf("github %d (rate limited, quota remaining)", resp.StatusCode)
+	}
+	if c.rotate(position, rotations) {
+		slog.Info("github: quota exhausted, rotated auth token")
+		return true, fmt.Errorf("github %d (quota exhausted, token rotated)", resp.StatusCode)
 	}
 	return false, errQuotaExhausted
 }

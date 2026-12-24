@@ -40,7 +40,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_OIDC_ISSUER_URL` | unset | OIDC issuer URL. Turns on browser login under `/api/auth`. |
 | `BENCHDB_OIDC_CLIENT_ID` | unset | OIDC client id. |
 | `BENCHDB_OIDC_CLIENT_SECRET` | unset | OIDC client secret. |
-| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. Turns on commit metadata fetch and asynchronous default-branch ancestry backfill. |
+| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. BenchDB moves to the next token when GitHub refuses one or its quota runs out. Turns on commit metadata fetch and asynchronous default-branch ancestry backfill. |
 | `BENCHDB_COMMIT_GITHUB_APP_ID` | unset | GitHub App ID. Set the three App settings instead of `GITHUB_API_TOKEN` to fetch commit metadata as a GitHub App. |
 | `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID` | unset | GitHub App installation ID, a positive integer. |
 | `BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE` | unset | Path to the GitHub App private-key PEM file, at most 64 KiB. |

@@ -265,6 +265,23 @@ func TestRunClassifiesRealGitHubClientUnauthorizedFailure(t *testing.T) {
 	assert.Equal(t, 1, summary.AuthOrQuotaFailures)
 }
 
+func TestRunCountsRateLimitAnsweredWith429(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("x-ratelimit-remaining", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
+	}}
+	provider := commit.NewGitHubProvider(commit.NewGitHubClient("abcde", server.URL), time.Second, nil)
+
+	summary, err := NewRepairer(store, provider, nil).Run(t.Context(), Options{Limit: 1})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.AuthOrQuotaFailures)
+}
+
 func TestRunClassifiesGitHubAppTokenExchangeUnauthorizedFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
