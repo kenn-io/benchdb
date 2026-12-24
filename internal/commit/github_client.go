@@ -137,7 +137,8 @@ type commitJSON struct {
 // parseCommit converts a GitHub commit object to the column subset: first
 // parent, author date (the authored-at time, not the commit date), first
 // message line truncated to 240 characters, and the author identity (login and
-// avatar are null when GitHub cannot associate a user account).
+// avatar are null when GitHub cannot associate a user account). The name is cut
+// to the column's 100 characters, because Git does not limit it.
 func parseCommit(cj commitJSON) (parsedCommit, error) {
 	ts, err := time.Parse(time.RFC3339, cj.Commit.Author.Date)
 	if err != nil {
@@ -146,7 +147,7 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 	p := parsedCommit{
 		Timestamp:  ts.UTC(),
 		Message:    firstLine240(cj.Commit.Message),
-		AuthorName: cj.Commit.Author.Name,
+		AuthorName: truncateRunes(cj.Commit.Author.Name, 100),
 	}
 	if len(cj.Parents) > 0 {
 		p.Parent = &cj.Parents[0].Sha
@@ -162,9 +163,13 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 // (runes, matching Python's [:240] slice; the column is varchar(250)).
 func firstLine240(msg string) string {
 	line, _, _ := strings.Cut(msg, "\n")
-	r := []rune(line)
-	if len(r) > 240 {
-		r = r[:240]
+	return truncateRunes(line, 240)
+}
+
+func truncateRunes(s string, limit int) string {
+	r := []rune(s)
+	if len(r) > limit {
+		r = r[:limit]
 	}
 	return string(r)
 }

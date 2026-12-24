@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,11 +50,12 @@ func (s *recordingBackfillStore) GetOrCreateCommit(ctx context.Context, _ storag
 
 // serveHistory answers the commits list of a linear history c1 (the root) to
 // cN. Each commit was written before its parent, as after a rebase, so only
-// parents give the order. The handler asks fail first, when it is set.
-func serveHistory(t *testing.T, srv *githubtest.Server, n int, fail func() bool) {
+// parents give the order. The author name is longer than the database allows. The
+// handler asks fail about the requested sha first, when it is set.
+func serveHistory(t *testing.T, srv *githubtest.Server, n int, fail func(sha string) bool) {
 	t.Helper()
 	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, r *http.Request) {
-		if fail != nil && fail() {
+		if fail != nil && fail(r.URL.Query().Get("sha")) {
 			http.NotFound(w, r)
 			return
 		}
@@ -74,7 +76,7 @@ func serveHistory(t *testing.T, srv *githubtest.Server, n int, fail func() bool)
 			list = append(list, map[string]any{
 				"sha": fmt.Sprintf("c%d", i),
 				"commit": map[string]any{
-					"author":  map[string]any{"name": "dev", "date": historyDate(n - i).Format(time.RFC3339)},
+					"author":  map[string]any{"name": strings.Repeat("ü", 150), "date": historyDate(n - i).Format(time.RFC3339)},
 					"message": "msg",
 				},
 				"parents": parents,
@@ -194,7 +196,7 @@ func TestBackfillerFillsAGapLeftByAFailedJob(t *testing.T) {
 	store := db.NewStore(pool)
 	srv := githubtest.NewServer(t)
 	var calls atomic.Int32
-	serveHistory(t, srv, 9, func() bool { return calls.Add(1) == 1 })
+	serveHistory(t, srv, 9, func(string) bool { return calls.Add(1) == 1 })
 	storeCommits(t, store, ctx, 1, 2)
 
 	b := commit.NewBackfiller(commit.NewGitHubClient("", srv.URL), store)
@@ -225,7 +227,8 @@ func TestBackfillerRunsJobsQueuedBehindOneInFlight(t *testing.T) {
 	store := db.NewStore(pool)
 	release := make(chan struct{})
 	srv := githubtest.NewServer(t)
-	serveHistory(t, srv, 6, func() bool { <-release; return false })
+	// The newest job fails, so only the last job can store c3 and c4.
+	serveHistory(t, srv, 6, func(sha string) bool { <-release; return sha == "c6" })
 
 	b := commit.NewBackfiller(commit.NewGitHubClient("", srv.URL), store)
 	b.Enqueue(backfillFrom("c2"))
@@ -235,7 +238,7 @@ func TestBackfillerRunsJobsQueuedBehindOneInFlight(t *testing.T) {
 	close(release)
 	drain(t, b)
 
-	assert.Equal(t, []int{1, 2, 3, 4, 5, 6}, storedCommits(t, store, ctx, 6))
+	assert.Equal(t, []int{1, 2, 3, 4}, storedCommits(t, store, ctx, 6))
 }
 
 func TestBackfillerEnqueueAfterShutdownDropped(t *testing.T) {
