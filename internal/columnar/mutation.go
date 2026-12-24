@@ -31,8 +31,12 @@ func (s *Store) withResultRun(ctx context.Context, id string, change func(pgx.Tx
 	return tx.Commit(ctx)
 }
 
-func (s *Store) UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, annotations []byte) error {
+func (s *Store) UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, update func(current []byte) ([]byte, error)) error {
 	return s.withResultRun(ctx, id, func(tx pgx.Tx, result storage.BenchmarkResult) error {
+		annotations, err := update(result.ChangeAnnotations)
+		if err != nil {
+			return err
+		}
 		return db.ApplyResultMutation(ctx, tx, result, annotations, false)
 	})
 }
