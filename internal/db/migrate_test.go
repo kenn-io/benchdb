@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/benchdb/internal/storage"
 )
 
-const latestMigrationVersion = 26
+const latestMigrationVersion = 27
 
 func TestMigrateAddsSavedReportsToExistingDatabase(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
@@ -440,6 +440,44 @@ func TestMigrateRescoresStoredRunVerdictsForFailedBaselines(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run:old-clean-run"}, keys,
 		"stored run verdicts are re-queued so stale clean verdicts are rescored")
+}
+
+func TestMigrateRescoresStoredVerdictsForRepeatedCommits(t *testing.T) {
+	pool, ctx := dbtest.NewEmptyPool(t)
+	applyBaselineSchema(t, ctx, pool)
+	for version := 2; version <= 26; version++ {
+		files, err := filepath.Glob(fmt.Sprintf("migrations/%06d_*.up.sql", version))
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+		migration, err := os.ReadFile(files[0])
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	createMigrationLedger(t, ctx, pool, 26, false)
+	_, err := pool.Exec(ctx, `INSERT INTO run_verdict (
+			run_id, repository, last_result_at, last_result_id, default_branch, needs_attention, computed_at)
+		VALUES ('old-run', 'https://example.com/org/repo', now(), 'result-1', false, false, now())`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO benchmark_verdict (
+			benchmark_id, machine_name, repository, case_id, unit, status, latest_result_id,
+			latest_result_timestamp, latest_commit_sha, latest_commit_timestamp, computed_at,
+			preview_points, change_percent, point_count)
+		VALUES ('old-bench', 'host', 'https://example.com/org/repo', 'case-1', 's', 'insufficient', 'result-1',
+			now(), 'sha-1', now(), now(), '[]', 3, 12)`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `DELETE FROM verdict_queue`)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Migrate(ctx, pool))
+
+	assertCurrentMigration(t, ctx, pool)
+	rows, err := pool.Query(ctx, `SELECT kind || ':' || key FROM verdict_queue ORDER BY 1`)
+	require.NoError(t, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"benchmark:old-bench", "run:old-run"}, keys,
+		"verdicts scored while a spike stood for its commit are rescored")
 }
 
 func TestMigrateRescoresStoredBenchmarksWhenStatusesHonorTolerance(t *testing.T) {
