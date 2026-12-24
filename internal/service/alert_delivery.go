@@ -194,6 +194,26 @@ func rawJSONOrNull(b []byte) jsontext.Value {
 	return jsontext.Value(b)
 }
 
+// NewAlertDeliveryHTTPClient builds the client the HTTP alert channels send
+// with. It follows a redirect only when the next request repeats the method, as
+// after a 307 or 308. After a 301, 302, or 303 the standard client would send a
+// GET without the alert, and the answer to that would count as a delivery, so
+// the redirect itself is returned and fails the send.
+func NewAlertDeliveryHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if next.Method != via[0].Method {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		},
+	}
+}
+
 type WebhookAlertDeliverySender struct {
 	client *http.Client
 }

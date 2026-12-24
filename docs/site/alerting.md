@@ -294,8 +294,10 @@ platform.
 
 The webhook channel is the default. It sends a `POST` with
 `Content-Type: application/json` and `User-Agent: benchdb-alert-delivery`. Any
-status outside 2xx counts as a failed send. The body has the delivery id,
-channel, and alert event:
+status outside 2xx counts as a failed send. BenchDB follows a 307 or 308
+redirect. A 301, 302, or 303 counts as a failed send, because the redirected
+request would not carry the alert. The body has the delivery id, channel, and
+alert event:
 
 ```json
 {
