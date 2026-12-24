@@ -70,9 +70,14 @@ func (o JSONObject) MarshalJSON() ([]byte, error) {
 }
 
 // Schema keeps the wire contract a plain JSON object; presence tracking is a
-// decoding concern, not a schema one.
+// decoding concern, not a schema one. The extension sets the Go client's tag for
+// the "error" field, its only use: omitempty would drop an empty object, and the
+// server would then store the failed benchmark as successful.
 func (o JSONObject) Schema(_ huma.Registry) *huma.Schema {
-	return &huma.Schema{Type: huma.TypeObject, AdditionalProperties: true}
+	return &huma.Schema{
+		Type: huma.TypeObject, AdditionalProperties: true,
+		Extensions: map[string]any{"x-oapi-codegen-extra-tags": map[string]string{"json": "error,omitzero"}},
+	}
 }
 
 // GitHubInfo is the commit context. Repository is required; Commit (the sha) is
