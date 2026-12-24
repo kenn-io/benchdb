@@ -743,7 +743,7 @@
     {
       "id": 4,
       "title": "History page",
-      "description": "Each page examines up to 100 default-branch results. Choose a range of up to 31 days. Clear Points cursor after changing the track, repository or unit, or to return to the newest results.",
+      "description": "Each page covers up to 100 default-branch results, newest first. Choose a range of at most 31 days. Clear Points cursor after changing the track, repository, unit, or dates, or to return to the newest results.",
       "type": "table",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -893,7 +893,7 @@
     {
       "id": 3,
       "title": "Benchmark history · ${unit:text}",
-      "description": "Measurements by commit time, grouped by context, hardware and unit. Click a dot to open its run or result.",
+      "description": "Results by commit time, with a separate line for each context and hardware. Click a dot, then choose Open in BenchDB to see its run.",
       "type": "timeseries",
       "datasource": {
         "type": "datasource",

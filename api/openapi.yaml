@@ -3110,13 +3110,13 @@ paths:
     get:
       operationId: get-track-history
       parameters:
-        - description: Opaque key from /api/benchmark-tracks.
+        - description: "A benchmark and machine pair: the track value from /api/benchmark-tracks."
           explode: false
           in: query
           name: track
           required: true
           schema:
-            description: Opaque key from /api/benchmark-tracks.
+            description: "A benchmark and machine pair: the track value from /api/benchmark-tracks."
             type: string
         - description: Filter by repository URL.
           explode: false
@@ -3141,27 +3141,27 @@ paths:
           schema:
             description: Inclusive upper commit time, at most 31 days after since.
             type: string
-        - description: Omit to discover units. Set to page through measurements.
+        - description: Omit to list the track's units. Set to list its results in that unit, newest first.
           explode: false
           in: query
           name: unit
           schema:
-            description: Omit to discover units. Set to page through measurements.
+            description: Omit to list the track's units. Set to list its results in that unit, newest first.
             type: string
-        - description: Next points cursor for the same track, repository, and unit.
+        - description: Pagination cursor from a previous page with the same track, repository, and unit.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Next points cursor for the same track, repository, and unit.
+            description: Pagination cursor from a previous page with the same track, repository, and unit.
             type: string
-        - description: Members examined before skipping unusable summaries.
+        - description: Page size (max 100). Results that cannot be summarized count toward it but are left out.
           explode: false
           in: query
           name: page_size
           schema:
             default: 100
-            description: Members examined before skipping unusable summaries.
+            description: Page size (max 100). Results that cannot be summarized count toward it but are left out.
             format: int64
             maximum: 100
             minimum: 1
@@ -3179,7 +3179,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
-      summary: List units or page through one unit of default-branch history within 31 days
+      summary: List a track's units, or its default-branch results in one unit, over at most 31 days
   /api/benchmark-results:
     get:
       operationId: list-benchmark-results
@@ -3546,18 +3546,20 @@ paths:
           schema:
             description: Filter by repository URL.
             type: string
-        - description: Next track cursor from the preceding page.
+        - description: Pagination cursor from a previous page.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Next track cursor from the preceding page.
+            description: Pagination cursor from a previous page.
             type: string
-        - explode: false
+        - description: Page size (max 500).
+          explode: false
           in: query
           name: page_size
           schema:
             default: 500
+            description: Page size (max 500).
             format: int64
             maximum: 500
             minimum: 1

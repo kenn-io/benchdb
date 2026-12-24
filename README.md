@@ -79,7 +79,7 @@ reports. Use Grafana to ask what a system is doing over time. Use BenchDB to ask
 whether a code change made a benchmark slower. You can run both.
 
 The [Grafana dashboard](docs/site/grafana.md) shows BenchDB's statuses and
-plots benchmark history beside your telemetry.
+plots one benchmark's history on one machine.
 
 ## What is in this repository
 

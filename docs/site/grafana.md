@@ -1,14 +1,16 @@
 # Grafana verdicts and benchmark history
 
-Use the Grafana dashboard to check a benchmark's current verdict and plot
-default-branch measurements beside your telemetry for one machine and unit.
+Use this Grafana dashboard to check each benchmark's current verdict. It also
+plots one benchmark's default-branch results on one machine, in one unit.
 
 BenchDB computes the [benchmark statuses](regression-analysis.md#benchmark-statuses)
-(`regressed`, `improved`, `stable`, or `insufficient`). Changing the time
-range does not recalculate the verdicts.
+(`regressed`, `improved`, `stable`, or `insufficient`). The time range selects
+which machines count toward a verdict. It does not recalculate any machine's
+status.
 
-Use a server with the [history endpoints](#api-reads) below. The dashboard
-was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
+Your BenchDB server must have the endpoints listed under
+[API reads](#api-reads). The dashboard was tested with Grafana 12.3.0 and the
+Infinity datasource 4.1.8.
 
 ## Setup
 
@@ -34,10 +36,14 @@ was tested with Grafana 12.3.0 and the Infinity datasource 4.1.8.
       Use the exact URL BenchDB stores, as shown in the Repository column.
       Leave it empty to show all.
     - Leave the three [cursors](#pages) empty to start on the first page.
-    - In **Track**, choose a benchmark by name, tags, machine and
-      repository. GitHub URLs appear as `owner/repository`. An empty machine
-      name appears as `""`. Choose a **Unit** available in the time range.
-      Shared URLs omit both selections and the points cursor.
+    - **Track**: the benchmark and machine to plot. Each choice shows the
+      benchmark name, tags, machine, and repository. GitHub URLs appear as
+      `owner/repository`, and an empty machine name appears as `""`.
+    - **Unit**: the unit to plot. The list has the units this track used in
+      the time range.
+
+    The dashboard URL leaves out **Track**, **Unit**, and **Points cursor**,
+    so anyone you send it to must choose them again.
 5. Save the dashboard.
 
 ## Keep BenchDB private
@@ -72,39 +78,48 @@ then by name:
 | Change % | How far that machine's latest result moved from its history mean. Positive means the value went up, whatever the unit's direction, so the sign alone does not mean a regression. Blank when units are missing or differ, or the mean is zero. |
 | Unit | The result unit. Blank when units are missing or differ, and the status is then `insufficient`. |
 
-**Benchmark history** plots each result's single value summary at its
-commit time. A change in context or hardware starts a separate line, even
-if the machine name stays the same. The legend shows the context, unit,
-first eight characters of the series fingerprint, and `hw` with the last
-eight characters of the hardware ID. For example, after a CPU swap the
-fingerprint can stay the same while the `hw` value changes. When several
-results in the same series share a millisecond, the first by result ID
-stays on the line. Each additional result gets a dot labeled with the end
-of its ID. Dots with identical times and values overlap. Colors repeat
-after six series. Select a series in the legend to isolate it.
+The **History page** panel shows how many results are plotted and the **Next
+points cursor**, which is blank on the last page.
 
-Click a dot and choose **Open in BenchDB** to see the run. An empty run ID,
-`.` or `..` opens the result instead because the run has no usable URL.
+**Benchmark history** plots each result's
+[single value summary](regression-analysis.md#how-the-history-is-calculated) at
+its commit time. A change in context or hardware starts a separate line, even if
+the machine name stays the same.
+
+- **Legend**: each line shows its context, its unit, the first eight characters
+  of its history fingerprint, and `hw` with the last eight characters of its
+  hardware ID. After a CPU swap, the fingerprint can stay the same while the
+  `hw` value changes. Select a line in the legend to isolate it.
+- **Repeated results**: when several results on one line share a commit time,
+  to the millisecond, the line keeps the one whose result ID sorts first. Each of
+  the others is a separate series, labeled with the end of its result ID. Dots
+  with the same time and value overlap.
+- **Colors**: they repeat after six series.
+
+Click a dot and choose **Open in BenchDB** to see its run. If the run ID is
+empty, `.`, or `..`, the link opens the result instead, because such a run has
+no usable URL.
 For the full trend, click the benchmark name in the table. Extend the time
 range to include its latest commit if the benchmark is missing there.
 
-The selectors and verdict panels refresh separately. A new track can
-take a few seconds to appear while BenchDB recomputes. If a selector
-request fails, Grafana can keep an earlier selection. With a repository
-filter, BenchDB returns no units or points for a track from another
-repository. Refresh to reload the choices after the error clears.
+The lists and panels load separately, so they can disagree briefly. A new track
+can take a few seconds to appear while BenchDB recomputes. If a list fails to
+load, Grafana can keep an earlier choice. Refresh once the error clears. If
+**Repository** is set and the chosen track belongs to another repository,
+BenchDB returns no units or points.
 
 ## Time range
 
-The default is the last 30 days. Choose up to 31 days at a time. Both ends
-are inclusive. A rerun appears at the original commit time. Older points
-remain available even if the machine's latest commit falls outside the
-range and the verdict table shows **No data**.
+The default is the last 30 days. The history panels accept at most 31 days.
+Both ends are inclusive. A rerun appears at its commit's time, not the time it
+ran. The chart can show older points even when the machine's latest commit is
+outside the range and the verdict table leaves that machine out.
 
-Only default-branch results with a dated commit and a recognized unit
-qualify. BenchDB skips errors and results marked `exclude_from_history`.
-**No tracks** means the current repository page is empty. **No matching
-units** means the selected track has no eligible unit in this range.
+The chart includes only default-branch results with a dated commit and a unit
+BenchDB recognizes. It leaves out failed results and results marked
+`exclude_from_history`. **No tracks** means this page of tracks is empty.
+**No matching units** means there is no track, or the chosen track has no
+results to plot in this range.
 
 ## Pages
 
@@ -112,36 +127,46 @@ Copy the entire next cursor with the cell's inspect button, paste it into
 the matching field, and press Enter. A blank next cursor marks the last
 page.
 
-| Copy | Paste into | What advances |
-| --- | --- | --- |
-| Next page cursor | Page cursor | Up to 500 verdicts, filtered by latest commit. |
-| Next track cursor | Track cursor | Up to 500 benchmark and machine pairs across all dates in the repository. |
-| Next points cursor | Points cursor | Up to 100 results for the selected track, unit and range, newest first. |
+| Copy | From panel | Paste into | Each page holds |
+| --- | --- | --- | --- |
+| Next page cursor | Status | Page cursor | Up to 500 benchmarks with a commit in the time range. |
+| Next track cursor | Status | Track cursor | Up to 500 benchmark and machine pairs, whatever the time range. |
+| Next points cursor | History page | Points cursor | Up to 100 results for the chosen track, unit, and range, newest first. |
 
-A result without a usable summary takes a place on the page. **0 plotted ·
-more** means you can still advance. Clear **Points cursor** when changing
-the track or unit. The points cursor keeps working as a relative range
-such as the last 30 days moves forward. When choosing different dates,
-clear both **Page cursor** and **Points cursor**. Clear all cursors after
-changing repositories or to restart after a recompute. For a `422` error,
-check the range and clear stale cursors.
+A result whose value cannot be summarized is not plotted but still counts
+toward the 100. **0 plotted · more** means the next page may have points.
+
+The dashboard does not clear cursors for you:
+
+- After changing the track or unit, clear **Points cursor**.
+- After choosing different dates, clear **Page cursor** and **Points cursor**.
+  You can keep them while a relative range such as the last 30 days moves
+  forward.
+- After changing the repository, clear all three.
+- After a recompute finishes, clear **Page cursor**, since statuses can move
+  benchmarks between pages.
+
+If a panel fails with a `422` error, check that the range is at most 31 days,
+then clear the cursors.
 
 ## API reads
 
-- The two verdict panels each call `GET /api/benchmarks`. Counting results
-  can require archive reads beyond the chart's time range.
-- **Track** and the status panel each read `GET /api/benchmark-tracks`
-  from PostgreSQL for the choices and next cursor.
-- **Unit** reads available units from `GET /api/benchmark-points`.
-  **History page** and **Benchmark history** share one request to that
-  endpoint for the selected unit.
-- Each history read checks the series catalogs of all archive files with
-  default-branch commits in the window, across repositories. An unreadable
-  catalog makes the request fail, even if it belongs to another benchmark.
-  Retry after restoring access to the catalog.
-- BenchDB reads measurements only from candidate files that also contain
-  the track. A page limit bounds the rows returned. The number of files
-  depends on how the measurements are distributed.
+- The status panel and the verdict table each call `GET /api/benchmarks`. This
+  can read archive files from outside the time range.
+- **Track** and the status panel each call `GET /api/benchmark-tracks`, which
+  reads only PostgreSQL.
+- **Unit** calls `GET /api/benchmark-points` to list units. **History page** and
+  **Benchmark history** share one more call to it for the chosen unit.
+
+If you archive results, each `GET /api/benchmark-points` call works in two
+steps:
+
+1. It finds every archive file with a default-branch commit in the time range,
+   from any repository, and reads the catalog that lists each file's series. If
+   one catalog cannot be read, the request fails, even if that file holds only
+   other benchmarks. Restore access to the catalog, then retry.
+2. It reads measurements only from the files that contain the chosen track. The
+   page size limits the rows returned, not the number of files read.
 
 BenchDB's service metrics on `/metrics` are separate. See
 [Metrics](operations.md#metrics) in Operations.

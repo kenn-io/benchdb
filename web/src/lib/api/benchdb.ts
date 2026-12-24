@@ -1327,7 +1327,7 @@ export type AuthCliStartParams = {
 };
 
 export type GetTrackHistoryParams = {
-  /** Opaque key from /api/benchmark-tracks. */
+  /** A benchmark and machine pair: the track value from /api/benchmark-tracks. */
   track: string;
   /** Filter by repository URL. */
   repository?: string;
@@ -1335,12 +1335,12 @@ export type GetTrackHistoryParams = {
   since: string;
   /** Inclusive upper commit time, at most 31 days after since. */
   until: string;
-  /** Omit to discover units. Set to page through measurements. */
+  /** Omit to list the track's units. Set to list its results in that unit, newest first. */
   unit?: string;
-  /** Next points cursor for the same track, repository, and unit. */
+  /** Pagination cursor from a previous page with the same track, repository, and unit. */
   cursor?: string;
   /**
-   * Members examined before skipping unusable summaries.
+   * Page size (max 100). Results that cannot be summarized count toward it but are left out.
    * @minimum 1
    * @maximum 100
    */
@@ -1372,9 +1372,10 @@ export type UploadResultArtifactParams = {
 export type ListBenchmarkTracksParams = {
   /** Filter by repository URL. */
   repository?: string;
-  /** Next track cursor from the preceding page. */
+  /** Pagination cursor from a previous page. */
   cursor?: string;
   /**
+   * Page size (max 500).
    * @minimum 1
    * @maximum 500
    */
@@ -1817,7 +1818,7 @@ const getAuthLogoutUrl = () => {
 }
 
 /**
- * @summary List units or page through one unit of default-branch history within 31 days
+ * @summary List a track's units, or its default-branch results in one unit, over at most 31 days
  */
 const getTrackHistory = (
     params: GetTrackHistoryParams, options?: AxiosRequestConfig

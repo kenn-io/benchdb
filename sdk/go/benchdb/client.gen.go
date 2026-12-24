@@ -2558,7 +2558,7 @@ func (c *Client) AuthLogoutWithResponse(ctx context.Context, reqEditors ...runti
 	}
 }
 
-// GetTrackHistory List units or page through one unit of default-branch history within 31 days
+// GetTrackHistory List a track's units, or its default-branch results in one unit, over at most 31 days
 func (c *Client) GetTrackHistoryWithResponse(ctx context.Context, options *GetTrackHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrackHistoryResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -5000,7 +5000,7 @@ type AuthCliStartQuery struct {
 }
 
 type GetTrackHistoryQuery struct {
-	// Track Opaque key from /api/benchmark-tracks.
+	// Track A benchmark and machine pair: the track value from /api/benchmark-tracks.
 	Track string `json:"track" validate:"required"`
 
 	// Repository Filter by repository URL.
@@ -5012,13 +5012,13 @@ type GetTrackHistoryQuery struct {
 	// Until Inclusive upper commit time, at most 31 days after since.
 	Until string `json:"until" validate:"required"`
 
-	// Unit Omit to discover units. Set to page through measurements.
+	// Unit Omit to list the track's units. Set to list its results in that unit, newest first.
 	Unit *string `json:"unit,omitempty"`
 
-	// Cursor Next points cursor for the same track, repository, and unit.
+	// Cursor Pagination cursor from a previous page with the same track, repository, and unit.
 	Cursor *string `json:"cursor,omitempty"`
 
-	// PageSize Members examined before skipping unusable summaries.
+	// PageSize Page size (max 100). Results that cannot be summarized count toward it but are left out.
 	PageSize *int64 `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=100"`
 }
 
@@ -5062,9 +5062,11 @@ type ListBenchmarkTracksQuery struct {
 	// Repository Filter by repository URL.
 	Repository *string `json:"repository,omitempty"`
 
-	// Cursor Next track cursor from the preceding page.
-	Cursor   *string `json:"cursor,omitempty"`
-	PageSize *int64  `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=500"`
+	// Cursor Pagination cursor from a previous page.
+	Cursor *string `json:"cursor,omitempty"`
+
+	// PageSize Page size (max 500).
+	PageSize *int64 `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=500"`
 }
 
 func (l ListBenchmarkTracksQuery) Validate() error {

@@ -121,8 +121,8 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 
 type TracksInput struct {
 	Repository string `query:"repository" doc:"Filter by repository URL."`
-	Cursor     string `query:"cursor" doc:"Next track cursor from the preceding page."`
-	PageSize   int    `query:"page_size" default:"500" minimum:"1" maximum:"500"`
+	Cursor     string `query:"cursor" doc:"Pagination cursor from a previous page."`
+	PageSize   int    `query:"page_size" default:"500" minimum:"1" maximum:"500" doc:"Page size (max 500)."`
 }
 
 type TracksOutput struct {
@@ -173,13 +173,13 @@ func (h *ReadHandler) getTracks(ctx context.Context, in *TracksInput) (*TracksOu
 }
 
 type TrackHistoryInput struct {
-	Track      string `query:"track" required:"true" doc:"Opaque key from /api/benchmark-tracks."`
+	Track      string `query:"track" required:"true" doc:"A benchmark and machine pair: the track value from /api/benchmark-tracks."`
 	Repository string `query:"repository" doc:"Filter by repository URL."`
 	Since      string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
 	Until      string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
-	Unit       string `query:"unit" doc:"Omit to discover units. Set to page through measurements."`
-	Cursor     string `query:"cursor" doc:"Next points cursor for the same track, repository, and unit."`
-	PageSize   int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Members examined before skipping unusable summaries."`
+	Unit       string `query:"unit" doc:"Omit to list the track's units. Set to list its results in that unit, newest first."`
+	Cursor     string `query:"cursor" doc:"Pagination cursor from a previous page with the same track, repository, and unit."`
+	PageSize   int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
 }
 
 type TrackHistoryOutput struct {
