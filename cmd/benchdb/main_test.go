@@ -1898,6 +1898,45 @@ func TestGitHubOutputReportsMissingBaselineCoverage(t *testing.T) {
 	assert.Contains(t, githubCheckDetails(report), "## Missing baselines")
 }
 
+func TestGitHubPRCommentSaysWhyAReportIsIncomplete(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "explicit run IDs were not found",
+		Summary:      benchdb.CIReportSummary{Runs: 1, MissingRuns: 1, ContenderResults: 1, Compared: 1, Analyzed: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID:       "run-1",
+			Comparisons: []benchdb.CIReportComparison{{Status: benchdb.CIReportComparisonStatusStable, Name: "parse"}},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "Action required: explicit run IDs were not found.")
+	assert.NotContains(t, comment, "There were no benchmark performance regressions")
+}
+
+func TestGitHubPRCommentListsErrorsAndRegressions(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "benchmark errors require inspection",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 2, Compared: 1, Analyzed: 1, BenchmarkErrors: 1, Regressions: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "run-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{Status: benchdb.Errored, Name: "load"},
+				{Status: benchdb.CIReportComparisonStatusRegressed, Name: "parse"},
+			},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "There was 1 benchmark result with an error:")
+	assert.Contains(t, comment, "`load`")
+	assert.Contains(t, comment, "There was 1 benchmark result indicating a performance regression:")
+	assert.Contains(t, comment, "`parse`")
+}
+
 func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
 	report := &benchdb.CIReport{
