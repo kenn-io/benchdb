@@ -336,7 +336,7 @@ benchdb admin repair-commits --format json
 | `--limit` | `100` | Maximum rows to inspect. |
 | `--cursor` | none | Repair cursor from a previous run. Its repository must match `--repository`. |
 | `--dry-run` | `false` | Report repairs without updating rows. |
-| `--backfill` | `false` | Queue default-branch ancestry backfill. |
+| `--backfill` | `false` | Queue ancestry backfill for the default-branch commits that a repaired commit builds on. |
 | `--backfill-timeout` | `2m0s` | How long to wait for the backfill queue to drain. |
 | `--github-timeout` | `20s` | Timeout for GitHub commit enrichment. |
 | `--format` | `text` | `text` or `json`. |

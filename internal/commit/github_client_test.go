@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -315,26 +314,4 @@ func TestClientQuotaExhaustedAcrossPoolFails(t *testing.T) {
 	// pool size 2: initial try + one try per rotation, capped like legacy
 	// (rotations <= pool size), so at most 3 requests.
 	assert.LessOrEqual(t, len(srv.Requests()), 3)
-}
-
-func TestClientCommitsOnBranchPagesAndStripsOrgPrefix(t *testing.T) {
-	srv := githubtest.NewServer(t)
-	var commits []json.RawMessage
-	require.NoError(t, json.Unmarshal(githubtest.Fixture(t, "github_commits.json"), &commits))
-	page1, err := json.Marshal(commits[:25])
-	require.NoError(t, err)
-	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "main", r.URL.Query().Get("sha"), "org: prefix must be stripped")
-		assert.Equal(t, "100", r.URL.Query().Get("per_page"))
-		assert.Equal(t, "2021-01-01T00:00:00Z", r.URL.Query().Get("since"))
-		assert.Equal(t, "2021-02-01T00:00:00Z", r.URL.Query().Get("until"))
-		_, _ = w.Write(page1) // 25 < 100 -> single page
-	})
-	c := NewGitHubClient("", srv.URL)
-
-	got, err := c.commitsOnBranch(t.Context(), "org/repo", "org:main",
-		time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2021, 2, 1, 0, 0, 0, 0, time.UTC))
-	require.NoError(t, err)
-	assert.Len(t, got, 25)
-	assert.Len(t, srv.Requests(), 1)
 }

@@ -10,14 +10,25 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (sha, repository) DO NOTHING
 RETURNING id;
 
--- name: GetLatestCommitTimestampOnBranch :one
--- The ancestry backfill's "last tracked commit" lookup: the newest
--- default-branch commit strictly before the submitted commit's timestamp
--- (legacy backfill_default_branch_commits, commit.py:488-497).
-SELECT timestamp FROM commit
-WHERE repository = $1 AND branch = $2
-  AND timestamp IS NOT NULL AND timestamp < $3
-ORDER BY timestamp DESC
+-- name: GetFirstMissingAncestor :one
+-- Follows parents from a commit and returns the first one that is not stored,
+-- which may be the commit itself. No row means that the chain reaches a commit
+-- without a parent, or that depth_limit commits in a row are stored.
+WITH RECURSIVE chain AS (
+  SELECT sqlc.arg('sha')::text AS sha, 1::integer AS depth
+
+  UNION ALL
+
+  SELECT c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.repository = sqlc.arg('repository')::text AND c.sha = chain.sha
+  WHERE c.parent <> '' AND chain.depth < sqlc.arg('depth_limit')::integer
+)
+SELECT chain.sha FROM chain
+WHERE NOT EXISTS (
+  SELECT 1 FROM commit c
+  WHERE c.repository = sqlc.arg('repository')::text AND c.sha = chain.sha
+)
 LIMIT 1;
 
 -- name: SelectRepositories :many
