@@ -39,8 +39,9 @@ Infinity datasource 4.1.8.
     - **Track**: the benchmark and machine to plot. Each choice shows the
       benchmark name, tags, machine, and repository. GitHub URLs appear as
       `owner/repository`, and an empty machine name appears as `""`. The list
-      ignores the time range and covers up to 1,000 benchmarks, starting at
-      **Page cursor**. See [Pages](#pages) if a benchmark is missing.
+      offers machines with a commit at or after the start of the time range,
+      for up to 1,000 benchmarks, starting at **Page cursor**. See
+      [Pages](#pages) if a benchmark is missing.
     - **Unit**: the unit to plot. The list has the units this track used in
       the time range.
 
@@ -137,10 +138,15 @@ page.
 A result whose value cannot be summarized is not plotted but still counts
 toward the 100. **0 plotted · more** means the next page may have points.
 
-**Page cursor** also sets where the **Track** list starts. That list ranks each
-benchmark by its status across all its machines, whatever the time range, so a
-benchmark in the table can be missing from **Track** on later pages. To find it,
-clear **Page cursor** or set **Repository**.
+**Page cursor** also sets where the **Track** list starts. For a time range that
+ends now, every benchmark in the table is in **Track**.
+
+For a past range, **Track** also counts machines with commits after the range
+ends. Those can fill the list's 1,000 places, or change a benchmark's status and
+so its place in the order. A benchmark in the table can then be missing from
+**Track**. To find it, clear **Page cursor** or set **Repository**. With
+**Page cursor** clear, every table benchmark is listed if at most 1,000
+benchmarks have a commit since the range starts.
 
 The dashboard does not clear cursors for you:
 
@@ -159,8 +165,8 @@ then clear the cursors.
 
 - The status panel and the verdict table each call `GET /api/benchmarks`. This
   can read archive files from outside the time range.
-- **Track** calls `GET /api/benchmarks` without a time range. This can also
-  read archive files.
+- **Track** calls `GET /api/benchmarks` with the start of the time range and no
+  end. This can also read archive files.
 - **Unit** calls `GET /api/benchmark-points` to list units. **History page** and
   **Benchmark history** share one more call to it for the chosen unit.
 
