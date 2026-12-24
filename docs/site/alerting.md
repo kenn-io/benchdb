@@ -104,11 +104,7 @@ benchdb admin alerts evaluate --format json
 
 Evaluation needs the server's archive volume and matching DuckDB extensions,
 as well as its database. A job with only database access cannot read archived
-history. On Kubernetes, schedule execution inside the server pod:
-
-```bash
-kubectl exec deployment/benchdb-deployment -- benchdb admin alerts evaluate --format json
-```
+history.
 
 On a host, cron can use the server's directory and environment. Initialization
 has a 30-second deadline and can proceed during archive export. Each evaluator

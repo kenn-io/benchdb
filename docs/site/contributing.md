@@ -102,10 +102,9 @@ bun run dev
 pre-commit and pre-push hooks. Run `prek run` before each commit.
 
 The pre-commit hooks run file hygiene checks and `gofmt`. They also run
-`make sqlc-check`, `make migration-history-check`, and
-`make go-deploy-manifest-check` when the files those targets read change. The
-pre-push hooks run `make huma-check`, `make go-lint-ci`, and
-`make go-test-short`.
+`make sqlc-check` and `make migration-history-check` when the files those
+targets read change. The pre-push hooks run `make huma-check`,
+`make go-lint-ci`, and `make go-test-short`.
 
 Run the targets that match your change:
 
@@ -227,7 +226,7 @@ cannot find them without help.
 | `docs/site/` | Public documentation, built with Zensical |
 | `website/` | Product pages for benchdb.io |
 | `scripts/`, `tools/` | Local checks, docs build, screenshots, and smoke-test scripts |
-| `k8s/`, `Dockerfile.*`, `docker-compose.*.yml` | Packaging and deploy templates for the single `benchdb` binary |
+| `Dockerfile.*`, `docker-compose.*.yml` | Packaging and deploy templates for the single `benchdb` binary |
 
 ## Generated code
 

@@ -120,10 +120,6 @@ build-benchdb-container-image:
 	# docker push ${CONTAINER_IMAGE_SPEC}
 
 
-.PHONY: go-deploy-manifest-check
-go-deploy-manifest-check:
-	scripts/check_go_deploy_manifests.sh
-
 # Bring up only the ephemeral dev Postgres for local work against the schema.
 .PHONY: dev-db
 dev-db:

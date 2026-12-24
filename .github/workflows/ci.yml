@@ -271,15 +271,6 @@ jobs:
         if: always()
         run: make server-container-down
 
-  deploy-manifests:
-    runs-on: namespace-profile-linux-4cpu
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - run: make go-deploy-manifest-check
-
   workflows:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5

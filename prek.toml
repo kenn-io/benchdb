@@ -71,16 +71,6 @@ hooks = [
     priority = 16,
   },
   {
-    id = "go-deploy-manifest-check",
-    name = "Go deploy manifest check",
-    language = "system",
-    entry = "make go-deploy-manifest-check",
-    files = "^(Makefile|k8s/benchdb-(deployment\\.templ|service|cloud-ingress\\.templ|db-migration\\.templ)\\.yml|scripts/(check_go_deploy_manifests|go_deploy_runtime)\\.sh)$",
-    pass_filenames = false,
-    require_serial = true,
-    priority = 18,
-  },
-  {
     id = "go-test-short",
     name = "go test (short)",
     language = "system",

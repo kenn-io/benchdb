@@ -1,9 +1,8 @@
 # Operations
 
 This page is for operators who deploy and run a BenchDB server. It covers
-server configuration, schema migrations, container and Kubernetes deployment,
-metrics, the background verdict worker, and the admin commands you run on a
-schedule. For upgrade and rollback steps, see [Upgrading](upgrading.md).
+server configuration, schema migrations, container deployment, metrics, the
+background verdict worker, and the admin commands you run on a schedule. For upgrade and rollback steps, see [Upgrading](upgrading.md).
 
 BenchDB ships as one `benchdb` binary with the Svelte dashboard embedded. It
 stores new results and metadata in PostgreSQL and archives measurements in
@@ -67,6 +66,10 @@ Startup also enforces these rules:
 `serve` and `migrate` use `DATABASE_URL` only when no `BENCHDB_DB_URL` source is
 set. The `benchdb admin` commands require a `BENCHDB_DB_URL` source and ignore
 `DATABASE_URL`.
+
+The server ignores Conbench's Flask-era variables, such as `SECRET_KEY`,
+`REGISTRATION_KEY`, `APPLICATION_NAME`, `BENCHMARKS_DATA_PUBLIC`,
+`DISTRIBUTION_COMMITS`, and `SVS_TYPE`.
 
 ### Secrets from files
 
@@ -138,13 +141,9 @@ Once archival starts, rolling back only the image cannot restore the old storage
 layout. Restore the pre-migration database backup with the old image to undo
 that cutover.
 
-Run one server against the local volume. The Kubernetes template uses one
-replica and a `Recreate` rollout, so an upgrade briefly stops serving requests.
-Before deploying, provision a `ReadWriteOnce` persistent volume claim named
-`benchdb-data` in the deployment namespace, sized for the archive and temporary
-export/compaction files. The deployment checks that the claim exists; storage
-class and capacity remain deployment choices. The mounted directory must be
-writable by UID/GID `65532:65532`.
+Run one server against the local volume. Stop the old server before you start
+its replacement, so an upgrade briefly stops serving requests. Size the volume
+for the archive and temporary export and compaction files.
 
 Analytical reads and run report finalization share one deadline from entry to
 completion, including time waiting for a reader or run lock. Earlier caller
@@ -551,9 +550,6 @@ Everything else moves under the prefix too:
 - Health and metrics move to `/tools/bench/api/ping` and `/tools/bench/metrics`.
 - Register the OIDC callback with the same prefix, such as
   `https://example.com/tools/bench/api/auth/callback`.
-- The Kubernetes deploy script derives probe, load-balancer health-check,
-  metrics-deny, and ServiceMonitor paths from this URL. Render the manifests
-  with the script rather than by hand.
 
 To run the browser and CLI end-to-end checks under a prefix, use
 `BENCHDB_E2E_BASE_PATH=/tools/bench make e2e`. It requires Docker.
@@ -626,9 +622,8 @@ Pass the commit being built as
 `--build-arg BENCHDB_REVISION=$(git rev-parse HEAD)`. The build context
 excludes `.git`, so without this argument the image does not know its
 revision. `GET /api/ping` reports the revision, and the dashboard shows its
-first seven characters at the bottom of the sidebar. The release workflow, the
-`make build-benchdb-container-image` target, and `scripts/go_deploy_runtime.sh`
-already pass it.
+first seven characters at the bottom of the sidebar. The release workflow and
+the `make build-benchdb-container-image` target already pass it.
 
 The image has no shell or wget. Use the built-in health command in an
 exec-form health check:
@@ -788,125 +783,12 @@ of an initialized Postgres. To switch on purpose:
 Never delete the old credential file or rotate passwords implicitly during an
 app update.
 
-## Kubernetes
-
-Kubernetes deployments use the one image built from `Dockerfile.server`. The
-templates live in `k8s/`, and `scripts/go_deploy_runtime.sh` renders and
-applies them. The script's deploy functions call `aws eks update-kubeconfig`
-and push to ECR. Other platforms can source the script and reuse its render
-functions.
-
-Set `BENCHDB_DEPLOY_VERSION` to the immutable commit SHA or release version
-before sourcing the script. Without it the script stops with an error before
-it renders any image spec, so automation cannot roll out a mutable `dev` tag.
-
-The script builds the pod's `BENCHDB_DB_URL` from the deploy inputs
-`DB_USERNAME`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, and `DB_NAME`, which are all
-required. It URL-encodes the user, password, and database name and adds
-`sslmode=disable`. The pod receives only `BENCHDB_DB_URL`, not the separate
-fields. The runtime ConfigMap holds `BENCHDB_ADDR`,
-`BENCHDB_INTENDED_BASE_URL`, and the DuckDB resource settings. Kubernetes
-defaults are `BENCHDB_DUCKDB_THREADS=2`, `BENCHDB_DUCKDB_MEMORY_MB=1024`, and
-`BENCHDB_DUCKDB_READERS=1`; set these deployment inputs to change the budgets.
-`BENCHDB_MAINTENANCE_INTERVAL`, `BENCHDB_ARCHIVE_RETENTION`,
-`BENCHDB_ANALYTICAL_READ_TIMEOUT`, `BENCHDB_ARCHIVE_URL`, the three
-`BENCHDB_ARCHIVE_S3_*` settings, and `BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES` are
-forwarded to the ConfigMap when supplied. Give an S3 archive's pod AWS
-credentials through its service account, and a GCS archive's pod Google
-credentials through workload identity; the script mounts no credentials file. The memory setting
-bounds DuckDB buffers; leave additional pod memory for the server and other
-allocations.
-
-The `benchdb-secret` Secret holds exactly these settings, and no others:
-
-- `BENCHDB_DB_URL` and `BENCHDB_API_TOKEN`;
-- either the three `BENCHDB_COMMIT_GITHUB_APP_*` settings, when the GitHub App
-  is configured, or `GITHUB_API_TOKEN`;
-- `BENCHDB_SESSION_SECRET` and the three `BENCHDB_OIDC_*` settings, when OIDC
-  is configured;
-- `BENCHDB_ARCHIVE_COORDINATION_DB_URL`, when supplied, because its URL can hold
-  a password.
-
-When the GitHub App settings are present, the script stores the private key in
-a separate `benchdb-github-app-key` Secret and mounts it into the pod.
-
-The script does not forward any other server setting. To use attachment
-storage, add `BENCHDB_ARTIFACT_BUCKET` and the AWS credentials for that bucket
-to the Deployment yourself. Without them, attachment requests return `503`.
-
-The script also validates the configuration before it renders the Secret:
-
-- `BENCHDB_INTENDED_BASE_URL` must be an http(s) URL.
-- OIDC needs the issuer, client id, client secret, and a
-  `BENCHDB_SESSION_SECRET` of at least 32 characters.
-- GitHub App settings need all three values, a readable key file, and no
-  `GITHUB_API_TOKEN`.
-
-The Go server ignores Conbench's Flask-era variables, such as `SECRET_KEY`,
-`REGISTRATION_KEY`, `APPLICATION_NAME`, `BENCHMARKS_DATA_PUBLIC`,
-`DISTRIBUTION_COMMITS`, and `SVS_TYPE`.
-
-The script provides these deployment functions:
-
-| Function | What it does |
-| --- | --- |
-| `build_and_push` | Builds the image with `BENCHDB_REVISION`, tags it with `BENCHDB_DEPLOY_VERSION`, and pushes it to ECR. |
-| `deploy_secrets_and_config` | Applies the Secret, the optional GitHub App key Secret, and the ConfigMap. |
-| `stop_serving` | Checks that the `benchdb-data` claim exists, scales the Deployment to zero, and waits for its pods to exit. |
-| `run_migrations` | Calls `stop_serving`, replaces any previous `benchdb-migration` Job, and starts `benchdb migrate`. It waits up to 24 hours and prints the completed Job's logs. It calls `exit` after checking success, so call it in a subshell. The Job has `backoffLimit: 0`, so a failed migration is not retried. |
-| `deploy` | Checks the archive claim, applies the Deployment and restarts it, then applies the Service, the ServiceMonitor when the cluster has its CRD, and the ingress on the clusters the script lists. Waits for the rollout. |
-| `rollback` | Restores the previous Deployment revision, scales it to one replica, and waits for the rollout. It does not restore data or revert the schema. |
-
-After configuring the deployment environment and provisioning `benchdb-data`,
-use this order:
-
-1. Build and publish the new image with `build_and_push`, then apply the
-   configuration with `deploy_secrets_and_config`.
-2. Run `stop_serving` and stop any other writers.
-3. Take the recovery database backup and, for an existing archive, its matching
-   volume backup. Retain the previous image reference. The helper does not
-   create backups.
-4. Run `run_migrations` with the new image selected, then `deploy` only if the
-   migration succeeds. A failed migration leaves serving stopped.
-
-After the backup succeeds, continue from a script that stops at the first
-failure. Because `run_migrations` ends with `exit`, call it in a subshell:
-
-```bash
-#!/usr/bin/env bash
-set -eo pipefail
-source scripts/go_deploy_runtime.sh
-
-( run_migrations )
-deploy
-```
-
-Stop old pods before migrating even when the schema change only re-queues
-statuses: old pods would otherwise score those statuses with the old rules.
-For a failed storage cutover, restore the recovery database and its matching
-archive backup before running `rollback`. For the first managed-Parquet
-upgrade, restore the pre-migration database with the old image. The helper
-cannot recover measurements that have moved out of PostgreSQL. See
-[Upgrading](upgrading.md).
-
-`deploy` starts one replica with the `benchdb-data` volume. The Deployment uses
-a `Recreate` strategy, `minReadySeconds: 15`, and
-`progressDeadlineSeconds: 900`, so upgrades briefly stop serving requests.
-Startup, liveness, and readiness probes all use `/api/ping` on the `http`
-container port, and the Service targets that port. The load balancer health
-check also uses `/api/ping`.
-
-The server stores only a hash of the short-lived one-time CLI loopback code in
-Postgres and marks it redeemed during `cli-exchange`. Pending codes remain
-available across server restarts.
-
 ## Metrics
 
 The server exposes Prometheus text metrics at `/metrics`. The endpoint sits
-outside the OpenAPI document and needs no authentication, so Prometheus can
-scrape it through the Kubernetes Service. The ingress template answers public
-`/metrics` requests with a fixed 404. Scrape through the cluster Service, not
-the internet-facing load balancer.
+outside the OpenAPI document and needs no authentication. If the server is
+reachable from the internet, block `/metrics` at your reverse proxy and have
+Prometheus scrape the server directly over your private network.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
@@ -928,11 +810,9 @@ it as an ingestion-health signal, and use
 [`benchdb admin repair-commits`](#repair-unknown-commits) to find and fix the
 stored rows.
 
-The ServiceMonitor scrapes `/metrics` through the `benchdb-service-port`
-Service port every 30 seconds. BenchDB ships only that ServiceMonitor. Your
-cluster's Prometheus and Grafana stack is yours to run. The repository ships
-no service-metrics dashboard, so build panels from the metrics above. For
-benchmark statuses in Grafana, see [Grafana verdict table](grafana.md).
+The repository ships no service-metrics dashboard, so build panels from the
+metrics above. For benchmark statuses in Grafana, see
+[Grafana verdict table](grafana.md).
 
 ## Run verdicts and benchmark statuses
 
@@ -1082,14 +962,8 @@ Nobody needs to resubmit benchmark payloads.
 
 Alert rules run through two admin commands. Schedule both from trusted
 operations automation. Evaluation needs the server's PostgreSQL database,
-archive volume, and DuckDB extension directory. In Kubernetes, run it inside
-the existing server pod:
-
-```bash
-kubectl exec deployment/benchdb-deployment -- benchdb admin alerts evaluate --format json
-```
-
-For a host process or a job with the archive volume mounted:
+archive volume, and DuckDB extension directory. For a host process or a job
+with the archive volume mounted:
 
 ```bash
 export BENCHDB_DB_URL="postgres://..."
@@ -1102,7 +976,8 @@ benchdb admin alerts deliver --channel webhook --format json
 ```
 
 A separate CronJob or CI runner with only database access cannot evaluate
-archived history. Run it in the server pod or mount the same persistent volume.
+archived history. Run it in the server container or mount the same persistent
+volume.
 Archive initialization has a 30-second deadline and does not wait for a
 maintenance export to finish. Separate evaluator processes consume their own
 DuckDB memory and thread budget.

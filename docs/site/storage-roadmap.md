@@ -281,11 +281,9 @@ Each process holds an ownership lock on its temporary spill directory. Startup
 reclaims abandoned spill directories while preserving those held by a running
 engine. Normal shutdown removes the process's own temporary directory.
 
-The Kubernetes deployment uses one replica, a persistent volume claim, and a
-`Recreate` rollout. The migration helper stops the existing BenchDB pods before
-changing the storage schema. Operators retain a coordinated recovery backup;
-after rows have been archived, an older image alone cannot roll back the
-storage change. See [Operations](operations.md#persistent-result-storage).
+Run one server with a persistent volume, and stop it before changing the
+storage schema. Operators retain a coordinated recovery backup; after rows have
+been archived, an older image alone cannot roll back the storage change. See [Operations](operations.md#persistent-result-storage).
 
 ## Validation
 

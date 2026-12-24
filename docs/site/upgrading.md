@@ -150,15 +150,10 @@ Some migrations re-queue stored run verdicts and benchmark statuses. The
 server recomputes them in the background after it starts. Until it finishes,
 the Benchmarks page reads "Updating statuses…".
 
-Operations describes how each deployment setup runs migrations before serving:
-
-- In Kubernetes, scale the Deployment to zero, run `run_migrations` from
-  `scripts/go_deploy_runtime.sh` in a subshell, and run `deploy` only if it
-  succeeded. See [Kubernetes](operations.md#kubernetes).
-- In the Umbrel Compose example, a `migrate` service runs first, and the
-  server waits for it to exit successfully. Change the pinned image digest and
-  restart the app after taking the paired backup above. See
-  [Umbrel deployment](operations.md#umbrel-deployment).
+In the Umbrel Compose example, a `migrate` service runs first, and the server
+waits for it to exit successfully. Change the pinned image digest and restart
+the app after taking the paired backup above. See
+[Umbrel deployment](operations.md#umbrel-deployment).
 
 ## Roll back
 
@@ -198,8 +193,6 @@ archive to its database. The full dump restores the original schema and
 identity together.
 
 Results written after the backup are not in the restored deployment.
-Kubernetes' `rollback` function runs `kubectl rollout undo` on the Deployment
-only. It does not restore the database or archive.
 
 ## Rebuild a database from a pre-reset build
 
