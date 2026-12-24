@@ -280,22 +280,15 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 		decode(t, resp.Body.Bytes(), out)
 	}
-	const tracks = "/api/benchmark-tracks?page_size=1&repository=" + defaultRepo
-	var a, b api.TracksOutput
-	get(tracks, &a.Body)
-	require.Len(t, a.Body.Tracks, 1)
-	assert.Empty(t, a.Body.Tracks[0].Machine)
-	require.NotNil(t, a.Body.NextPageCursor)
-	get(tracks+"&cursor="+*a.Body.NextPageCursor, &b.Body)
-	require.Len(t, b.Body.Tracks, 1)
-	assert.Equal(t, "m1", b.Body.Tracks[0].Machine)
-	assert.Nil(t, b.Body.NextPageCursor)
-
-	const path = "/api/benchmark-points?track="
+	var list api.BenchmarkPage
+	get("/api/benchmarks?page_size=1000&repository="+defaultRepo, &list)
+	require.Len(t, list.Benchmarks, 1)
+	benchmark := list.Benchmarks[0]
+	assert.ElementsMatch(t, []string{"", "m1"}, benchmark.MachineNames)
+	const path = "/api/benchmark-points?benchmark_id="
 	const window = "&since=2025-12-31T19:00:00-05:00&until=2026-01-02T00:00:00Z"
-	assert.Equal(t, http.StatusUnprocessableEntity, h.Get(path+"bad"+window).Code)
-	unnamed := path + a.Body.Tracks[0].Track + window
-	named := path + b.Body.Tracks[0].Track
+	unnamed := path + benchmark.BenchmarkID + window
+	named := path + benchmark.BenchmarkID + "&machine=m1"
 	var empty, units api.TrackHistoryOutput
 	get(unnamed+"&unit=s", &empty.Body)
 	require.Len(t, empty.Body.Points, 1)
@@ -384,13 +377,13 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 		assert.InDelta(t, values[p.ResultID], *p.Value, 0, p.ResultID)
 	}
 	for _, invalid := range []string{
-		tracks + "&cursor=bad",
+		path + "bad" + window,
 		named,
 		named + "&since=2026-02-01T00:00:00Z&until=2026-01-01T00:00:00Z",
 		named + "&since=2026-01-01T00:00:00Z&until=2026-02-01T00:00:01Z",
 		named + window + "&page_size=101",
 		query + "&cursor=bad",
-		strings.Replace(u, named, path+a.Body.Tracks[0].Track, 1),
+		strings.Replace(u, named, path+benchmark.BenchmarkID, 1),
 		strings.Replace(u, "&repository="+defaultRepo, "", 1),
 		strings.Replace(u, "&unit=s", "&unit=B%2Fs", 1),
 	} {

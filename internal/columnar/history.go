@@ -242,7 +242,7 @@ func scanSeriesBoundary(row rowScanner) (out storage.SeriesBoundary, err error) 
 func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) (out []storage.TrackRow, err error) {
 	err = s.read(ctx, queryScope{Track: &p}, func(ctx context.Context, q queryer) error {
 		const facts = `br.benchmark_id=$1 AND ($2::VARCHAR IS NULL OR br.commit_repo_url=$2)
-AND br.error IS NULL AND br.unit IS NOT NULL AND ($3='' OR br.unit=$3)`
+AND br.unit IS NOT NULL AND ($3='' OR br.unit=$3)`
 		args := []any{p.BenchmarkID, p.Repository, p.Unit}
 		keys := "br.hardware_id,br.commit_id"
 		tables := []string{"hardware", "commit"}
@@ -250,7 +250,7 @@ AND br.error IS NULL AND br.unit IS NOT NULL AND ($3='' OR br.unit=$3)`
 			keys += ",br.context_id"
 			tables = append(tables, "context")
 		}
-		rows, err := referencedRows(ctx, q, "SELECT DISTINCT "+keys+" FROM benchmark_result br WHERE "+facts, args, tables...)
+		rows, err := referencedRows(ctx, q, "SELECT DISTINCT "+keys+" FROM benchmark_result br WHERE br.error IS NULL AND "+facts, args, tables...)
 		if err != nil {
 			return err
 		}

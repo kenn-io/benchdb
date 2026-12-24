@@ -8,34 +8,6 @@ import (
 	"go.kenn.io/benchdb/internal/units"
 )
 
-type TrackChoice struct {
-	BenchmarkID string         `json:"-"`
-	Track       string         `json:"track"`
-	Name        string         `json:"name"`
-	Repository  string         `json:"repository"`
-	Tags        map[string]any `json:"tags"`
-	Machine     string         `json:"machine"`
-}
-
-func (r *Reader) BenchmarkTracks(ctx context.Context, repository *string, after storage.TrackKey, size int) ([]TrackChoice, error) {
-	rows, err := r.store.SelectBenchmarkTracks(ctx, repository, after, int32(size+1))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]TrackChoice, len(rows))
-	for i, row := range rows {
-		tags, err := jsonObject(row.Tags)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = TrackChoice{
-			BenchmarkID: row.BenchmarkID, Machine: row.Machine,
-			Name: row.Name, Tags: tags, Repository: row.Repository,
-		}
-	}
-	return out, nil
-}
-
 type TrackPoint struct {
 	CommitTimestamp    time.Time      `json:"commit_timestamp"`
 	ResultID           string         `json:"result_id"`

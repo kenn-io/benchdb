@@ -213,12 +213,14 @@ WHERE c.sha=c.fork_point_sha AND c."timestamp" BETWEEN ` +
 	if err != nil {
 		return nil, err
 	}
-	hardware, err := referencedRows(ctx, s, `SELECT DISTINCT hardware_id FROM (`+catalog+`) a WHERE `+catalogBenchmarkID+`=$1`, []any{p.BenchmarkID}, "hardware")
+	const track = catalogBenchmarkID + `=$1 AND ($2::VARCHAR IS NULL OR a.commit_repo_url=$2)`
+	args := []any{p.BenchmarkID, p.Repository}
+	hardware, err := referencedRows(ctx, s, `SELECT DISTINCT hardware_id FROM (`+catalog+`) a WHERE `+track, args, "hardware")
 	if err != nil {
 		return nil, err
 	}
 	selected, err := collectRows(ctx, s, `SELECT DISTINCT archive_path FROM (`+catalog+`) a JOIN `+hardware[0]+` hw ON hw.id=a.hardware_id
-WHERE `+catalogBenchmarkID+`=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}, scanString)
+WHERE `+track+` AND hw.name=$3`, append(args, p.Machine), scanString)
 	if err != nil {
 		return nil, err
 	}

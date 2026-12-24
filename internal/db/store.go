@@ -1589,20 +1589,6 @@ func ciReportRunKeyArrays(keys []storage.CIReportRunKey) ([]string, []string) {
 	return runIDs, commitIDs
 }
 
-func (s *Store) SelectBenchmarkTracks(ctx context.Context, repo *string, after storage.TrackKey, take int32) ([]storage.TrackLabel, error) {
-	rows, err := s.q.SelectBenchmarkTracks(ctx, SelectBenchmarkTracksParams{
-		Repository: repo, AfterID: after.BenchmarkID, AfterMachine: after.Machine, Take: take,
-	})
-	if err != nil {
-		return nil, err
-	}
-	tracks := make([]storage.TrackLabel, len(rows))
-	for i, r := range rows {
-		tracks[i] = storage.TrackLabel{BenchmarkID: r.BenchmarkID, Machine: r.MachineName, Repository: r.Repository, Name: r.Name, Tags: r.Tags}
-	}
-	return tracks, nil
-}
-
 func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
 	params := SelectTrackHistoryParams{
 		BenchmarkID: p.BenchmarkID, Machine: p.Machine, Since: p.Since, Until: p.Until,
@@ -1622,7 +1608,7 @@ func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([
 			continue
 		}
 		out[i] = storage.TrackRow{
-			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
+			SeriesMemberBound: storage.SeriesMemberBound{ResultID: r.ID, CommitTimestamp: *r.CommitTime}, Unit: *r.Unit, RunID: r.RunID,
 			HardwareID: r.HardwareID, HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
 		}
 	}

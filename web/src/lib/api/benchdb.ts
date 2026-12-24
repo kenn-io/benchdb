@@ -1256,16 +1256,6 @@ export interface SubmitRequest {
   validation?: SubmitRequestValidation;
 }
 
-export type TrackChoiceTags = { [key: string]: unknown };
-
-export interface TrackChoice {
-  machine: string;
-  name: string;
-  repository: string;
-  tags: TrackChoiceTags;
-  track: string;
-}
-
 export type TrackPointContext = { [key: string]: unknown };
 
 export interface TrackPoint {
@@ -1288,15 +1278,6 @@ export interface TrackHistoryOutputBody {
   points: TrackPoint[] | null;
   /** @nullable */
   units: string[] | null;
-}
-
-export interface TracksOutputBody {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
-  /** @nullable */
-  next_page_cursor: string | null;
-  /** @nullable */
-  tracks: TrackChoice[] | null;
 }
 
 /**
@@ -1327,8 +1308,13 @@ export type AuthCliStartParams = {
 };
 
 export type GetTrackHistoryParams = {
-  /** A benchmark and machine pair: the track value from /api/benchmark-tracks. */
-  track: string;
+  /**
+   * Benchmark identifier from /api/benchmarks.
+   * @pattern ^[0-9a-f]{32}$
+   */
+  benchmark_id: string;
+  /** Exact machine name from machine_names. Omit or leave empty to select the unnamed machine. */
+  machine?: string;
   /** Filter by repository URL. */
   repository?: string;
   /** Inclusive lower commit time, RFC3339. */
@@ -1367,19 +1353,6 @@ export type ListBenchmarkResultsParams = {
 export type UploadResultArtifactParams = {
   name: string;
   kind?: string;
-};
-
-export type ListBenchmarkTracksParams = {
-  /** Filter by repository URL. */
-  repository?: string;
-  /** Pagination cursor from a previous page. */
-  cursor?: string;
-  /**
-   * Page size (max 500).
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
 };
 
 export type ListBenchmarksParams = {
@@ -2046,31 +2019,6 @@ const getSetResultBaselineOverrideUrl = (id: string,) => {
 }
 
 /**
- * @summary List benchmark and machine pairs across all dates
- */
-const listBenchmarkTracks = (
-    params?: ListBenchmarkTracksParams, options?: AxiosRequestConfig
- ): Promise<AxiosResponse<TracksOutputBody>> => {
-    return axiosInstance.get(
-      `/api/benchmark-tracks`,{
-    ...options,
-        params: {...params, ...options?.params},}
-    );
-  }
-const getListBenchmarkTracksUrl = (params?: ListBenchmarkTracksParams,) => {
-
-  return axiosInstance.create({
-    baseURL: '',
-    params: null,
-  }).getUri({
-    url: `/api/benchmark-tracks`,
-    baseURL: '',
-    params,
-
-  });
-}
-
-/**
  * @summary List logical benchmarks across the fleet
  */
 const listBenchmarks = (
@@ -2578,7 +2526,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarkTracks,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarkTracksUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2600,7 +2548,6 @@ export type UploadResultArtifactResult = AxiosResponse<ArtifactMetadata>
 export type DeleteResultArtifactResult = AxiosResponse<void>
 export type DownloadResultArtifactResult = AxiosResponse<Blob>
 export type SetResultBaselineOverrideResult = AxiosResponse<ResultDetail>
-export type ListBenchmarkTracksResult = AxiosResponse<TracksOutputBody>
 export type ListBenchmarksResult = AxiosResponse<BenchmarkPage>
 export type GetBenchmarkHistoryResult = AxiosResponse<BenchmarkHistory>
 export type GetCiReportResult = AxiosResponse<CIReport>

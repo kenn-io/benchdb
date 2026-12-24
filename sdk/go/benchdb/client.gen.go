@@ -950,50 +950,6 @@ func (o *SetResultBaselineOverrideRequestOptions) GetHeader() (map[string]string
 	return runtime.AsMap[string](o.Header)
 }
 
-// ListBenchmarkTracksRequestOptions is the options needed to make a request to ListBenchmarkTracks.
-type ListBenchmarkTracksRequestOptions struct {
-	Query *ListBenchmarkTracksQuery
-}
-
-// Validate validates all the fields in the options.
-// Use it if fields validation was not run.
-func (o *ListBenchmarkTracksRequestOptions) Validate() error {
-	var errors runtime.ValidationErrors
-
-	if o.Query != nil {
-		if v, ok := any(o.Query).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Query", err)
-			}
-		}
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-
-	return errors
-}
-
-// GetPathParams returns the path params as a map.
-func (o *ListBenchmarkTracksRequestOptions) GetPathParams() (map[string]any, error) {
-	return nil, nil
-}
-
-// GetQuery returns the query params as a map.
-func (o *ListBenchmarkTracksRequestOptions) GetQuery() (map[string]any, error) {
-	return runtime.AsMap[any](o.Query)
-}
-
-// GetBody returns the payload in any type that can be marshalled to JSON by the client.
-func (o *ListBenchmarkTracksRequestOptions) GetBody() any {
-	return nil
-}
-
-// GetHeader returns the headers as a map.
-func (o *ListBenchmarkTracksRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
-}
-
 // ListBenchmarksRequestOptions is the options needed to make a request to ListBenchmarks.
 type ListBenchmarksRequestOptions struct {
 	Query *ListBenchmarksQuery
@@ -1848,7 +1804,6 @@ type ClientInterface interface {
 	DeleteResultArtifactWithResponse(ctx context.Context, options *DeleteResultArtifactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteResultArtifactResp, error)
 	DownloadResultArtifactWithResponse(ctx context.Context, options *DownloadResultArtifactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DownloadResultArtifactResp, error)
 	SetResultBaselineOverrideWithResponse(ctx context.Context, options *SetResultBaselineOverrideRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetResultBaselineOverrideResp, error)
-	ListBenchmarkTracksWithResponse(ctx context.Context, options *ListBenchmarkTracksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListBenchmarkTracksResp, error)
 	ListBenchmarksWithResponse(ctx context.Context, options *ListBenchmarksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListBenchmarksResp, error)
 	GetBenchmarkHistoryWithResponse(ctx context.Context, options *GetBenchmarkHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetBenchmarkHistoryResp, error)
 	GetCiReportWithResponse(ctx context.Context, options *GetCiReportRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetCiReportResp, error)
@@ -3115,67 +3070,6 @@ func (c *Client) SetResultBaselineOverrideWithResponse(ctx context.Context, opti
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "SetResultBaselineOverrideErrorResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	}
-}
-
-// ListBenchmarkTracks List benchmark and machine pairs across all dates
-func (c *Client) ListBenchmarkTracksWithResponse(ctx context.Context, options *ListBenchmarkTracksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListBenchmarkTracksResp, error) {
-	var err error
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/api/benchmark-tracks",
-		Method:     "GET",
-		Options:    options,
-	}
-
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/benchmark-tracks")
-	if err != nil {
-		return nil, fmt.Errorf("error executing request: %w", err)
-	}
-
-	out := &ListBenchmarkTracksResp{
-		HTTPResponse: resp.Raw,
-		Body:         resp.Content,
-		StatusCode:   resp.StatusCode,
-	}
-
-	switch resp.StatusCode {
-	case 200:
-		out.JSON200 = new(ListBenchmarkTracksResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "ListBenchmarkTracksResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, nil
-	default:
-		out.ApplicationProblemPlusJSONDefault = new(ListBenchmarkTracksErrorResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "ListBenchmarkTracksErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -5000,8 +4894,11 @@ type AuthCliStartQuery struct {
 }
 
 type GetTrackHistoryQuery struct {
-	// Track A benchmark and machine pair: the track value from /api/benchmark-tracks.
-	Track string `json:"track" validate:"required"`
+	// BenchmarkID Benchmark identifier from /api/benchmarks.
+	BenchmarkID string `json:"benchmark_id" validate:"required"`
+
+	// Machine Exact machine name from machine_names. Omit or leave empty to select the unnamed machine.
+	Machine *string `json:"machine,omitempty"`
 
 	// Repository Filter by repository URL.
 	Repository *string `json:"repository,omitempty"`
@@ -5023,7 +4920,28 @@ type GetTrackHistoryQuery struct {
 }
 
 func (g GetTrackHistoryQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(g.BenchmarkID, "required"); err != nil {
+		errors = errors.Append("BenchmarkID", err)
+	}
+	if err := runtime.ValidatePattern(g.BenchmarkID, `^[0-9a-f]{32}$`); err != nil {
+		errors = errors.Append("BenchmarkID", err)
+	}
+	if err := typesValidator.Var(g.Since, "required"); err != nil {
+		errors = errors.Append("Since", err)
+	}
+	if err := typesValidator.Var(g.Until, "required"); err != nil {
+		errors = errors.Append("Until", err)
+	}
+	if g.PageSize != nil {
+		if err := typesValidator.Var(g.PageSize, "omitempty,gte=1,lte=100"); err != nil {
+			errors = errors.Append("PageSize", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListBenchmarkResultsQuery struct {
@@ -5056,21 +4974,6 @@ type UploadResultArtifactQuery struct {
 
 func (u UploadResultArtifactQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
-}
-
-type ListBenchmarkTracksQuery struct {
-	// Repository Filter by repository URL.
-	Repository *string `json:"repository,omitempty"`
-
-	// Cursor Pagination cursor from a previous page.
-	Cursor *string `json:"cursor,omitempty"`
-
-	// PageSize Page size (max 500).
-	PageSize *int64 `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=500"`
-}
-
-func (l ListBenchmarkTracksQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type ListBenchmarksQuery struct {
@@ -5350,10 +5253,6 @@ type SetResultBaselineOverrideResponse = ResultDetail
 
 type SetResultBaselineOverrideErrorResponse = ErrorModel
 
-type ListBenchmarkTracksResponse = TracksOutputBody
-
-type ListBenchmarkTracksErrorResponse = ErrorModel
-
 type ListBenchmarksResponse = BenchmarkPage
 
 type ListBenchmarksErrorResponse = ErrorModel
@@ -5630,14 +5529,6 @@ type SetResultBaselineOverrideResp struct {
 	StatusCode                        int
 	JSON200                           *SetResultBaselineOverrideResponse
 	ApplicationProblemPlusJSONDefault *SetResultBaselineOverrideErrorResponse
-}
-
-type ListBenchmarkTracksResp struct {
-	HTTPResponse                      *http.Response
-	Body                              []byte
-	StatusCode                        int
-	JSON200                           *ListBenchmarkTracksResponse
-	ApplicationProblemPlusJSONDefault *ListBenchmarkTracksErrorResponse
 }
 
 type ListBenchmarksResp struct {
@@ -7944,18 +7835,6 @@ func (t TokenView) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
-type TrackChoice struct {
-	Machine    string         `json:"machine" validate:"required"`
-	Name       string         `json:"name" validate:"required"`
-	Repository string         `json:"repository" validate:"required"`
-	Tags       map[string]any `json:"tags"`
-	Track      string         `json:"track" validate:"required"`
-}
-
-func (t TrackChoice) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(t))
-}
-
 type TrackHistoryOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema         *string      `json:"$schema,omitempty"`
@@ -8003,36 +7882,6 @@ type TrackPoint struct {
 
 func (t TrackPoint) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
-}
-
-type TracksOutputBody struct {
-	// Schema A URL to the JSON Schema for this object.
-	Schema         *string       `json:"$schema,omitempty"`
-	NextPageCursor *string       `json:"next_page_cursor" validate:"required"`
-	Tracks         []TrackChoice `json:"tracks" validate:"required"`
-}
-
-func (t TracksOutputBody) Validate() error {
-	var errors runtime.ValidationErrors
-	if t.NextPageCursor != nil {
-		if err := typesValidator.Var(t.NextPageCursor, "required"); err != nil {
-			errors = errors.Append("NextPageCursor", err)
-		}
-	}
-	if err := typesValidator.Var(t.Tracks, "required"); err != nil {
-		errors = errors.Append("Tracks", err)
-	}
-	for i, item := range t.Tracks {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("Tracks[%d]", i), err)
-			}
-		}
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
 }
 
 type UpdateResultInputBody struct {

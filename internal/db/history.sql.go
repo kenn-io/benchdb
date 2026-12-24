@@ -10,68 +10,6 @@ import (
 	"time"
 )
 
-const selectBenchmarkTracks = `-- name: SelectBenchmarkTracks :many
-WITH page AS MATERIALIZED (
-  SELECT benchmark_id, machine_name, case_id, repository
-  FROM benchmark_verdict
-  WHERE ($1::text IS NULL OR repository = $1)
-    AND (benchmark_id, machine_name) > ($2::text, $3::text)
-  ORDER BY benchmark_id, machine_name
-  LIMIT $4
-)
-SELECT p.benchmark_id, p.machine_name, p.repository, cs.name, cs.tags
-FROM page p JOIN "case" cs ON cs.id = p.case_id
-ORDER BY p.benchmark_id, p.machine_name
-`
-
-type SelectBenchmarkTracksParams struct {
-	Repository   *string
-	AfterID      string
-	AfterMachine string
-	Take         int32
-}
-
-type SelectBenchmarkTracksRow struct {
-	BenchmarkID string
-	MachineName string
-	Repository  string
-	Name        string
-	Tags        []byte
-}
-
-// Page the stored machine keys before fetching labels. Discovery never
-// filters on the latest verdict's date or decodes its preview.
-func (q *Queries) SelectBenchmarkTracks(ctx context.Context, arg SelectBenchmarkTracksParams) ([]SelectBenchmarkTracksRow, error) {
-	rows, err := q.db.Query(ctx, selectBenchmarkTracks,
-		arg.Repository,
-		arg.AfterID,
-		arg.AfterMachine,
-		arg.Take,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SelectBenchmarkTracksRow{}
-	for rows.Next() {
-		var i SelectBenchmarkTracksRow
-		if err := rows.Scan(
-			&i.BenchmarkID,
-			&i.MachineName,
-			&i.Repository,
-			&i.Name,
-			&i.Tags,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const selectHistoryForBenchmark = `-- name: SelectHistoryForBenchmark :many
 SELECT
   br.id,

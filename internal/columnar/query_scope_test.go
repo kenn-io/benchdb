@@ -452,9 +452,10 @@ func TestFactScopePerEndpoint(t *testing.T) {
 	for _, unit := range []string{"", "s"} {
 		stale := storage.TrackQuery{BenchmarkID: f.benchmark, Machine: "scope-machine", Repository: new("https://example.test/other"),
 			Since: day(1), Until: day(1), Unit: unit, Take: 101}
-		rows, err := f.archived.SelectTrackHistory(ctx, stale)
+		rows, files, err := f.facts(func() (any, error) { return f.archived.SelectTrackHistory(ctx, stale) })
 		require.NoError(t, err)
 		assert.Empty(t, rows)
+		assert.Empty(t, files)
 	}
 	assert.Len(t, f.checkTrackFiles(t, ctx, f.benchmark, day(4), 2), 1)
 	forgetLookups(t, ctx, f.pool)

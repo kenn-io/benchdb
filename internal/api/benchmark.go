@@ -3,11 +3,10 @@ package api
 import (
 	"context"
 	"encoding/base64"
-	"encoding/hex"
+
 	"encoding/json/v2"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -119,67 +118,15 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 	return &service.BenchmarkCursor{Status: parts[0], ID: parts[1], Name: parts[2]}, nil
 }
 
-type TracksInput struct {
-	Repository string `query:"repository" doc:"Filter by repository URL."`
-	Cursor     string `query:"cursor" doc:"Pagination cursor from a previous page."`
-	PageSize   int    `query:"page_size" default:"500" minimum:"1" maximum:"500" doc:"Page size (max 500)."`
-}
-
-type TracksOutput struct {
-	Body struct {
-		Tracks         []service.TrackChoice `json:"tracks"`
-		NextPageCursor *string               `json:"next_page_cursor"`
-	}
-}
-
-// Only the machine name may contain separators. Preserve it exactly,
-// including an empty name.
-func decodeTrack(token string) (storage.TrackKey, error) {
-	data, err := base64.RawURLEncoding.DecodeString(token)
-	id, machine, ok := strings.Cut(string(data), cursorSeparator)
-	_, idErr := hex.DecodeString(id)
-	if err != nil || !ok || len(id) != 32 || idErr != nil ||
-		!utf8.ValidString(machine) || strings.IndexByte(machine, 0) >= 0 {
-		return storage.TrackKey{}, huma.Error422UnprocessableEntity("invalid track")
-	}
-	return storage.TrackKey{BenchmarkID: id, Machine: machine}, nil
-}
-
-func (h *ReadHandler) getTracks(ctx context.Context, in *TracksInput) (*TracksOutput, error) {
-	var after storage.TrackKey
-	if in.Cursor != "" {
-		key, err := decodeTrack(in.Cursor)
-		if err != nil {
-			return nil, err
-		}
-		after = key
-	}
-	var repo *string
-	setIfNonEmpty(&repo, in.Repository)
-	tracks, err := h.reader.BenchmarkTracks(ctx, repo, after, in.PageSize)
-	if err != nil {
-		return nil, mapReadError(err)
-	}
-	out := &TracksOutput{}
-	if len(tracks) > in.PageSize {
-		tracks = tracks[:in.PageSize]
-		out.Body.NextPageCursor = &tracks[len(tracks)-1].Track
-	}
-	for i, t := range tracks {
-		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(t.BenchmarkID + cursorSeparator + t.Machine))
-	}
-	out.Body.Tracks = tracks
-	return out, nil
-}
-
 type TrackHistoryInput struct {
-	Track      string `query:"track" required:"true" doc:"A benchmark and machine pair: the track value from /api/benchmark-tracks."`
-	Repository string `query:"repository" doc:"Filter by repository URL."`
-	Since      string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
-	Until      string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
-	Unit       string `query:"unit" doc:"Omit to list the track's units. Set to list its results in that unit, newest first."`
-	Cursor     string `query:"cursor" doc:"Pagination cursor from a previous page with the same track, repository, and unit."`
-	PageSize   int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
+	BenchmarkID string `query:"benchmark_id" required:"true" pattern:"^[0-9a-f]{32}$" doc:"Benchmark identifier from /api/benchmarks."`
+	Machine     string `query:"machine" doc:"Exact machine name from machine_names. Omit or leave empty to select the unnamed machine."`
+	Repository  string `query:"repository" doc:"Filter by repository URL."`
+	Since       string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
+	Until       string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
+	Unit        string `query:"unit" doc:"Omit to list the track's units. Set to list its results in that unit, newest first."`
+	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same track, repository, and unit."`
+	PageSize    int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
 }
 
 type TrackHistoryOutput struct {
@@ -190,22 +137,18 @@ type TrackHistoryOutput struct {
 }
 
 type pointCursor struct {
-	Track, Repository, Unit string
-	Before                  storage.SeriesMemberBound
+	BenchmarkID, Machine, Repository, Unit string
+	Before                                 storage.SeriesMemberBound
 }
 
 func (cur pointCursor) matches(in *TrackHistoryInput) bool {
 	return in.Unit != "" && cur.Unit == in.Unit &&
-		cur.Track == in.Track && cur.Repository == in.Repository &&
+		cur.BenchmarkID == in.BenchmarkID && cur.Machine == in.Machine && cur.Repository == in.Repository &&
 		!cur.Before.CommitTimestamp.IsZero() &&
 		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0
 }
 
 func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput) (*TrackHistoryOutput, error) {
-	key, err := decodeTrack(in.Track)
-	if err != nil {
-		return nil, err
-	}
 	var since, until *time.Time
 	if err := parseUTCBound(in.Since, "since", &since); err != nil {
 		return nil, err
@@ -219,7 +162,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	if in.Unit != "" && !units.Known(in.Unit) {
 		return nil, huma.Error422UnprocessableEntity("unknown unit")
 	}
-	q := storage.TrackQuery{TrackKey: key, Since: *since, Until: *until, Unit: in.Unit}
+	q := storage.TrackQuery{BenchmarkID: in.BenchmarkID, Machine: in.Machine, Since: *since, Until: *until, Unit: in.Unit}
 	setIfNonEmpty(&q.Repository, in.Repository)
 	if in.Cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
@@ -237,7 +180,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out.Body.TrackPage = *page
 	if page.Next != nil {
 		data, err := json.Marshal(pointCursor{
-			Track: in.Track, Repository: in.Repository, Unit: in.Unit,
+			BenchmarkID: in.BenchmarkID, Machine: in.Machine, Repository: in.Repository, Unit: in.Unit,
 			Before: *page.Next,
 		})
 		if err != nil {
