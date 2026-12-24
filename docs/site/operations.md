@@ -60,7 +60,8 @@ Startup also enforces these rules:
   `BENCHDB_COMMIT_GITHUB_APP_*` settings, never both. With neither, BenchDB
   builds commit rows from the result payload without calling GitHub. Those rows
   have no message or author, and the result timestamp stands in for the commit
-  time.
+  time. A commit counts as on the default branch unless its result sets
+  `github.branch` or `github.pr_number`.
 - `BENCHDB_INTENDED_BASE_URL` must be an absolute HTTP(S) URL with a clean,
   unescaped path and no credentials, query, or fragment.
 
