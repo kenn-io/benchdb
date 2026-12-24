@@ -1108,24 +1108,33 @@ func TestAlertEvaluatorIgnoresPullRequestRunsBetweenSlowMainRuns(t *testing.T) {
 	})
 	require.NoError(t, err)
 	evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
-	pass := func(sha string, result *service.Result) service.AlertEvaluationSummary {
+	finalize := func(sha string, result *service.Result) {
 		t.Helper()
 		finalizeAlertRun(t, ctx, store, "run-"+sha, result.ID)
+	}
+	pullRequestRun := func(sha string) {
+		t.Helper()
+		provider[sha] = ciCommitInfo(sha, &forkPoint, forkPoint, t0.Add(time.Duration(day)*24*time.Hour))
+		finalize(sha, ciSubmit(t, ing, ctx, "run-"+sha, sha, 10))
+	}
+	evaluate := func() service.AlertEvaluationSummary {
+		t.Helper()
 		summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
 		require.NoError(t, err)
 		return summary
 	}
-	pullRequestRun := func(sha string) service.AlertEvaluationSummary {
-		t.Helper()
-		provider[sha] = ciCommitInfo(sha, &forkPoint, forkPoint, t0.Add(time.Duration(day)*24*time.Hour))
-		return pass(sha, ciSubmit(t, ing, ctx, "run-"+sha, sha, 10))
-	}
 
-	assert.Equal(t, 1, pass("slow-1", mainRun("slow-1", 20)).Unconfirmed)
-	assert.Equal(t, 1, pullRequestRun("pull-1").Skipped)
-	assert.Equal(t, 1, pass("slow-2", mainRun("slow-2", 20)).Opened, "the pull request run did not end the streak")
-	assert.Zero(t, pullRequestRun("pull-2").Resolved, "nor does one resolve the open rule")
-	assert.Equal(t, 1, pass("fixed", mainRun("fixed", 10)).Resolved)
+	finalize("slow-1", mainRun("slow-1", 20))
+	pullRequestRun("pull-1")
+	assert.Equal(t, 1, evaluate().Unconfirmed, "the rule starts at the newest main run, not at the pull request run after it")
+	pullRequestRun("pull-2")
+	assert.Equal(t, 1, evaluate().NoCandidate)
+	finalize("slow-2", mainRun("slow-2", 20))
+	assert.Equal(t, 1, evaluate().Opened, "the pull request runs did not end the streak")
+	pullRequestRun("pull-3")
+	assert.Zero(t, evaluate().Resolved, "nor does one resolve the open rule")
+	finalize("fixed", mainRun("fixed", 10))
+	assert.Equal(t, 1, evaluate().Resolved)
 }
 
 // TestAlertEvaluatorOpensAfterParentBenchmarkFailed covers a parent-baseline

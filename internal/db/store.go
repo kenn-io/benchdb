@@ -572,7 +572,6 @@ func (s *Store) SelectAlertRuns(
 	for _, row := range rows {
 		out = append(out, storage.AlertCandidateRun{
 			RunID: row.RunID, CommitSHA: row.CommitSha, FinalizedAt: row.EvaluatedAt.Time.UTC(), Late: row.Late,
-			OffDefaultBranch: row.OffDefaultBranch,
 		})
 	}
 	return out, nil

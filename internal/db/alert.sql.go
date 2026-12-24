@@ -913,12 +913,7 @@ SELECT
     WHERE s.rule_id = r.id
     ORDER BY s.finalized_at DESC, s.run_id COLLATE "C" DESC
     LIMIT 1
-  ), false)::boolean AS late,
-  EXISTS (
-    SELECT 1 FROM commit c
-    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
-      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
-  )::boolean AS off_default_branch
+  ), false)::boolean AS late
 FROM alert_rule r
 JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
@@ -929,6 +924,11 @@ WHERE r.id = $1
   AND (r.run_reason IS NULL OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
     WHERE run->>'run_reason' = r.run_reason
+  ))
+  AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
     SELECT 1 FROM alert_scored_run s WHERE s.rule_id = r.id AND s.run_id = cr.run_id
@@ -943,11 +943,10 @@ type SelectAlertRunsToScoreParams struct {
 }
 
 type SelectAlertRunsToScoreRow struct {
-	RunID            string
-	CommitSha        string
-	EvaluatedAt      pgtype.Timestamptz
-	Late             bool
-	OffDefaultBranch bool
+	RunID       string
+	CommitSha   string
+	EvaluatedAt pgtype.Timestamptz
+	Late        bool
 }
 
 // Finalized runs a rule has not scored, finalized at or after its start. Runs
@@ -956,8 +955,9 @@ type SelectAlertRunsToScoreRow struct {
 // counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 // report that becomes visible late is still recorded. It is late when a run
 // ordered after it, by finalize time and then run ID, was already scored, so
-// its outcome is out of date. It is off the default branch when its commit has
-// metadata that places it elsewhere; a commit still waiting for metadata is not.
+// its outcome is out of date. Without a run reason, a rule whose baseline follows
+// the default branch leaves out runs whose commit is known to be elsewhere. They
+// are not recorded, so they cannot make a run on the default branch late.
 func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRunsToScoreParams) ([]SelectAlertRunsToScoreRow, error) {
 	rows, err := q.db.Query(ctx, selectAlertRunsToScore, arg.RuleID, arg.RowLimit)
 	if err != nil {
@@ -972,7 +972,6 @@ func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRun
 			&i.CommitSha,
 			&i.EvaluatedAt,
 			&i.Late,
-			&i.OffDefaultBranch,
 		); err != nil {
 			return nil, err
 		}
@@ -995,6 +994,11 @@ SET report_start_at = (
       SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
       WHERE run->>'run_reason' = r.run_reason
     ))
+    AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+      SELECT 1 FROM commit c
+      WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+        AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
+    ))
 )
 WHERE r.id = $1 AND r.report_start_at IS NULL
 RETURNING id, user_id, name, repository, baseline, threshold, threshold_z, run_reason, enabled, state, created_at, updated_at, last_evaluated_at, report_start_at, evaluation_lease_until, evaluation_lease_token, confirm_runs, regression_streaks
@@ -1002,8 +1006,8 @@ RETURNING id, user_id, name, repository, baseline, threshold, threshold_z, run_r
 
 // Starts a rule at the finalize time of its newest finalized run, before it
 // scores anything, so history is not replayed and a failed first score is
-// retried rather than passed over by a newer run. A rule with no finalized
-// run stays unstarted.
+// retried rather than passed over by a newer run. It considers the same runs as
+// SelectAlertRunsToScore. A rule with no such run stays unstarted.
 func (q *Queries) StartAlertRule(ctx context.Context, id string) (AlertRule, error) {
 	row := q.db.QueryRow(ctx, startAlertRule, id)
 	var i AlertRule

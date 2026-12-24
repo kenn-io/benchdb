@@ -44,9 +44,14 @@ baseline decides:
 
 - `fork_point` rules score pull request runs. A run on the default branch has no
   fork point, so it is skipped.
-- `parent` and `latest_default` rules follow the default branch. They skip a run
-  whose commit is known to be on another branch. A fast pull request that lacks
-  a slow commit therefore neither ends its streak nor resolves the rule.
+- `parent` and `latest_default` rules follow the default branch. They leave out a
+  run whose commit is known to be on another branch. A fast pull request that
+  lacks a slow commit therefore neither ends its streak nor resolves the rule.
+
+BenchDB decides which branch a commit is on when it first gets a result for it.
+If you benchmark a commit in a merge queue and `main` then moves to that same
+commit, it stays a branch commit. Set a `run_reason` on such a repository's
+rules.
 
 ## Rules from a file
 

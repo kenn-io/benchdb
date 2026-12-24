@@ -459,9 +459,6 @@ type AlertCandidateRun struct {
 	CommitSHA   string
 	FinalizedAt time.Time
 	Late        bool
-	// OffDefaultBranch reports that the run's commit is known to be outside
-	// the default branch.
-	OffDefaultBranch bool
 }
 
 // AlertDelivery is the durable delivery ledger row for one alert event and one
