@@ -2368,6 +2368,38 @@ func TestSubmitArrayFileSubmitsEachResult(t *testing.T) {
 	}
 }
 
+func TestSubmitArrayFilePrintsReceiptsBeforeAnInvalidEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.json")
+	raw, err := os.ReadFile(filepath.Join("testdata", "result.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("["+string(raw)+","+string(raw)+`,{"stat":1}]`), 0o600))
+
+	var requestCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requestCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, err := fmt.Fprintf(w, `{"id":"result-%d","history_fingerprint":"fp-%d"}`, n, n)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(srv.Close)
+
+	var stdout bytes.Buffer
+	err = runSubmitConfig(t.Context(), submitConfig{fixtures: []string{path}, server: srv.URL, jobs: 1}, &stdout)
+
+	require.ErrorIs(t, err, submitPartialFailure{})
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.Len(t, lines, 3)
+	var got [3]submitResultLine
+	for idx, rawLine := range lines {
+		require.NoError(t, json.Unmarshal([]byte(rawLine), &got[idx]))
+	}
+	assert.Equal(t, "result-1", got[0].ID)
+	assert.Equal(t, "result-2", got[1].ID)
+	assert.False(t, got[2].OK)
+	assert.Contains(t, got[2].Error, path+"[2]")
+}
+
 func TestSubmitPreservesExplicitNullError(t *testing.T) {
 	pool, _ := dbtest.NewPool(t)
 	store := db.NewStore(pool)

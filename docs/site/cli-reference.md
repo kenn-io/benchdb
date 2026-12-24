@@ -93,7 +93,9 @@ With exactly one result, the command prints one line on success:
 With more than one result, it prints one JSON line per result with `file`,
 `index` for array entries, `ok`, and either `id` and `history_fingerprint` or
 `error`. If any submission fails, the command exits `1` after printing every
-line. See [Submitting results](submitting-results.md) for the payload shape.
+line. An array entry that BenchDB cannot read ends that file: its line has the
+error, and later entries are not sent. See
+[Submitting results](submitting-results.md) for the payload shape.
 
 ### `benchdb results get`
 
