@@ -58,10 +58,11 @@ Startup also enforces these rules:
   `BENCHDB_SESSION_SECRET`.
 - GitHub commit metadata uses either `GITHUB_API_TOKEN` or all three
   `BENCHDB_COMMIT_GITHUB_APP_*` settings, never both. With neither, BenchDB
-  builds commit rows from the result payload without calling GitHub. Those rows
+  builds commit rows from the result payload without calling GitHub. A commit
+  counts as on the default branch unless its result sets `github.branch` or
+  `github.pr_number`. Those rows
   have no message or author, and the result timestamp stands in for the commit
-  time. A commit counts as on the default branch unless its result sets
-  `github.branch` or `github.pr_number`.
+  time.
 - `BENCHDB_INTENDED_BASE_URL` must be an absolute HTTP(S) URL with a clean,
   unescaped path and no credentials, query, or fragment.
 
