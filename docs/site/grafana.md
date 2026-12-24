@@ -35,10 +35,12 @@ Infinity datasource 4.1.8.
     - **Repository** (`repository`): a repository URL to show one repository.
       Use the exact URL BenchDB stores, as shown in the Repository column.
       Leave it empty to show all.
-    - Leave the three [cursors](#pages) empty to start on the first page.
+    - Leave the two [cursors](#pages) empty to start on the first page.
     - **Track**: the benchmark and machine to plot. Each choice shows the
       benchmark name, tags, machine, and repository. GitHub URLs appear as
-      `owner/repository`, and an empty machine name appears as `""`.
+      `owner/repository`, and an empty machine name appears as `""`. The list
+      follows the verdict table's order from the start of its current page,
+      covers up to 1,000 benchmarks, and ignores the time range.
     - **Unit**: the unit to plot. The list has the units this track used in
       the time range.
 
@@ -62,7 +64,6 @@ The **status panel** sits above the table:
 | Status | `Recomputing, statuses may change` while BenchDB has queued recompute work for the selected repository. Statuses settle within seconds. `Current` means no recompute was queued when the panel read. |
 | Regressed, improved, stable, insufficient | How many benchmarks match the filters, by status. These counts cover every matching benchmark, not only the rows in the table. |
 | Next page cursor | The cursor for the page after the one in the table. Blank on the last page. |
-| Next track cursor | The cursor for the next page of benchmark and machine pairs in **Track**. Blank on the last page. |
 
 The **verdict table** lists benchmarks in BenchDB's order, regressions first,
 then by name:
@@ -92,8 +93,9 @@ the machine name stays the same.
   `hw` value changes. Select a line in the legend to isolate it.
 - **Repeated results**: when several results on one line share a commit time,
   to the millisecond, the line keeps the one whose result ID sorts first. Each of
-  the others is a separate series, labeled with the end of its result ID. Dots
-  with the same time and value overlap.
+  the others goes to a line for its position in result ID order, whose label starts with
+  `repeat 2`, `repeat 3`, and so on. Positions are counted within one page of
+  results. Dots with the same time and value overlap.
 - **Colors**: they repeat after six series.
 
 Click a dot and choose **Open in BenchDB** to see its run. If the run ID is
@@ -117,7 +119,7 @@ outside the range and the verdict table leaves that machine out.
 
 The chart includes only default-branch results with a dated commit and a unit
 BenchDB recognizes. It leaves out failed results and results marked
-`exclude_from_history`. **No tracks** means this page of tracks is empty.
+`exclude_from_history`. **No tracks** means this page of benchmarks is empty.
 **No matching units** means there is no track, or the chosen track has no
 results to plot in this range.
 
@@ -130,7 +132,6 @@ page.
 | Copy | From panel | Paste into | Each page holds |
 | --- | --- | --- | --- |
 | Next page cursor | Status | Page cursor | Up to 500 benchmarks with a commit in the time range. |
-| Next track cursor | Status | Track cursor | Up to 500 benchmark and machine pairs, whatever the time range. |
 | Next points cursor | History page | Points cursor | Up to 100 results for the chosen track, unit, and range, newest first. |
 
 A result whose value cannot be summarized is not plotted but still counts
@@ -142,7 +143,7 @@ The dashboard does not clear cursors for you:
 - After choosing different dates, clear **Page cursor** and **Points cursor**.
   You can keep them while a relative range such as the last 30 days moves
   forward.
-- After changing the repository, clear all three.
+- After changing the repository, clear both.
 - After a recompute finishes, clear **Page cursor**, since statuses can move
   benchmarks between pages.
 
@@ -153,8 +154,8 @@ then clear the cursors.
 
 - The status panel and the verdict table each call `GET /api/benchmarks`. This
   can read archive files from outside the time range.
-- **Track** and the status panel each call `GET /api/benchmark-tracks`, which
-  reads only PostgreSQL.
+- **Track** calls `GET /api/benchmarks` without a time range. This can also
+  read archive files.
 - **Unit** calls `GET /api/benchmark-points` to list units. **History page** and
   **Benchmark history** share one more call to it for the chosen unit.
 

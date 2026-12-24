@@ -77,16 +77,6 @@
         }
       },
       {
-        "name": "track_cursor",
-        "label": "Track cursor",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
-        }
-      },
-      {
         "name": "history",
         "label": "Track",
         "type": "query",
@@ -109,7 +99,7 @@
             "source": "url",
             "parser": "jq-backend",
             "format": "table",
-            "url": "/api/benchmark-tracks",
+            "url": "/api/benchmarks",
             "url_options": {
               "method": "GET",
               "params": [
@@ -119,11 +109,15 @@
                 },
                 {
                   "key": "cursor",
-                  "value": "${track_cursor}"
+                  "value": "${cursor}"
+                },
+                {
+                  "key": "page_size",
+                  "value": "1000"
                 }
               ]
             },
-            "root_selector": "if (.tracks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.tracks[] | {__text: ([.name, (.tags | tojson), (.machine | tojson), (.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?track=\" + .track)}] end",
+            "root_selector": "if (.benchmarks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.benchmarks[] | . as $b | .machine_names[] | {__text: ([$b.name, ($b.tags | tojson), tojson, ($b.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?benchmark_id=\" + $b.benchmark_id + \"&machine=\" + @uri)}] end",
             "columns": [
               {
                 "selector": "__text",
@@ -294,39 +288,6 @@
               "type": "string"
             }
           ]
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "${DS_INFINITY}"
-          },
-          "type": "json",
-          "source": "url",
-          "parser": "backend",
-          "format": "table",
-          "url": "/api/benchmark-tracks",
-          "url_options": {
-            "method": "GET",
-            "params": [
-              {
-                "key": "repository",
-                "value": "${repository}"
-              },
-              {
-                "key": "cursor",
-                "value": "${track_cursor}"
-              }
-            ]
-          },
-          "root_selector": "",
-          "columns": [
-            {
-              "selector": "next_page_cursor",
-              "text": "Next track cursor",
-              "type": "string"
-            }
-          ]
         }
       ],
       "fieldConfig": {
@@ -418,8 +379,8 @@
           },
           {
             "matcher": {
-              "id": "byRegexp",
-              "options": "/^Next (page|track) cursor$/"
+              "id": "byName",
+              "options": "Next page cursor"
             },
             "properties": [
               {
@@ -432,12 +393,6 @@
       },
       "transformations": [
         {
-          "id": "concatenate",
-          "options": {
-            "frameNameMode": "drop"
-          }
-        },
-        {
           "id": "organize",
           "options": {
             "indexByName": {
@@ -446,8 +401,7 @@
               "Improved": 2,
               "Stable": 3,
               "Insufficient": 4,
-              "Next page cursor": 5,
-              "Next track cursor": 6
+              "Next page cursor": 5
             }
           }
         }
@@ -792,7 +746,7 @@
               }
             ]
           },
-          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.hardware_id, .history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then .result_id else \"\" end)}) | group_by([.hardware_id, .history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + \" · hw \" + .hardware_id[-8:] + (if .suffix != \"\" then \" · \" + .result_id[-8:] else \"\" end)), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
+          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.hardware_id, .history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then \"repeat \\($repeat + 1)\" else \"\" end)}) | group_by([.hardware_id, .history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((if .suffix != \"\" then .suffix + \" · \" else \"\" end) + (.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + \" · hw \" + .hardware_id[-8:]), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
           "columns": [
             {
               "selector": "Time",
