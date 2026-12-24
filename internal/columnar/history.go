@@ -239,46 +239,49 @@ func scanSeriesBoundary(row rowScanner) (out storage.SeriesBoundary, err error) 
 
 // SelectTrackHistory checks live commits and the mutation overlay again
 // after pruning files. Catalog membership alone cannot qualify a point.
-func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
-	const members = ` FROM benchmark_result br JOIN "commit" c ON c.id=br.commit_id JOIN hardware hw ON hw.id=br.hardware_id
-WHERE ` + historyMembership + ` AND br.benchmark_id=$1 AND hw.name=$2 AND c."timestamp" BETWEEN $3 AND $4
-AND ($5::VARCHAR IS NULL OR br.commit_repo_url=$5)`
-	args := []any{p.BenchmarkID, p.Machine, p.Since, p.Until, p.Repository}
-	scope := queryScope{Track: &p}
-	if p.Unit == "" {
-		const units = `SELECT DISTINCT br.unit` + members + ` AND br.unit IS NOT NULL ORDER BY br.unit`
-		return readRows(ctx, s, scope, units, args, func(row rowScanner) (r storage.TrackRow, e error) {
-			e = row.Scan(&r.Unit)
-			return
-		})
-	}
-	var before *time.Time
-	if p.Before.ResultID != "" {
-		before = &p.Before.CommitTimestamp
-	}
-	args = append(args, p.Unit, before, p.Before.ResultID, p.Take)
-	const page = `WITH page AS (
- SELECT br.id,br.run_id,br.history_fingerprint,c."timestamp" AS commit_time,br.unit,br.data,br.context_id` + members + `
- AND br.unit=$6 AND ($7::TIMESTAMP IS NULL OR (c."timestamp",br.id)<($7::TIMESTAMP,$8))
- ORDER BY c."timestamp" DESC,br.id DESC LIMIT $9)
-`
-	return s.trackPoints(ctx, scope, page, args)
-}
-
-func (s *Store) trackPoints(ctx context.Context, scope queryScope, page string, args []any) (out []storage.TrackRow, err error) {
-	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
-		rows, err := referencedRows(ctx, q, page+`SELECT DISTINCT context_id FROM page`, args, "context")
+func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) (out []storage.TrackRow, err error) {
+	err = s.read(ctx, queryScope{Track: &p}, func(ctx context.Context, q queryer) error {
+		const facts = `br.benchmark_id=$1 AND ($2::VARCHAR IS NULL OR br.commit_repo_url=$2)
+AND br.error IS NULL AND br.unit IS NOT NULL AND ($3='' OR br.unit=$3)`
+		args := []any{p.BenchmarkID, p.Repository, p.Unit}
+		keys := "br.hardware_id,br.commit_id"
+		tables := []string{"hardware", "commit"}
+		if p.Unit != "" {
+			keys += ",br.context_id"
+			tables = append(tables, "context")
+		}
+		rows, err := referencedRows(ctx, q, "SELECT DISTINCT "+keys+" FROM benchmark_result br WHERE "+facts, args, tables...)
 		if err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, q, page+`SELECT p.id,p.run_id,p.history_fingerprint,p.commit_time,p.unit,p.data,ctx.tags
-FROM page p JOIN `+rows[0]+` ctx ON ctx.id=p.context_id ORDER BY p.commit_time DESC,p.id DESC`, args, scanTrackPoint)
+		members := ` FROM benchmark_result br JOIN ` + rows[0] + ` hw ON hw.id=br.hardware_id
+JOIN ` + rows[1] + ` c ON c.id=br.commit_id
+WHERE ` + facts + ` AND ` + historyMembership + ` AND hw.name=$4 AND c."timestamp" BETWEEN $5 AND $6`
+		args = append(args, p.Machine, p.Since, p.Until)
+		if p.Unit == "" {
+			out, err = collectRows(ctx, q, "SELECT DISTINCT br.unit"+members+" ORDER BY br.unit", args, func(row rowScanner) (r storage.TrackRow, e error) {
+				e = row.Scan(&r.Unit)
+				return
+			})
+			return err
+		}
+		var before *time.Time
+		if p.Before.ResultID != "" {
+			before = &p.Before.CommitTimestamp
+		}
+		args = append(args, before, p.Before.ResultID, p.Take)
+		out, err = collectRows(ctx, q, `WITH page AS (
+ SELECT br.id,br.run_id,br.hardware_id,br.history_fingerprint,c."timestamp" AS commit_time,br.unit,br.data,br.context_id`+members+`
+ AND ($7::TIMESTAMP IS NULL OR (c."timestamp",br.id)<($7::TIMESTAMP,$8))
+ ORDER BY c."timestamp" DESC,br.id DESC LIMIT $9)
+SELECT p.id,p.run_id,p.hardware_id,p.history_fingerprint,p.commit_time,p.unit,p.data,ctx.tags
+FROM page p JOIN `+rows[2]+` ctx ON ctx.id=p.context_id ORDER BY p.commit_time DESC,p.id DESC`, args, scanTrackPoint)
 		return err
 	})
 	return
 }
 
 func scanTrackPoint(row rowScanner) (r storage.TrackRow, err error) {
-	err = row.Scan(&r.ResultID, &r.RunID, &r.HistoryFingerprint, &r.CommitTimestamp, &r.Unit, denseFloats{&r.Data}, &r.ContextTags)
+	err = row.Scan(&r.ResultID, &r.RunID, &r.HardwareID, &r.HistoryFingerprint, &r.CommitTimestamp, &r.Unit, denseFloats{&r.Data}, &r.ContextTags)
 	return
 }

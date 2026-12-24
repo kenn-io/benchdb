@@ -1271,6 +1271,7 @@ export type TrackPointContext = { [key: string]: unknown };
 export interface TrackPoint {
   commit_timestamp: string;
   context: TrackPointContext;
+  hardware_id: string;
   history_fingerprint: string;
   result_id: string;
   run_id: string;
@@ -1336,7 +1337,7 @@ export type GetTrackHistoryParams = {
   until: string;
   /** Omit to discover units. Set to page through measurements. */
   unit?: string;
-  /** Next points cursor for these exact filters. */
+  /** Next points cursor for the same track, repository, and unit. */
   cursor?: string;
   /**
    * Members examined before skipping unusable summaries.

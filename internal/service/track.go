@@ -42,6 +42,7 @@ type TrackPoint struct {
 	Unit               string         `json:"unit"`
 	Value              float64        `json:"value"`
 	RunID              string         `json:"run_id"`
+	HardwareID         string         `json:"hardware_id"`
 	HistoryFingerprint string         `json:"history_fingerprint"`
 	Context            map[string]any `json:"context"`
 }
@@ -55,8 +56,7 @@ type TrackPage struct {
 // TrackHistory discovers units or reads one page in descending commit order.
 // Page raw members first so a skipped summary cannot stall the cursor.
 func (r *Reader) TrackHistory(ctx context.Context, q storage.TrackQuery, size int) (*TrackPage, error) {
-	// Both stores use microsecond timestamps. Round inward on this copy so
-	// the API still binds the cursor to the exact requested instants.
+	// Both stores use microsecond timestamps. Round inward to stay within the requested range.
 	if lower := q.Since.Truncate(time.Microsecond); lower.Before(q.Since) {
 		q.Since = lower.Add(time.Microsecond)
 	}
@@ -94,7 +94,7 @@ func (r *Reader) TrackHistory(ctx context.Context, q storage.TrackQuery, size in
 		}
 		page.Points = append(page.Points, TrackPoint{
 			CommitTimestamp: row.CommitTimestamp, ResultID: row.ResultID, RunID: row.RunID,
-			Unit: row.Unit, Value: v, HistoryFingerprint: row.HistoryFingerprint, Context: tags,
+			Unit: row.Unit, Value: v, HardwareID: row.HardwareID, HistoryFingerprint: row.HistoryFingerprint, Context: tags,
 		})
 	}
 	return page, nil

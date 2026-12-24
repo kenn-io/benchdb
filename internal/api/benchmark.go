@@ -132,16 +132,13 @@ type TracksOutput struct {
 	}
 }
 
-const trackPrefix = "1" + cursorSeparator
-
 // Only the machine name may contain separators. Preserve it exactly,
 // including an empty name.
 func decodeTrack(token string) (storage.TrackKey, error) {
 	data, err := base64.RawURLEncoding.DecodeString(token)
-	payload, known := strings.CutPrefix(string(data), trackPrefix)
-	id, machine, ok := strings.Cut(payload, cursorSeparator)
+	id, machine, ok := strings.Cut(string(data), cursorSeparator)
 	_, idErr := hex.DecodeString(id)
-	if err != nil || !known || !ok || len(id) != 32 || idErr != nil ||
+	if err != nil || !ok || len(id) != 32 || idErr != nil ||
 		!utf8.ValidString(machine) || strings.IndexByte(machine, 0) >= 0 {
 		return storage.TrackKey{}, huma.Error422UnprocessableEntity("invalid track")
 	}
@@ -169,7 +166,7 @@ func (h *ReadHandler) getTracks(ctx context.Context, in *TracksInput) (*TracksOu
 		out.Body.NextPageCursor = &tracks[len(tracks)-1].Track
 	}
 	for i, t := range tracks {
-		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(trackPrefix + t.BenchmarkID + cursorSeparator + t.Machine))
+		tracks[i].Track = base64.RawURLEncoding.EncodeToString([]byte(t.BenchmarkID + cursorSeparator + t.Machine))
 	}
 	out.Body.Tracks = tracks
 	return out, nil
@@ -181,7 +178,7 @@ type TrackHistoryInput struct {
 	Since      string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
 	Until      string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
 	Unit       string `query:"unit" doc:"Omit to discover units. Set to page through measurements."`
-	Cursor     string `query:"cursor" doc:"Next points cursor for these exact filters."`
+	Cursor     string `query:"cursor" doc:"Next points cursor for the same track, repository, and unit."`
 	PageSize   int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Members examined before skipping unusable summaries."`
 }
 
@@ -192,21 +189,16 @@ type TrackHistoryOutput struct {
 	}
 }
 
-const pointCursorVersion = 1
-
 type pointCursor struct {
-	Version                 int `json:"version"`
 	Track, Repository, Unit string
-	Since, Until            time.Time
 	Before                  storage.SeriesMemberBound
 }
 
-func (cur pointCursor) matches(in *TrackHistoryInput, q storage.TrackQuery) bool {
-	return cur.Version == pointCursorVersion && in.Unit != "" && cur.Unit == in.Unit &&
+func (cur pointCursor) matches(in *TrackHistoryInput) bool {
+	return in.Unit != "" && cur.Unit == in.Unit &&
 		cur.Track == in.Track && cur.Repository == in.Repository &&
-		cur.Since.Equal(q.Since) && cur.Until.Equal(q.Until) &&
-		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0 &&
-		!cur.Before.CommitTimestamp.Before(q.Since) && !cur.Before.CommitTimestamp.After(q.Until)
+		!cur.Before.CommitTimestamp.IsZero() &&
+		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0
 }
 
 func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput) (*TrackHistoryOutput, error) {
@@ -232,7 +224,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	if in.Cursor != "" {
 		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
 		var cur pointCursor
-		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in, q) {
+		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in) {
 			return nil, huma.Error422UnprocessableEntity("invalid points cursor for these filters")
 		}
 		q.Before = cur.Before
@@ -245,8 +237,8 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out.Body.TrackPage = *page
 	if page.Next != nil {
 		data, err := json.Marshal(pointCursor{
-			Version: pointCursorVersion, Track: in.Track, Repository: in.Repository, Unit: in.Unit,
-			Since: *since, Until: *until, Before: *page.Next,
+			Track: in.Track, Repository: in.Repository, Unit: in.Unit,
+			Before: *page.Next,
 		})
 		if err != nil {
 			return nil, err

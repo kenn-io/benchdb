@@ -51,7 +51,7 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	}
 }
 
-func TestTrackHistoryReadsOnlyReferencedContexts(t *testing.T) {
+func TestTrackHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	t.Parallel()
 	pool, ctx := dbtest.NewPool(t)
 	pg := db.NewStore(pool)
@@ -63,16 +63,27 @@ func TestTrackHistoryReadsOnlyReferencedContexts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, want, 1)
 	cfg := archiveResults(t, ctx, pool, "UPDATE benchmark_result SET arrived_at='-infinity'")
+	addUnrelatedDimensions(t, ctx, pool)
+	_, err = pool.Exec(ctx, `INSERT INTO hardware (id,name,type,hash)
+SELECT 'hw-'||i, 'other-'||i, 'machine', md5(i::text) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
+	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO context (id,tags)
 SELECT 'unrelated-'||i, jsonb_build_object('compiler',i::text) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, "ANALYZE context")
+	_, err = pool.Exec(ctx, "ANALYZE context; ANALYZE hardware")
 	require.NoError(t, err)
 	reads := measureDimensionReads(t, ctx, pool, cfg, func(e *Engine) {
-		got, err := NewStore(pg, e).SelectTrackHistory(ctx, q)
+		store := NewStore(pg, e)
+		got, err := store.SelectTrackHistory(ctx, q)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
+		q.Unit = ""
+		units, err := store.SelectTrackHistory(ctx, q)
+		require.NoError(t, err)
+		assert.Equal(t, []storage.TrackRow{{Unit: "s"}}, units)
 	})
-	assert.Positive(t, reads["context"])
-	assert.Less(t, reads["context"], int64(unrelatedDimensions), "one point must not copy every context")
+	for _, table := range []string{"context", "hardware", "commit"} {
+		assert.Positive(t, reads[table], table)
+		assert.Less(t, reads[table], int64(unrelatedDimensions), "discovery and plotting must not copy every %s row", table)
+	}
 }

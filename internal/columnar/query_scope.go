@@ -213,7 +213,11 @@ WHERE c.sha=c.fork_point_sha AND c."timestamp" BETWEEN ` +
 	if err != nil {
 		return nil, err
 	}
-	selected, err := collectRows(ctx, s, `SELECT DISTINCT archive_path FROM (`+catalog+`) a JOIN hardware hw ON hw.id=a.hardware_id
+	hardware, err := referencedRows(ctx, s, `SELECT DISTINCT hardware_id FROM (`+catalog+`) a WHERE `+catalogBenchmarkID+`=$1`, []any{p.BenchmarkID}, "hardware")
+	if err != nil {
+		return nil, err
+	}
+	selected, err := collectRows(ctx, s, `SELECT DISTINCT archive_path FROM (`+catalog+`) a JOIN `+hardware[0]+` hw ON hw.id=a.hardware_id
 WHERE `+catalogBenchmarkID+`=$1 AND hw.name=$2`, []any{p.BenchmarkID, p.Machine}, scanString)
 	if err != nil {
 		return nil, err

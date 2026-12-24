@@ -5015,7 +5015,7 @@ type GetTrackHistoryQuery struct {
 	// Unit Omit to discover units. Set to page through measurements.
 	Unit *string `json:"unit,omitempty"`
 
-	// Cursor Next points cursor for these exact filters.
+	// Cursor Next points cursor for the same track, repository, and unit.
 	Cursor *string `json:"cursor,omitempty"`
 
 	// PageSize Members examined before skipping unusable summaries.
@@ -7991,6 +7991,7 @@ func (t TrackHistoryOutputBody) Validate() error {
 type TrackPoint struct {
 	CommitTimestamp    time.Time      `json:"commit_timestamp" validate:"required"`
 	Context            map[string]any `json:"context"`
+	HardwareID         string         `json:"hardware_id" validate:"required"`
 	HistoryFingerprint string         `json:"history_fingerprint" validate:"required"`
 	ResultID           string         `json:"result_id" validate:"required"`
 	RunID              string         `json:"run_id" validate:"required"`

@@ -1623,7 +1623,7 @@ func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([
 		}
 		out[i] = storage.TrackRow{
 			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
-			HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
+			HardwareID: r.HardwareID, HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
 		}
 	}
 	return out, nil

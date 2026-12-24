@@ -145,7 +145,7 @@ ORDER BY p.benchmark_id, p.machine_name;
 -- Discovery and points use the same membership, including the live commit
 -- date. The empty-unit branch projects only distinct unit names.
 WITH eligible AS NOT MATERIALIZED (
-  SELECT br.id, br.run_id, br.history_fingerprint, br.context_id, br.unit, br.data,
+  SELECT br.id, br.run_id, br.hardware_id, br.history_fingerprint, br.context_id, br.unit, br.data,
          c."timestamp" AS commit_time
   FROM benchmark_result_local br
   JOIN hardware hw ON hw.id = br.hardware_id
@@ -163,9 +163,9 @@ WITH eligible AS NOT MATERIALIZED (
       (commit_time, id) < (sqlc.narg('before_time'), sqlc.arg('before_id')::text))
   ORDER BY commit_time DESC, id DESC LIMIT sqlc.arg('take')
 )
-SELECT p.id, p.run_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
+SELECT p.id, p.run_id, p.hardware_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
 FROM page p JOIN context ctx ON ctx.id = p.context_id
 UNION ALL
-SELECT DISTINCT '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
+SELECT DISTINCT '', '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
 FROM eligible WHERE sqlc.arg('selected_unit')::text = ''
 ORDER BY commit_time DESC, id DESC, unit;

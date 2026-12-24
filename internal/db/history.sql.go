@@ -390,7 +390,7 @@ func (q *Queries) SelectHistoryForFingerprintsAsOf(ctx context.Context, arg Sele
 
 const selectTrackHistory = `-- name: SelectTrackHistory :many
 WITH eligible AS NOT MATERIALIZED (
-  SELECT br.id, br.run_id, br.history_fingerprint, br.context_id, br.unit, br.data,
+  SELECT br.id, br.run_id, br.hardware_id, br.history_fingerprint, br.context_id, br.unit, br.data,
          c."timestamp" AS commit_time
   FROM benchmark_result_local br
   JOIN hardware hw ON hw.id = br.hardware_id
@@ -402,16 +402,16 @@ WITH eligible AS NOT MATERIALIZED (
     AND c.sha = c.fork_point_sha
     AND c."timestamp" BETWEEN $4::timestamp AND $5::timestamp
 ), page AS (
-  SELECT id, run_id, history_fingerprint, context_id, unit, data, commit_time FROM eligible
+  SELECT id, run_id, hardware_id, history_fingerprint, context_id, unit, data, commit_time FROM eligible
   WHERE $6::text <> '' AND unit = $6
     AND ($7::timestamp IS NULL OR
       (commit_time, id) < ($7, $8::text))
   ORDER BY commit_time DESC, id DESC LIMIT $9
 )
-SELECT p.id, p.run_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
+SELECT p.id, p.run_id, p.hardware_id, p.history_fingerprint, p.commit_time, p.unit, p.data, ctx.tags
 FROM page p JOIN context ctx ON ctx.id = p.context_id
 UNION ALL
-SELECT DISTINCT '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
+SELECT DISTINCT '', '', '', '', NULL::timestamp, unit, NULL::numeric[], NULL::jsonb
 FROM eligible WHERE $6::text = ''
 ORDER BY commit_time DESC, id DESC, unit
 `
@@ -431,6 +431,7 @@ type SelectTrackHistoryParams struct {
 type SelectTrackHistoryRow struct {
 	ID                 string
 	RunID              string
+	HardwareID         string
 	HistoryFingerprint string
 	CommitTime         *time.Time
 	Unit               *string
@@ -462,6 +463,7 @@ func (q *Queries) SelectTrackHistory(ctx context.Context, arg SelectTrackHistory
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunID,
+			&i.HardwareID,
 			&i.HistoryFingerprint,
 			&i.CommitTime,
 			&i.Unit,

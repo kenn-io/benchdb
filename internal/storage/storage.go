@@ -987,7 +987,7 @@ type TrackQuery struct {
 // TrackRow contains only Unit during unit discovery.
 type TrackRow struct {
 	SeriesMemberBound
-	Unit, RunID, HistoryFingerprint string
-	Data                            []float64
-	ContextTags                     []byte
+	Unit, RunID, HardwareID, HistoryFingerprint string
+	Data                                        []float64
+	ContextTags                                 []byte
 }
