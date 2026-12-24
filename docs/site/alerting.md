@@ -23,7 +23,7 @@ rule:
 | `threshold` | no | `5` | Pairwise percent-change threshold. Must be greater than zero. |
 | `threshold_z` | no | `2` | Lookback z-score threshold. Must be greater than zero. |
 | `confirm_runs` | no | `2` | Consecutive scored runs a benchmark must regress in before the rule opens. 1 to 10. |
-| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter. |
+| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter by reason; see [Which runs a rule scores](#which-runs-a-rule-scores). |
 | `enabled` | no | `true` | The evaluator skips disabled rules. |
 
 BenchDB also returns `id`, `user_id`, `state` (`inactive` or `open`),
@@ -36,6 +36,17 @@ clears `last_evaluated_at`. Changing only `name` or `enabled` keeps the state.
 
 Signed-in users can create rules, see their state, delete rules, and view
 recent events on the `/account` page.
+
+### Which runs a rule scores
+
+A rule with a `run_reason` scores every run that has it. Without one, the
+baseline decides:
+
+- `fork_point` rules score pull request runs. A run on the default branch has no
+  fork point, so it is skipped.
+- `parent` and `latest_default` rules follow the default branch. They skip a run
+  whose commit is known to be on another branch. A fast pull request that lacks
+  a slow commit therefore neither ends its streak nor resolves the rule.
 
 ## Rules from a file
 

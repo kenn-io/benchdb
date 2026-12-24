@@ -913,7 +913,12 @@ SELECT
     WHERE s.rule_id = r.id
     ORDER BY s.finalized_at DESC, s.run_id COLLATE "C" DESC
     LIMIT 1
-  ), false)::boolean AS late
+  ), false)::boolean AS late,
+  EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
+  )::boolean AS off_default_branch
 FROM alert_rule r
 JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
@@ -938,10 +943,11 @@ type SelectAlertRunsToScoreParams struct {
 }
 
 type SelectAlertRunsToScoreRow struct {
-	RunID       string
-	CommitSha   string
-	EvaluatedAt pgtype.Timestamptz
-	Late        bool
+	RunID            string
+	CommitSha        string
+	EvaluatedAt      pgtype.Timestamptz
+	Late             bool
+	OffDefaultBranch bool
 }
 
 // Finalized runs a rule has not scored, finalized at or after its start. Runs
@@ -950,7 +956,8 @@ type SelectAlertRunsToScoreRow struct {
 // counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 // report that becomes visible late is still recorded. It is late when a run
 // ordered after it, by finalize time and then run ID, was already scored, so
-// its outcome is out of date.
+// its outcome is out of date. It is off the default branch when its commit has
+// metadata that places it elsewhere; a commit still waiting for metadata is not.
 func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRunsToScoreParams) ([]SelectAlertRunsToScoreRow, error) {
 	rows, err := q.db.Query(ctx, selectAlertRunsToScore, arg.RuleID, arg.RowLimit)
 	if err != nil {
@@ -965,6 +972,7 @@ func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRun
 			&i.CommitSha,
 			&i.EvaluatedAt,
 			&i.Late,
+			&i.OffDefaultBranch,
 		); err != nil {
 			return nil, err
 		}

@@ -178,7 +178,8 @@ RETURNING *;
 -- counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 -- report that becomes visible late is still recorded. It is late when a run
 -- ordered after it, by finalize time and then run ID, was already scored, so
--- its outcome is out of date.
+-- its outcome is out of date. It is off the default branch when its commit has
+-- metadata that places it elsewhere; a commit still waiting for metadata is not.
 SELECT
   cr.run_id,
   (cr.report->>'commit_sha')::text AS commit_sha,
@@ -188,7 +189,12 @@ SELECT
     WHERE s.rule_id = r.id
     ORDER BY s.finalized_at DESC, s.run_id COLLATE "C" DESC
     LIMIT 1
-  ), false)::boolean AS late
+  ), false)::boolean AS late,
+  EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
+  )::boolean AS off_default_branch
 FROM alert_rule r
 JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id

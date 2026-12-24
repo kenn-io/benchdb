@@ -230,6 +230,12 @@ func (e *AlertEvaluator) evaluateRun(
 		summary.Late++
 		return e.recordRun(ctx, rule, lease, now, scored, nil)
 	}
+	if run.OffDefaultBranch && rule.RunReason == nil && CIReportBaseline(rule.Baseline) != CIReportBaselineForkPoint {
+		// The rule follows the default branch. A pull request run may lack its
+		// latest commits, so it says nothing about a slowdown there.
+		summary.Skipped++
+		return e.recordRun(ctx, rule, lease, now, scored, nil)
+	}
 	report, err := e.reporter.Report(ctx, CIReportQuery{
 		Repository: rule.Repository,
 		CommitSHA:  run.CommitSHA,
