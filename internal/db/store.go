@@ -1608,7 +1608,7 @@ func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([
 			continue
 		}
 		out[i] = storage.TrackRow{
-			SeriesMemberBound: storage.SeriesMemberBound{ResultID: r.ID, CommitTimestamp: *r.CommitTime}, Unit: *r.Unit, RunID: r.RunID,
+			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
 			HardwareID: r.HardwareID, HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
 		}
 	}
