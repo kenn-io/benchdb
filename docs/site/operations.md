@@ -143,7 +143,8 @@ that cutover.
 
 Run one server against the local volume. Stop the old server before you start
 its replacement, so an upgrade briefly stops serving requests. Size the volume
-for the archive and temporary export and compaction files.
+for the archive and temporary export and compaction files. The container runs as
+UID/GID `65532:65532`, which must be able to write to the mounted directory.
 
 Analytical reads and run report finalization share one deadline from entry to
 completion, including time waiting for a reader or run lock. Earlier caller
