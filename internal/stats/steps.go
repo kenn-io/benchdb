@@ -16,6 +16,11 @@ const (
 	// stepLevelWindow is how many results next to a step set its size, so slow
 	// drift elsewhere is not added to it.
 	stepLevelWindow = 8
+	// stepEdge is how many results on each side show whether the change is
+	// abrupt, and stepAbruptness is the part of a step that has to happen between
+	// them. A smooth drift spreads its change evenly over the whole level.
+	stepEdge       = 2
+	stepAbruptness = 0.6
 	// stepNoiseFloor keeps a very quiet series from turning tiny changes into
 	// steps. It is a relative change per result.
 	stepNoiseFloor = 0.003
@@ -44,6 +49,9 @@ type Step struct {
 // the next, and charges a fixed price for every step. Medians keep single
 // outliers from making a step.
 //
+// Constant levels also fit a smooth drift, in stairs. A step therefore counts only
+// if most of its change happens between the results next to it.
+//
 // Relative steps need positive values, so a series with any other value has none.
 func Steps(values []float64) []Step {
 	n := len(values)
@@ -67,13 +75,14 @@ func Steps(values []float64) []Step {
 	var steps []Step
 	for i := 1; i < len(levels); i++ {
 		older, newer := levels[i-1], levels[i]
-		step := Step{
-			Previous: older.end - 1, Index: newer.start,
-			Before: math.Exp(older.last(logs)), After: math.Exp(newer.first(logs)),
+		before, after := older.last(logs, stepLevelWindow), newer.first(logs, stepLevelWindow)
+		jump := newer.first(logs, stepEdge) - older.last(logs, stepEdge)
+		if math.Abs(math.Expm1(after-before))*100 < MinStepPercent || jump/(after-before) < stepAbruptness {
+			continue
 		}
-		if math.Abs(step.After/step.Before-1)*100 >= MinStepPercent {
-			steps = append(steps, step)
-		}
+		steps = append(steps, Step{
+			Previous: older.end - 1, Index: newer.start, Before: math.Exp(before), After: math.Exp(after),
+		})
 	}
 	return steps
 }
@@ -81,13 +90,13 @@ func Steps(values []float64) []Step {
 // level is a run of results, values[start:end], around one value.
 type level struct{ start, end int }
 
-// first and last are the medians of the results at the two ends of the level.
-func (l level) first(values []float64) float64 {
-	return sortedMedian(slices.Clone(values[l.start:min(l.end, l.start+stepLevelWindow)]))
+// first and last are the medians of up to count results at the ends of the level.
+func (l level) first(values []float64, count int) float64 {
+	return sortedMedian(slices.Clone(values[l.start:min(l.end, l.start+count)]))
 }
 
-func (l level) last(values []float64) float64 {
-	return sortedMedian(slices.Clone(values[max(l.start, l.end-stepLevelWindow):l.end]))
+func (l level) last(values []float64, count int) float64 {
+	return sortedMedian(slices.Clone(values[max(l.start, l.end-count):l.end]))
 }
 
 // settledLevels returns the levels of a fit that really have MinStepLength
@@ -104,7 +113,7 @@ func settledLevels(values []float64, starts []int) []level {
 	edges := slices.Clone(starts)
 	for i := 1; i < len(levels); i++ {
 		older, newer := levels[i-1], levels[i]
-		before, after := older.last(values), newer.first(values)
+		before, after := older.last(values, stepLevelWindow), newer.first(values, stepLevelWindow)
 		closerToOlder := func(index int) bool {
 			return math.Abs(values[index]-before) < math.Abs(values[index]-after)
 		}

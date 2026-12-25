@@ -65,6 +65,41 @@ WHERE `+where+` `+order, args, scanHistory)
 	return
 }
 
+// SelectTrendRows picks the commits first, so measurements are read only for the
+// commits that stay.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (out storage.TrendRows, err error) {
+	const facts = `br.error IS NULL AND json_extract(br.change_annotations, '$.exclude_from_history') IS DISTINCT FROM 'true'::JSON
+AND br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`
+	out.Rows = []storage.HistoryRow{}
+	err = s.read(ctx, queryScope{Fingerprints: p.Fingerprints}, func(ctx context.Context, q queryer) error {
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT br.commit_id FROM benchmark_result br
+WHERE br.commit_id IS NOT NULL AND `+facts, []any{p.Fingerprints}, "commit")
+		if err != nil {
+			return err
+		}
+		commits, err := collectRows(ctx, q, `SELECT c.id FROM `+rows[0]+` c
+WHERE c.sha=c.fork_point_sha AND c."timestamp" IS NOT NULL
+AND ($1::TIMESTAMP IS NULL OR c."timestamp">=$1) AND ($2::TIMESTAMP IS NULL OR c."timestamp"<=$2)
+ORDER BY c."timestamp" DESC,c.sha DESC LIMIT $3`, []any{p.Since, p.Until, p.Commits + 1}, scanString)
+		if err != nil || len(commits) == 0 {
+			return err
+		}
+		if len(commits) > p.Commits {
+			out.OlderCommits, commits = true, commits[:p.Commits]
+		}
+		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,c.message,c."timestamp"
+FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
+WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{p.Fingerprints},
+			func(row rowScanner) (out storage.HistoryRow, err error) {
+				err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Unit, denseFloats{&out.Data},
+					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp)
+				return
+			})
+		return err
+	})
+	return
+}
+
 // referencedRows returns, for each table, a source of only the rows that
 // the facts selected by keys reference. Each column of keys holds IDs of the
 // table in the same position. DuckDB does not pass join keys to the

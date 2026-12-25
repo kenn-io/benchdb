@@ -65,7 +65,7 @@ type TrendSeries struct {
 	Unit               *string        `json:"unit"`
 	LessIsBetter       *bool          `json:"less_is_better"`
 	Points             []TrendPoint   `json:"points" nullable:"false" doc:"One value per commit, oldest first."`
-	Steps              []TrendStep    `json:"steps" nullable:"false" doc:"Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response."`
+	Steps              []TrendStep    `json:"steps" nullable:"false" doc:"Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response."`
 }
 
 // TrendPoint is a series' value at one commit.
@@ -106,22 +106,16 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 	for i, row := range listed {
 		fingerprints[i] = row.HistoryFingerprint
 	}
-	until := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-	if q.Until != nil {
-		until = *q.Until
-	}
-	history, err := r.store.SelectHistoryForFingerprintsAsOf(ctx, fingerprints, until)
+	history, err := r.store.SelectTrendRows(ctx, storage.TrendRowsParams{
+		Fingerprints: fingerprints, Since: q.Since, Until: q.Until, Commits: commits,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("select trend history: %w", err)
+		return nil, fmt.Errorf("select trend rows: %w", err)
 	}
-	if q.Since != nil {
-		history = slices.DeleteFunc(history, func(row storage.HistoryRow) bool {
-			return row.CommitTimestamp == nil || row.CommitTimestamp.Before(*q.Since)
-		})
-	}
+	out.OlderCommits = history.OlderCommits
 	var position map[string]int
-	out.Commits, out.OlderCommits, position = trendCommits(history, commits)
-	byFingerprint := groupMembersByFingerprint(history)
+	out.Commits, position = trendCommits(history.Rows)
+	byFingerprint := groupMembersByFingerprint(history.Rows)
 	for _, row := range listed {
 		series, err := trendSeriesFromRows(row, byFingerprint[row.HistoryFingerprint], position)
 		if err != nil {
@@ -149,12 +143,15 @@ func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.Serie
 	if err != nil {
 		return nil, fmt.Errorf("compile benchmark name: %w", err)
 	}
-	// The store finds a substring, so it can narrow the list by one part.
+	// The store finds a substring, so it can narrow the list by one part. Its
+	// match treats a backslash specially, so the part must not have one.
 	params := storage.SeriesListParams{
 		Hardware: &q.Hardware, Repository: &q.Repository,
 		ActiveSince: q.Since, ActiveUntil: q.Until, PageSize: listPageSizeMax,
 	}
-	if longest := slices.MaxFunc(parts, func(a, b string) int { return cmp.Compare(len(a), len(b)) }); longest != "" {
+	plain := strings.FieldsFunc(q.Name, func(r rune) bool { return r == '*' || r == '\\' })
+	if len(plain) > 0 {
+		longest := slices.MaxFunc(plain, func(a, b string) int { return cmp.Compare(len(a), len(b)) })
 		params.Q = &longest
 	}
 	var matching []storage.SeriesPageRow
@@ -179,9 +176,8 @@ func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.Serie
 	}
 }
 
-// trendCommits returns the newest commits of the rows, oldest first, whether it
-// left out older ones, and the index of each commit it kept.
-func trendCommits(rows []storage.HistoryRow, limit int) ([]TrendCommit, bool, map[string]int) {
+// trendCommits returns the commits of the rows, oldest first, and their indexes.
+func trendCommits(rows []storage.HistoryRow) ([]TrendCommit, map[string]int) {
 	seen := make(map[string]struct{})
 	commits := []TrendCommit{}
 	for _, row := range rows {
@@ -195,15 +191,11 @@ func trendCommits(rows []storage.HistoryRow, limit int) ([]TrendCommit, bool, ma
 	slices.SortFunc(commits, func(a, b TrendCommit) int {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.Sha, b.Sha))
 	})
-	older := len(commits) > limit
-	if older {
-		commits = commits[len(commits)-limit:]
-	}
 	position := make(map[string]int, len(commits))
 	for i, commit := range commits {
 		position[commit.Sha] = i
 	}
-	return commits, older, position
+	return commits, position
 }
 
 func trendSeriesFromRows(listed storage.SeriesPageRow, rows []storage.HistoryRow, position map[string]int) (TrendSeries, error) {
@@ -220,15 +212,11 @@ func trendSeriesFromRows(listed storage.SeriesPageRow, rows []storage.HistoryRow
 		return out, nil
 	}
 	for _, row := range rows {
-		commit, kept := position[row.CommitSha]
-		if !kept {
-			continue
-		}
 		value, _, err := historySVS(row.Unit, row.Data)
 		if err != nil {
 			continue
 		}
-		out.Points = append(out.Points, TrendPoint{Commit: commit, Value: value, ResultID: row.ID})
+		out.Points = append(out.Points, TrendPoint{Commit: position[row.CommitSha], Value: value, ResultID: row.ID})
 	}
 	out.Points = middlePointPerCommit(out.Points, *lessIsBetter)
 
@@ -243,7 +231,7 @@ func trendSeriesFromRows(listed storage.SeriesPageRow, rows []storage.HistoryRow
 		}
 		out.Steps = append(out.Steps, TrendStep{
 			Commit: out.Points[step.Index].Commit, PreviousCommit: out.Points[step.Previous].Commit,
-			Before: step.Before, After: step.After, ChangePercent: (step.After/step.Before - 1) * 100, Status: status,
+			Before: step.Before, After: step.After, ChangePercent: clampInf((step.After/step.Before - 1) * 100), Status: status,
 		})
 	}
 	return out, nil

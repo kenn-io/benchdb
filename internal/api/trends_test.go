@@ -128,6 +128,52 @@ func TestTrendsRegressionOfAThroughput(t *testing.T) {
 	assert.InDelta(t, -20, got.Series[0].Steps[0].ChangePercent, 1e-9)
 }
 
+func TestTrendsReadsOnlyTheRequestedCommits(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	// The first result had another unit. It must not hide the newer ones.
+	seedResult(t, tapi, seedOpts{name: "suite-q1", sha: shaN(0), ts: day(0), data: []float64{2}, unit: "s"})
+	for i := 1; i < 5; i++ {
+		seedResult(t, tapi, seedOpts{name: "suite-q1", sha: shaN(i), ts: day(i), data: []float64{2e9}, unit: "ns"})
+	}
+	newest := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}, "commits": {"4"}})
+	assert.True(t, newest.OlderCommits)
+	require.Len(t, newest.Series, 1)
+	require.NotNil(t, newest.Series[0].Unit)
+	assert.Equal(t, "ns", *newest.Series[0].Unit)
+	assert.Len(t, newest.Series[0].Points, 4)
+
+	mixed := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
+	assert.False(t, mixed.OlderCommits)
+	assert.Empty(t, mixed.Series, "values in two units do not compare")
+}
+
+func TestTrendsNameTakesEverythingButTheStarLiterally(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	names := []string{`suite\q1`, "suite_q1", "suite%q1", "suite.q1"}
+	for i, name := range names {
+		seedResult(t, tapi, seedOpts{name: name, sha: shaN(i), ts: day(i), data: []float64{1}, tags: map[string]any{}})
+	}
+	for _, name := range names {
+		got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {name}})
+		require.Len(t, got.Series, 1, name)
+		assert.Equal(t, name, got.Series[0].Name)
+	}
+}
+
+func TestTrendsAnswersWithExtremeValues(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	for i := range 10 {
+		seconds := 1e-300
+		if i >= 5 {
+			seconds = 1e10
+		}
+		seedResult(t, tapi, seedOpts{name: "suite-q1", sha: shaN(i), ts: day(i), data: []float64{seconds}})
+	}
+	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
+	require.Len(t, got.Series[0].Steps, 1)
+	assert.Equal(t, "regressed", got.Series[0].Steps[0].Status)
+}
+
 func TestTrendsWithoutMatchesAndWithBadInput(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	empty := tapi.Get("/api/trends?hardware=m1&name=nothing&repository=" + url.QueryEscape(defaultRepo))

@@ -1305,7 +1305,7 @@ export interface TrendSeries {
   name: string;
   /** One value per commit, oldest first. */
   points: TrendPoint[];
-  /** Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response. */
+  /** Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response. */
   steps: TrendStep[];
   tags: TrendSeriesTags;
   /** @nullable */

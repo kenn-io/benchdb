@@ -124,6 +124,15 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		{"history-asof", func(st storage.Store) (any, error) {
 			return st.SelectHistoryForFingerprintsAsOf(ctx, []string{summary.Fingerprint}, asOf)
 		}},
+		{"trends", func(st storage.Store) (any, error) {
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Until: &asOf, Commits: 1000})
+		}},
+		{"trends-newest-commits", func(st storage.Store) (any, error) {
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint, "old-repository-fingerprint"}, Commits: 2})
+		}},
+		{"trends-since", func(st storage.Store) (any, error) {
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Since: &seriesCursor, Commits: 1000})
+		}},
 		{"benchmark-history", func(st storage.Store) (any, error) { return st.SelectHistoryForBenchmark(ctx, benchmarkID) }},
 		{"series-members", func(st storage.Store) (any, error) {
 			return st.SelectSeriesMembers(ctx, storage.SeriesMembersParams{Fingerprints: []string{summary.Fingerprint}})

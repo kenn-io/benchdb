@@ -7859,7 +7859,7 @@ type TrendSeries struct {
 	// Points One value per commit, oldest first.
 	Points []TrendPoint `json:"points" validate:"required"`
 
-	// Steps Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
+	// Steps Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
 	Steps []TrendStep    `json:"steps" validate:"required"`
 	Tags  map[string]any `json:"tags"`
 	Unit  *string        `json:"unit" validate:"required"`
