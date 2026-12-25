@@ -296,8 +296,15 @@ The webhook channel is the default. It sends a `POST` with
 `Content-Type: application/json` and `User-Agent: benchdb-alert-delivery`. Any
 status outside 2xx counts as a failed send. BenchDB follows a 307 or 308
 redirect. A 301, 302, or 303 counts as a failed send, because the redirected
-request would not carry the alert. The body has the delivery id, channel, and
-alert event:
+request would not carry the alert.
+
+Configure the final URL, one that answers the `POST` itself with a 2xx status.
+BenchDB retries a failed send without a limit. A receiver that handles the alert
+and then redirects therefore gets the same alert again after every
+`--retry-after`. If you cannot change such a receiver, put a relay that answers
+2xx in front of it.
+
+The body has the delivery id, channel, and alert event:
 
 ```json
 {
