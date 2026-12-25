@@ -91,6 +91,35 @@ records. After an archive transfer, keep the source archive with the database
 backups taken before it; changing only the archive URL is not a recovery
 procedure. See [Move the archive to new storage](operations.md#move-the-archive-to-new-storage).
 
+## Private GitHub repositories
+
+BenchDB fetches commit details from a private repository only when you list it.
+If you benchmark private repositories, set
+`BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES` before you start the new version:
+
+```bash
+BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES=org/repo,org/other
+```
+
+Anyone who can open the server can read the commit subjects and authors of the
+repositories you list. Public repositories need no listing.
+
+Without the setting, BenchDB still stores new results from a private
+repository, but their commits have no date. Those results stay out of history,
+and their CI reports end in `action_required`. Commit details that are already
+stored do not change.
+
+To recover, set the variable and restart the server. Then run the repair with
+the same environment as the server:
+
+```bash
+benchdb admin repair-commits --backfill --repository https://github.com/org/repo
+```
+
+One run inspects up to 100 commits. If it reports a next cursor, run it again
+with `--cursor`. See
+[`repair-commits`](cli-reference.md#benchdb-admin-repair-commits).
+
 ## Upgrade in place
 
 1. Choose the new image and note its digest. For a release, copy the
