@@ -282,11 +282,10 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 // match: tied rows share a dense commit-rank window AND (via the closed-right
 // segment_id) the same segment even when a begins_distribution_change flag falls
 // among them, so their rolling stats are identical. They differ only when one tied
-// row is a detected outlier (nil stats); then maxIdx picks the first input-order
-// tied row, which the oracle confirms is the row legacy's reduction keeps -- so the
-// port matches legacy, returning (nil, nil) when that row is the outlier. pandas'
-// tie order is not guaranteed by its API, so this case is pinned by a first-
-// principles test, not a parity fixture. Returns (nil, nil) for an empty series.
+// row is a detected outlier, which has nil stats. Legacy keeps the first tied row
+// even then, so a noisy first run of a commit switched the check off although a
+// rerun had measured the commit well. This picks a row that is not an outlier when
+// there is one. Returns (nil, nil) for an empty series.
 func BaselineDistribution(points []SeriesPoint, distributionCommits int) (mean, stddev *float64) {
 	if len(points) == 0 {
 		return nil, nil
@@ -294,7 +293,8 @@ func BaselineDistribution(points []SeriesPoint, distributionCommits int) (mean, 
 	rs := RollingStatsForSeries(points, true, distributionCommits) // input order
 	maxIdx := 0
 	for i := 1; i < len(points); i++ {
-		if points[i].CommitTimestamp.After(points[maxIdx].CommitTimestamp) {
+		newer := points[i].CommitTimestamp.Compare(points[maxIdx].CommitTimestamp)
+		if newer > 0 || (newer == 0 && rs[maxIdx].IsOutlier && !rs[i].IsOutlier) {
 			maxIdx = i
 		}
 	}

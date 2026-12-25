@@ -190,14 +190,9 @@ func TestBaselineDistributionFromFormula(t *testing.T) {
 	assert.InDelta(t, 25.0, *mean, 1e-9)
 	assert.InDelta(t, 10.408329997330663, *sd, 1e-9) // sqrt(325/3)
 
-	// Tied-latest OUTLIER (verified against the legacy oracle): a spike (9.9) and its
-	// revert (1.0) both sit at the max commit timestamp. The spike is the first
-	// input-order row there and is flagged is_outlier, so its rolling stats are nil.
-	// Legacy's reduction (sort_values("timestamp", desc) + drop_duplicates) keeps that
-	// same first row, yielding (None, None); maxIdx (first input index at the max
-	// timestamp) lands on the outlier too, so BaselineDistribution returns (nil, nil),
-	// matching legacy. Not order-invariant (the tied rows differ), so this is a
-	// first-principles case only -- never a parity fixture pinned to pandas' sort.
+	// A noisy run (9.9) and its rerun (1.0) both measured the newest commit. The
+	// noisy one is flagged is_outlier and has no rolling stats, so the rerun
+	// stands for the commit, whichever of the two comes first.
 	b := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(d, sec int) time.Time { return b.AddDate(0, 0, d).Add(time.Duration(sec) * time.Second) }
 	spikeRevert := []SeriesPoint{
@@ -207,9 +202,17 @@ func TestBaselineDistributionFromFormula(t *testing.T) {
 		{CommitTimestamp: at(3, 0), ResultTimestamp: at(3, 0), SVS: 9.9},
 		{CommitTimestamp: at(3, 0), ResultTimestamp: at(3, 5), SVS: 1.0},
 	}
-	mo, so := BaselineDistribution(spikeRevert, DistributionCommitsDefault)
-	assert.Nil(t, mo, "outlier latest row -> nil mean, matching legacy")
-	assert.Nil(t, so, "outlier latest row -> nil stddev, matching legacy")
+	for _, order := range [][]int{{0, 1, 2, 3, 4}, {0, 1, 2, 4, 3}} {
+		points := make([]SeriesPoint, len(order))
+		for i, k := range order {
+			points[i] = spikeRevert[k]
+		}
+		mean, sd := BaselineDistribution(points, DistributionCommitsDefault)
+		require.NotNil(t, mean, "input order %v", order)
+		require.NotNil(t, sd, "input order %v", order)
+		assert.InDelta(t, 1.0, *mean, 1e-9)
+		assert.InDelta(t, 0.0, *sd, 1e-9)
+	}
 
 	// Empty series -> (nil, nil).
 	m2, s2 := BaselineDistribution(nil, DistributionCommitsDefault)
