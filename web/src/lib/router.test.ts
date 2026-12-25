@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_BROWSE_QUERY,
+  DEFAULT_SUITE_QUERY,
   DEFAULT_TREND_QUERY,
   formatBrowseQuery,
   formatCompareQuery,
   formatHomeQuery,
   formatResultListQuery,
+  formatSuiteQuery,
   formatTrendQuery,
   interceptNavClick,
   matchRoute,
@@ -15,8 +17,26 @@ import {
   parseCompareQuery,
   parseHomeQuery,
   parseResultListQuery,
+  parseSuiteQuery,
   parseTrendQuery,
 } from "./router";
+
+describe("suite query", () => {
+  it("survives a round trip through the address", () => {
+    const query = {
+      repository: "https://github.com/org/repo", name: "suite-*", machines: ["bench-01", "bench-02"],
+      commits: 200, base: "abc", sort: "change", scale: "same",
+    } as const;
+    expect(matchRoute("/suites", formatSuiteQuery({ ...query, machines: [...query.machines] }))).toEqual({ name: "suite", query });
+  });
+
+  it("leaves defaults out and falls back to them", () => {
+    expect(formatSuiteQuery(DEFAULT_SUITE_QUERY)).toBe("");
+    expect(parseSuiteQuery("?commits=7&sort=size&scale=big&hardware=&hardware=m1&hardware=m1")).toEqual({
+      ...DEFAULT_SUITE_QUERY, machines: ["m1"],
+    });
+  });
+});
 
 describe("matchRoute", () => {
   it("matches the Phase-1 canonical result-entry route", () => {

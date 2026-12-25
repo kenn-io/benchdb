@@ -14,8 +14,8 @@ function failure(res: { data?: unknown }, fallback: string): Error {
   return new Error((res.data as { detail?: string } | undefined)?.detail ?? fallback);
 }
 
-/** loadTrends returns the trends of each machine in the query, in its order. */
-export async function loadTrends(client: Client, query: SuiteQuery, machines: readonly string[]): Promise<Trends[]> {
+/** loadTrends returns the trends of each machine, in order. */
+async function loadTrends(client: Client, query: SuiteQuery, machines: readonly string[]): Promise<Trends[]> {
   return Promise.all(
     machines.map(async (hardware) => {
       const res = await client.getTrends({
@@ -25,6 +25,17 @@ export async function loadTrends(client: Client, query: SuiteQuery, machines: re
       return res.data;
     }),
   );
+}
+
+/** Without a choice in the query, only this many machines are tried. */
+const TRIED_MACHINES = 6;
+
+/** loadChosenTrends loads the query's machines. Without any, it takes the first
+ * ones that have results for the suite. */
+export async function loadChosenTrends(client: Client, query: SuiteQuery, machines: readonly string[]): Promise<Trends[]> {
+  if (query.machines.length > 0) return loadTrends(client, query, query.machines.slice(0, MAX_MACHINES));
+  const tried = await loadTrends(client, query, machines.slice(0, TRIED_MACHINES));
+  return tried.filter((trends) => trends.series.length > 0).slice(0, MAX_MACHINES);
 }
 
 export async function loadMachines(client: Client, repository: string): Promise<string[]> {

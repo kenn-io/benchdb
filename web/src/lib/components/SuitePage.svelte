@@ -8,7 +8,7 @@
   import { machineColors } from "../machine-colors";
   import { repositoryLabel } from "../repository";
   import { formatCompareQuery, formatSuiteQuery, interceptNavClick, navigate, SUITE_COMMITS, type SuiteQuery } from "../router";
-  import { loadMachines, loadSuites, loadTrends, MAX_MACHINES } from "../suite/loader";
+  import { loadChosenTrends, loadMachines, loadSuites, MAX_MACHINES } from "../suite/loader";
   import {
     buildSuite,
     githubLink,
@@ -57,8 +57,7 @@
         if (mine === token) suites = found;
       } else {
         const machines = await loadMachines(client, q.repository);
-        const shown = (q.machines.length > 0 ? q.machines : machines).slice(0, MAX_MACHINES);
-        const loaded = await loadTrends(client, q, shown);
+        const loaded = await loadChosenTrends(client, q, machines);
         if (mine === token) [allMachines, trends] = [machines, loaded];
       }
     } catch (err) {
@@ -317,11 +316,13 @@
                 {/if}
               </p>
             </header>
+            {#if machine.newestAt !== null}
             <div class="row head"><span></span><span></span><span class="value" title="Median of the newest 4 results">Now</span><span class="value">Change</span></div>
             {#if suite.machines.some((one) => one.total !== null)}
               {@render rowCells(machine.total ?? undefined, machine.total?.label ?? "total", machine, true)}
             {/if}
             {#each labels as label (label)}{@render rowCells(rowsByLabel[i]!.get(label), label, machine, false)}{/each}
+            {/if}
             {#if i === 0 && ended > 0}
               <button type="button" class="button-pill ended" aria-pressed={withEnded} onclick={() => (withEnded = !withEnded)}>
                 {withEnded ? "Hide" : "Show"} {plural(ended, "benchmark")} without recent results

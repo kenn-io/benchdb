@@ -123,6 +123,31 @@ filters** keeps the project, view, sort, and axis.
 When the server has no benchmarks yet, the page shows the same submit command
 as the Runs page. **Result explorer** opens the results list.
 
+## Suites
+
+The **Suites** page shows a group of benchmarks at once, such as all queries of
+a query suite. It lists the groups it finds: five or more benchmarks of a
+project whose names are the same up to the last `-`, `_`, `/`, `.`, or `:`.
+
+A suite has one row for each benchmark, on the same commits. If a benchmark is
+named `total`, it stands on top.
+
+- **Benchmarks** takes any name. `*` stands for any text, so `suite-sf10-*`
+  narrows the group.
+- **Machine** and **Second machine** show one machine or two side by side. Each
+  has its own values and changes.
+- **Now** is the median of the newest four results, and **Change** compares it
+  with the first commit shown. To measure from another commit, pick it in a
+  chart and choose **Measure change from here**.
+- A triangle marks a [lasting change](regression-analysis.md#lasting-changes).
+  **Changes** lists them by commit. If commits before it were not measured,
+  **Commits since the last result** shows on GitHub which ones can be the cause.
+- A new context or machine setup starts a new line. The old one stays in pale
+  color behind a dashed mark, and no change is measured between the two.
+
+The address holds the whole view, so a link shows what you see.
+[`benchdb trends`](cli-reference.md#benchdb-trends) returns the same data.
+
 ## Trend pages
 
 A trend page shows a benchmark's default-branch history as a chart and a
