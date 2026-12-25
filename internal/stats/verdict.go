@@ -30,7 +30,11 @@ func PairwiseVerdict(baselineSVS, contenderSVS float64, lessIsBetter bool, perce
 	if baselineSVS == 0 {
 		return nil
 	}
-	rel := (contenderSVS - baselineSVS) / math.Abs(baselineSVS)
+	delta := contenderSVS - baselineSVS
+	rel := delta / math.Abs(baselineSVS)
+	if math.IsInf(delta, 0) { // the difference overflows, but the ratio may not
+		rel = contenderSVS/math.Abs(baselineSVS) - math.Copysign(1, baselineSVS)
+	}
 	if lessIsBetter {
 		rel = -rel
 	}
