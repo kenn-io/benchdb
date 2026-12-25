@@ -411,3 +411,33 @@ func sampleStd(xs []float64) float64 {
 	}
 	return math.Sqrt(ss / float64(len(xs)-1))
 }
+
+// Commit dates come from Git and from uploads, so they can lie outside the
+// 1678-2262 range of Unix nanoseconds.
+func TestRollingStatsForCommitDatesFarApart(t *testing.T) {
+	at := func(year int) time.Time { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC) }
+	points := []SeriesPoint{
+		{CommitTimestamp: at(2301), SVS: 4},
+		{CommitTimestamp: at(2020), SVS: 1},
+		{CommitTimestamp: at(2300), SVS: 2, BeginsDistributionChange: true},
+	}
+
+	got := RollingStatsForSeries(points, true, 100)
+
+	require.Len(t, got, 3)
+	assert.Equal(t, []int{1, 0, 1}, []int{got[0].SegmentID, got[1].SegmentID, got[2].SegmentID})
+	assert.InDelta(t, 3.0, *got[0].RollingMean, 1e-12)
+	mean, _ := BaselineDistribution(points, 100)
+	assert.InDelta(t, 3.0, *mean, 1e-12)
+}
+
+func TestRollingStatsOmitOverflowingMeans(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2024, 1, d, 0, 0, 0, 0, time.UTC) }
+	got := RollingStatsForSeries([]SeriesPoint{
+		{CommitTimestamp: day(1), SVS: 1.7e308},
+		{CommitTimestamp: day(2), SVS: 1.7e308},
+	}, true, 100)
+
+	assert.InDelta(t, 1.7e308, *got[0].RollingMean, 1e300)
+	assert.Nil(t, got[1].RollingMean)
+}

@@ -46,9 +46,13 @@ The server enforces these rules:
 - `github.repository` is required. `github.commit` is optional, but a result
   without it is stored with no commit. It never enters history, and CI reports
   cannot find a baseline for it.
+- `github.commit` cannot start or end with whitespace.
+- `timestamp` must be between 1970 and one day ahead of the server's clock.
 - Send exactly one of `machine_info` or `cluster_info`.
 - Send `stats` for a measurement or an `error` object for a failed benchmark.
   `"error": null` is rejected.
+- Measurements must be small enough to average and compute a standard deviation
+  without exceeding the range of a 64-bit float.
 
 The CLI also rejects fields the API does not define, so a misspelled field
 fails the submission instead of being dropped.

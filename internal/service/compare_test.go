@@ -12,6 +12,44 @@ import (
 	"go.kenn.io/benchdb/internal/storage"
 )
 
+func TestRound4SigFigsStaysFinite(t *testing.T) {
+	assert.InEpsilon(t, math.MaxFloat64, round4SigFigs(math.Inf(1)), 1e-9)
+	assert.InEpsilon(t, -math.MaxFloat64, round4SigFigs(math.Inf(-1)), 1e-9)
+	assert.InEpsilon(t, 1.797e308, round4SigFigs(1.797e308), 1e-9)
+	assert.InEpsilon(t, 5e-324, round4SigFigs(5e-324), 1e-9)
+}
+
+func TestToleranceStaysFinite(t *testing.T) {
+	policy, err := resolveTolerance(map[string]any{"tolerance": map[string]any{"relative_percent": 1e300}}, "s")
+	require.NoError(t, err)
+	got := policy.evaluate(-1.7e308, 1.7e308)
+	assert.InEpsilon(t, math.MaxFloat64, got.Delta, 1e-9)
+	assert.InEpsilon(t, math.MaxFloat64, got.MinimumChange, 1e-9)
+}
+
+func TestToleranceDecidesWhenTheDifferenceOverflows(t *testing.T) {
+	for percent, within := range map[float64]bool{150: false, 250: true} {
+		policy, err := resolveTolerance(map[string]any{"tolerance": map[string]any{"relative_percent": percent}}, "s")
+		require.NoError(t, err)
+		assert.Equal(t, within, policy.evaluate(-1.7e308, 1.7e308).WithinTolerance, "a 200%% change against %v%%", percent)
+	}
+}
+
+func TestAlertRowNeedsAFinitePercentChange(t *testing.T) {
+	comparison := func(reference, measured float64) CIReportComparison {
+		var row CIReportComparison
+		row.Contender.SVS = &measured
+		row.Analysis = &CIReportAnalysis{LookbackZScore: &LookbackAnalysis{Tolerance: &ChangeTolerance{Reference: reference}}}
+		return row
+	}
+
+	_, ok := alertEventRow(comparison(1e-300, 1e300), "")
+	assert.False(t, ok)
+	row, ok := alertEventRow(comparison(2, 3), "")
+	require.True(t, ok)
+	assert.InDelta(t, 50.0, row.PercentChange, 1e-9)
+}
+
 func TestRound4SigFigs(t *testing.T) {
 	cases := []struct {
 		in, want float64

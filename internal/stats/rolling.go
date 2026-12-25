@@ -130,7 +130,8 @@ func stableOrder(points []SeriesPoint, withResultTie bool) []int {
 }
 
 // RollingStats is the per-point block (legacy HistorySampleZscoreStats). Nullable
-// fields are nil where pandas yields NaN (outlier rows, insufficient data); Leaf B
+// fields are nil where pandas yields NaN (outlier rows, insufficient data) and
+// where finite values overflow to infinity, which JSON cannot carry; Leaf B
 // applies the legacy wire mapping per consumer.
 type RollingStats struct {
 	BeginsDistributionChange bool
@@ -160,14 +161,22 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 	// Sort by commit timestamp (stable), carrying flags + begins.
 	order := stableOrder(points, false)
 	svs := make([]float64, n)
-	tsv := make([]int64, n)
+	// commits numbers the distinct commit times in order, so rows that share a
+	// commit time share a number. Unix nanoseconds would overflow outside
+	// 1678-2262 and disagree with the sort order.
+	commits := make([]int, n)
 	begins := make([]bool, n)
 	override := make([]*float64, n)
 	isOutlier := make([]bool, n)
 	isStep := make([]bool, n)
 	for i, idx := range order {
 		svs[i] = points[idx].SVS
-		tsv[i] = points[idx].CommitTimestamp.UnixNano()
+		if i > 0 {
+			commits[i] = commits[i-1]
+			if !points[idx].CommitTimestamp.Equal(points[order[i-1]].CommitTimestamp) {
+				commits[i]++
+			}
+		}
 		begins[i] = points[idx].BeginsDistributionChange
 		override[i] = points[idx].BaselineOverride
 		isOutlier[i] = flags[idx].isOutlier
@@ -180,7 +189,7 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 	// segment_id, counting all begins flags at ranks <= theirs. A row-by-row cumsum
 	// would split tied-timestamp rows whenever a boundary flag is not on the first of
 	// them, misassigning a row to the prior segment and corrupting its rolling mean.
-	ranks := denseRank(tsv)
+	ranks := denseRank(commits)
 	maxRank := ranks[n-1]
 	rankCum := make([]int, maxRank+1) // rankCum[r] = total begins at ranks 1..r
 	for i := range n {
@@ -210,7 +219,7 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 	// rolling_mean_excluding_this_commit: rolling mean of svs over (segment),
 	// window=distributionCommits distinct commits, closed-left, NON-OUTLIER rows
 	// only; segment-start NaN filled with own svs.
-	rmeanExcl := groupedCommitRollingMean(svs, tsv, segment, isOutlier, distributionCommits, false)
+	rmeanExcl := groupedCommitRollingMean(svs, commits, segment, isOutlier, distributionCommits, false)
 	for i := range n {
 		if !isOutlier[i] && math.IsNaN(rmeanExcl[i]) {
 			rmeanExcl[i] = svs[i] // combine_first
@@ -220,7 +229,7 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 	// rolling_mean: closed-right variant when includeCurrent, else == rmeanExcl.
 	rmean := make([]float64, n)
 	if includeCurrent {
-		rmean = groupedCommitRollingMean(svs, tsv, segment, isOutlier, distributionCommits, true)
+		rmean = groupedCommitRollingMean(svs, commits, segment, isOutlier, distributionCommits, true)
 	} else {
 		copy(rmean, rmeanExcl)
 	}
@@ -241,7 +250,7 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 
 	// rolling_stddev: sample std of residuals over the FINGERPRINT (not segment),
 	// window=distributionCommits, closed per includeCurrent, NON-OUTLIER rows only.
-	rstd := fingerprintCommitRollingStd(residual, tsv, isOutlier, distributionCommits, includeCurrent)
+	rstd := fingerprintCommitRollingStd(residual, commits, isOutlier, distributionCommits, includeCurrent)
 
 	// Assemble in INPUT order: sorted position i holds the stats for input index
 	// order[i], so write each row back to out[order[i]].
@@ -251,10 +260,10 @@ func RollingStatsForSeries(points []SeriesPoint, includeCurrent bool, distributi
 			BeginsDistributionChange: begins[i],
 			FixedBaseline:            hasFixedBaseline(fixed, segment[i]),
 			SegmentID:                segment[i],
-			RollingMeanExcludingThis: nilIfNaN(rmeanExcl[i]),
-			RollingMean:              nilIfNaN(rmean[i]),
-			Residual:                 nilIfNaN(residual[i]),
-			RollingStddev:            nilIfNaN(rstd[i]),
+			RollingMeanExcludingThis: nilIfNotFinite(rmeanExcl[i]),
+			RollingMean:              nilIfNotFinite(rmean[i]),
+			Residual:                 nilIfNotFinite(residual[i]),
+			RollingStddev:            nilIfNotFinite(rstd[i]),
 			IsStep:                   isStep[i],
 			IsOutlier:                isOutlier[i],
 		}
@@ -295,7 +304,7 @@ func BaselineDistribution(points []SeriesPoint, distributionCommits int) (mean, 
 // groupedCommitRollingMean computes the commit-rank rolling mean of svs within
 // each segment, over non-outlier rows only; outlier rows get NaN. Rows are already
 // sorted ascending by timestamp.
-func groupedCommitRollingMean(svs []float64, tsv []int64, segment []int, isOutlier []bool, window int, closedRight bool) []float64 {
+func groupedCommitRollingMean(svs []float64, commits []int, segment []int, isOutlier []bool, window int, closedRight bool) []float64 {
 	out := make([]float64, len(svs))
 	for i := range out {
 		out[i] = math.NaN()
@@ -316,12 +325,12 @@ func groupedCommitRollingMean(svs []float64, tsv []int64, segment []int, isOutli
 	}
 	for _, g := range groups {
 		vals := make([]float64, len(g.idx))
-		ts := make([]int64, len(g.idx))
+		group := make([]int, len(g.idx))
 		for k, i := range g.idx {
 			vals[k] = svs[i]
-			ts[k] = tsv[i]
+			group[k] = commits[i]
 		}
-		res := rollingCommitRank(vals, ts, window, closedRight, meanSkipNaN)
+		res := rollingCommitRank(vals, group, window, closedRight, meanSkipNaN)
 		for k, i := range g.idx {
 			out[i] = res[k]
 		}
@@ -331,7 +340,7 @@ func groupedCommitRollingMean(svs []float64, tsv []int64, segment []int, isOutli
 
 // fingerprintCommitRollingStd computes the commit-rank rolling sample std of the
 // residuals over the whole series (not segment), non-outlier rows only.
-func fingerprintCommitRollingStd(residual []float64, tsv []int64, isOutlier []bool, window int, closedRight bool) []float64 {
+func fingerprintCommitRollingStd(residual []float64, commits []int, isOutlier []bool, window int, closedRight bool) []float64 {
 	out := make([]float64, len(residual))
 	for i := range out {
 		out[i] = math.NaN()
@@ -343,12 +352,12 @@ func fingerprintCommitRollingStd(residual []float64, tsv []int64, isOutlier []bo
 		}
 	}
 	vals := make([]float64, len(idx))
-	ts := make([]int64, len(idx))
+	inliers := make([]int, len(idx))
 	for k, i := range idx {
 		vals[k] = residual[i]
-		ts[k] = tsv[i]
+		inliers[k] = commits[i]
 	}
-	res := rollingCommitRank(vals, ts, window, closedRight, sampleStdSkipNaN)
+	res := rollingCommitRank(vals, inliers, window, closedRight, sampleStdSkipNaN)
 	for k, i := range idx {
 		out[i] = res[k]
 	}
@@ -360,8 +369,8 @@ func hasFixedBaseline(fixed map[int]float64, segment int) bool {
 	return ok
 }
 
-func nilIfNaN(x float64) *float64 {
-	if math.IsNaN(x) {
+func nilIfNotFinite(x float64) *float64 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return nil
 	}
 	v := x
