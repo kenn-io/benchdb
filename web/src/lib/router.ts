@@ -120,8 +120,30 @@ export interface BrowseRoute {
   query: BrowseQuery;
 }
 
+export type SuiteSort = "name" | "change";
+export type SuiteScale = "own" | "same";
+
+/** SuiteQuery selects a group of benchmarks by name, where * stands for any
+ * text, on one or two machines. Without a name the page lists the suites. */
+export interface SuiteQuery {
+  repository: string;
+  name: string;
+  machines: string[];
+  commits: number;
+  /** Changes count from this commit, or from the first one shown. */
+  base: string;
+  sort: SuiteSort;
+  scale: SuiteScale;
+}
+
+export interface SuiteRoute {
+  name: "suite";
+  query: SuiteQuery;
+}
+
 export type Route =
   | HomeRoute
+  | SuiteRoute
   | AccountRoute
   | StorageRoute
   | BrowseRoute
@@ -383,6 +405,41 @@ export function formatBrowseQuery(query: BrowseQuery): string {
   return s === "" ? "" : `?${s}`;
 }
 
+export const SUITE_COMMITS: readonly number[] = [100, 200, 500, 1000];
+
+export const DEFAULT_SUITE_QUERY: SuiteQuery = {
+  repository: "", name: "", machines: [], commits: 500, base: "", sort: "name", scale: "own",
+};
+
+/** parseSuiteQuery is total: unknown values fall back to the defaults. */
+export function parseSuiteQuery(search: string): SuiteQuery {
+  const params = new URLSearchParams(search);
+  const commits = Number(params.get("commits"));
+  return {
+    repository: params.get("repository") ?? "",
+    name: (params.get("name") ?? "").trim(),
+    machines: [...new Set(params.getAll("hardware").filter((name) => name !== ""))],
+    commits: SUITE_COMMITS.includes(commits) ? commits : DEFAULT_SUITE_QUERY.commits,
+    base: params.get("base") ?? "",
+    sort: params.get("sort") === "change" ? "change" : "name",
+    scale: params.get("scale") === "same" ? "same" : "own",
+  };
+}
+
+/** formatSuiteQuery renders the canonical search string without defaults. */
+export function formatSuiteQuery(query: Partial<SuiteQuery>): string {
+  const params = new URLSearchParams();
+  if (query.repository) params.set("repository", query.repository);
+  if (query.name) params.set("name", query.name);
+  for (const machine of query.machines ?? []) params.append("hardware", machine);
+  if (query.commits && query.commits !== DEFAULT_SUITE_QUERY.commits) params.set("commits", String(query.commits));
+  if (query.base) params.set("base", query.base);
+  if (query.sort === "change") params.set("sort", "change");
+  if (query.scale === "same") params.set("scale", "same");
+  const s = params.toString();
+  return s === "" ? "" : `?${s}`;
+}
+
 export function parseResultListQuery(search: string): ResultListQuery {
   const params = new URLSearchParams(search);
   return {
@@ -460,6 +517,9 @@ export function matchRoute(pathname: string, search = ""): Route {
   if (pathname === "/series" || pathname === "/series/") {
     return { name: "browse", query: parseBrowseQuery(search) };
   }
+  if (pathname === "/suites" || pathname === "/suites/") {
+    return { name: "suite", query: parseSuiteQuery(search) };
+  }
   if (pathname === "/results" || pathname === "/results/") {
     return { name: "results-list", query: parseResultListQuery(search) };
   }
@@ -521,6 +581,7 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   account: "Account",
   storage: "Storage",
   browse: "Benchmarks",
+  suite: "Suites",
   "series-leaf": "Benchmark trend",
   trend: "Benchmark trend",
   "benchmark-trend": "Benchmark trend",
@@ -540,5 +601,6 @@ export function pageTitle(route: Route): string {
   if (route.name === "run") page = `Run ${route.runId}`;
   if (route.name === "batch") page = `Batch ${route.batchId}`;
   if (route.name === "result") page = `Result ${route.resultId}`;
+  if (route.name === "suite" && route.query.name !== "") page = route.query.name;
   return `${page} · BenchDB`;
 }

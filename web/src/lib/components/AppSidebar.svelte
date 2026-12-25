@@ -2,6 +2,7 @@
   import { overlayScrollbars, SelectDropdown, trapFocus, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import BookOpenIcon from "@lucide/svelte/icons/book-open";
   import ChartLineIcon from "@lucide/svelte/icons/chart-line";
+  import ChartNoAxesGanttIcon from "@lucide/svelte/icons/chart-no-axes-gantt";
   import FolderGitIcon from "@lucide/svelte/icons/folder-git-2";
   import GitCompareIcon from "@lucide/svelte/icons/git-compare-arrows";
   import HardDriveIcon from "@lucide/svelte/icons/hard-drive";
@@ -21,6 +22,7 @@
     DEFAULT_BROWSE_QUERY,
     formatBrowseQuery,
     formatHomeQuery,
+    formatSuiteQuery,
     interceptNavClick,
     navigate,
     type Route,
@@ -43,7 +45,7 @@
   // Runs and Benchmarks carry the project in their URL. Other pages keep the
   // last project the viewer chose so the nav links and search stay scoped.
   const routeRepository = $derived(
-    route.name === "home" || route.name === "browse" ? route.query.repository : null,
+    route.name === "home" || route.name === "browse" || route.name === "suite" ? route.query.repository : null,
   );
   let rememberedRepository = $state("");
   $effect(() => {
@@ -83,6 +85,8 @@
   const runsHref = $derived(`/${formatHomeQuery({ repository })}`);
   const benchmarksHref = $derived(`/series${formatBrowseQuery({ ...DEFAULT_BROWSE_QUERY, repository })}`);
 
+  const suitesHref = $derived(`/suites${formatSuiteQuery({ repository })}`);
+
   // A global search is a fresh query: it keeps only the project scope.
   function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -106,6 +110,8 @@
       navigate(`/${formatHomeQuery({ repository: next, q: route.query.q, attention: route.query.attention })}`);
     } else if (route.name === "browse") {
       navigate(`/series${formatBrowseQuery({ ...route.query, repository: next, hardware: "" })}`);
+    } else if (route.name === "suite") {
+      navigate(`/suites${formatSuiteQuery({ repository: next })}`);
     } else if (BENCHMARK_ROUTES.includes(route.name)) {
       navigate(`/series${formatBrowseQuery({ ...DEFAULT_BROWSE_QUERY, repository: next })}`);
     } else {
@@ -124,6 +130,7 @@
   const nav = $derived<NavItem[]>([
     { label: "Runs", href: runsHref, route: "home", active: ["home", "run", "batch", "ci-report"], icon: HistoryIcon },
     { label: "Benchmarks", href: benchmarksHref, route: "browse", active: BENCHMARK_ROUTES, icon: ChartLineIcon },
+    { label: "Suites", href: suitesHref, route: "suite", active: ["suite"], icon: ChartNoAxesGanttIcon },
     { label: "Compare", href: "/compare", route: "compare", active: ["compare"], icon: GitCompareIcon },
   ]);
   const account: NavItem = { label: "Account", href: "/account", route: "account", active: ["account"], icon: UserRoundIcon };

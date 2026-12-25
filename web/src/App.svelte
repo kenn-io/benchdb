@@ -14,6 +14,7 @@
   import SeriesBrowse from "./lib/components/SeriesBrowse.svelte";
   import AppSidebar from "./lib/components/AppSidebar.svelte";
   import StoragePage from "./lib/components/StoragePage.svelte";
+  import SuitePage from "./lib/components/SuitePage.svelte";
   import TrendPage from "./lib/components/TrendPage.svelte";
   import { matchRoute, NAVIGATE_EVENT, pageTitle, type Route } from "./lib/router";
 
@@ -68,6 +69,8 @@
       {/key}
     {:else if route.name === "browse"}
       <SeriesBrowse query={route.query} />
+    {:else if route.name === "suite"}
+      <SuitePage query={route.query} />
     {:else if route.name === "series-leaf"}
       {#key route.resultId}
         <TrendPage source={{ kind: "result", resultId: route.resultId }} query={route.query} />
