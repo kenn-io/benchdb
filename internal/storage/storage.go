@@ -938,6 +938,15 @@ type CIReportRunRow struct {
 	CommitMessage      *string
 }
 
+// Size estimates the memory the row holds, for MaxHistoryBytes.
+func (r CIReportRunRow) Size() int {
+	size := historyRowOverhead + len(r.RunTags)
+	if r.CommitMessage != nil {
+		size += len(*r.CommitMessage)
+	}
+	return size
+}
+
 // CIReportRunKey identifies the selected result rows for a run on one exact
 // commit. run_id alone is not unique across commits in existing BenchDB data.
 type CIReportRunKey struct {
@@ -967,6 +976,10 @@ type CIReportCandidateRow struct {
 	ResultTimestamp    time.Time
 	UsableTimestamp    *time.Time
 }
+
+// Size estimates the memory the row holds, for MaxHistoryBytes. The row has
+// only identities and times.
+func (r CIReportCandidateRow) Size() int { return 256 }
 
 // CIReportResultRow is a report result joined to display identity, hardware,
 // and optional commit metadata. The service compares rows by run_id and

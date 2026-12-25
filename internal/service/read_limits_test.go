@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +22,21 @@ type limitsStore struct {
 	series      int
 	seriesPages []int32
 	finished    []string
+	runs        []storage.CIReportRunRow
+	runsErr     error
+	results     []storage.CIReportResultRow
+}
+
+func (s *limitsStore) SelectCIReportRunsByIDs(context.Context, []string) ([]storage.CIReportRunRow, error) {
+	return s.runs, s.runsErr
+}
+
+func (s *limitsStore) CountCIReportRows(context.Context, []storage.CIReportRunKey) (int64, error) {
+	return int64(len(s.results)), nil
+}
+
+func (s *limitsStore) SelectCIReportRows(context.Context, []storage.CIReportRunKey, []storage.CIReportRunKey) ([]storage.CIReportResultRow, error) {
+	return slices.Clone(s.results), nil
 }
 
 func (s *limitsStore) SelectHistoryForFingerprint(context.Context, string) ([]storage.HistoryRow, error) {
@@ -86,9 +102,25 @@ func TestReportHistoryLimitCoversEveryBaselineTime(t *testing.T) {
 }
 
 func TestOversizedReportResultsAreTheClientsToFix(t *testing.T) {
-	err := reportReadError("select", fmt.Errorf("read: %w", storage.ErrHistoryTooLarge))
 	var invalid *ValidationError
-	require.ErrorAs(t, err, &invalid)
+
+	_, err := NewCIReporter(&limitsStore{runsErr: storage.ErrHistoryTooLarge}).Report(t.Context(), CIReportQuery{RunIDs: []string{"run"}})
+	require.ErrorAs(t, err, &invalid, "the store refuses runs over the limit")
+
+	run := storage.CIReportRunRow{
+		RunID: "run", RunTags: []byte(`{}`), CommitRepoURL: "https://github.com/org/repo", CommitRepository: new("https://github.com/org/repo"),
+		CommitID: new("commit"), CommitSha: new("abc"),
+	}
+	// A failed result has no baseline to search for.
+	result := storage.CIReportResultRow{RunID: "run", CommitID: run.CommitID, Error: []byte(`{}`)}
+	reporter := NewCIReporter(&limitsStore{runs: []storage.CIReportRunRow{run}, results: []storage.CIReportResultRow{result}})
+	reporter.historyBytes = run.Size() + result.Size()
+	_, err = reporter.Report(t.Context(), CIReportQuery{RunIDs: []string{"run"}})
+	require.NoError(t, err)
+
+	reporter.historyBytes--
+	_, err = reporter.Report(t.Context(), CIReportQuery{RunIDs: []string{"run"}})
+	require.ErrorAs(t, err, &invalid, "runs and results share one limit")
 }
 
 func TestOversizedHistoryIsTheClientsToFix(t *testing.T) {
@@ -111,16 +143,17 @@ func TestVerdictsDoNotRetryAnOversizedHistory(t *testing.T) {
 }
 
 func TestStatusFilterStopsAndResumes(t *testing.T) {
-	store := &limitsStore{series: seriesFilterLimit + 1}
+	store := &limitsStore{series: 5}
 	reader := NewReader(store)
+	reader.seriesFilterBatch, reader.seriesFilterLimit = 2, 4
 	query := SeriesQuery{PageSize: 1, Status: new("regressed")}
 
 	page, err := reader.ListSeries(t.Context(), query)
 	require.NoError(t, err)
 	assert.Empty(t, page.Series)
 	require.NotNil(t, page.NextCursor)
-	assert.Equal(t, fmt.Sprintf("fp-%d", seriesFilterLimit-1), page.NextCursor.Fp)
-	assert.Len(t, store.seriesPages, seriesFilterLimit/seriesFilterBatch, "a small page size must not multiply reads")
+	assert.Equal(t, "fp-3", page.NextCursor.Fp)
+	assert.Len(t, store.seriesPages, 2, "a small page size must not multiply reads")
 
 	query.CursorTs, query.CursorFp = &page.NextCursor.Ts, &page.NextCursor.Fp
 	page, err = reader.ListSeries(t.Context(), query)
