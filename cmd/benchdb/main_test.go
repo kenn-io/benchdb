@@ -2187,6 +2187,35 @@ func TestRenderHistoryCSVKeepsCloseValuesApart(t *testing.T) {
 	}
 }
 
+func TestRenderHistoryCSVWritesNumbersWithoutExponents(t *testing.T) {
+	at := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	unit := "ns"
+	for _, tc := range []struct {
+		value float64
+		want  string
+	}{
+		{1000000, "1000000"},
+		{12345678, "12345678"},
+		{1073741825, "1073741825"},
+		{0.0000125, "0.0000125"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			series := &benchdb.HistorySeries{Samples: []benchdb.HistorySample{{
+				BenchmarkResultID: "a", CommitTimestamp: &at, SingleValueSummary: tc.value, Mean: &tc.value, Unit: &unit,
+			}}}
+
+			out, err := renderHistoryCSV("a", series)
+			require.NoError(t, err)
+
+			lines := nonCommentCSVLines(string(out))
+			require.Len(t, lines, 2)
+			columns := strings.Split(lines[1], ",")
+			assert.Equal(t, tc.want, columns[3], "svs")
+			assert.Equal(t, tc.want, columns[4], "mean")
+		})
+	}
+}
+
 // TestDecodeFixtureRequests pins local payload decoding: one JSON object remains
 // one submit request, a JSON array becomes many submit requests, and trailing
 // data is rejected instead of silently submitting only the first value.
