@@ -112,6 +112,30 @@ with the largest change.
 The benchmark status threshold is fixed at 2. The overrides below do not change
 it.
 
+## Lasting changes
+
+A status looks only at the latest results. `GET /api/trends` and
+[`benchdb trends`](cli-reference.md#benchdb-trends) answer another question:
+where did a benchmark change over its history, and did the change last?
+
+They fit each series with constant levels and report a step where one level
+ends and the next begins. A step
+
+- is at least 3% of the level before it, and
+- lasts for at least four commits, so a slow run or two are not a step. A new
+  change therefore shows only after its fourth commit.
+
+A step names two commits. The change came after `previous_commit`, the last
+result at the old level, and no later than `commit`, the first result at the new
+one. If commits between them were not measured, any of them can be the cause.
+
+Each commit counts once. If it has several results, the middle one by value
+counts, or the better of the two in the middle. Steps are computed from the
+commits in the response, so a different range can move a step near its edge.
+
+Series of the same benchmark with different contexts or hardware stay apart, and
+no step spans two of them. A slow drift made of smaller changes is not a step.
+
 ## Comparison verdicts
 
 Comparisons score a contender result against a baseline result. They drive

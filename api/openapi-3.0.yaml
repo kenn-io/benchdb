@@ -2430,6 +2430,148 @@ components:
         - prefix
         - created_at
       type: object
+    TrendCommit:
+      additionalProperties: false
+      properties:
+        sha:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+        title:
+          description: First line of the commit message.
+          type: string
+      required:
+        - sha
+        - timestamp
+        - title
+      type: object
+    TrendPoint:
+      additionalProperties: false
+      properties:
+        commit:
+          description: Index into commits.
+          format: int64
+          type: integer
+        result_id:
+          type: string
+        value:
+          description: Single value summary. Of several results for the commit, the middle one.
+          format: double
+          type: number
+      required:
+        - commit
+        - value
+        - result_id
+      type: object
+    TrendSeries:
+      additionalProperties: false
+      properties:
+        context:
+          additionalProperties: true
+          type: object
+        history_fingerprint:
+          type: string
+        less_is_better:
+          nullable: true
+          type: boolean
+        name:
+          type: string
+        points:
+          description: One value per commit, oldest first.
+          items:
+            $ref: "#/components/schemas/TrendPoint"
+          type: array
+        steps:
+          description: Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
+          items:
+            $ref: "#/components/schemas/TrendStep"
+          type: array
+        tags:
+          additionalProperties: true
+          type: object
+        unit:
+          nullable: true
+          type: string
+      required:
+        - history_fingerprint
+        - name
+        - tags
+        - context
+        - unit
+        - less_is_better
+        - points
+        - steps
+      type: object
+    TrendStep:
+      additionalProperties: false
+      properties:
+        after:
+          description: Level after the step.
+          format: double
+          type: number
+        before:
+          description: Level before the step.
+          format: double
+          type: number
+        change_percent:
+          description: Positive means a higher value.
+          format: double
+          type: number
+        commit:
+          description: Index into commits of the first result at the new level.
+          format: int64
+          type: integer
+        previous_commit:
+          description: Index into commits of the last result at the old level. Any commit after it, up to and including commit, can be the cause.
+          format: int64
+          type: integer
+        status:
+          enum:
+            - regressed
+            - improved
+          type: string
+      required:
+        - commit
+        - previous_commit
+        - before
+        - after
+        - change_percent
+        - status
+      type: object
+    Trends:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/schemas/Trends.json
+          format: uri
+          readOnly: true
+          type: string
+        commits:
+          description: Commits with a result in any of the series, oldest first.
+          items:
+            $ref: "#/components/schemas/TrendCommit"
+          type: array
+        hardware:
+          type: string
+        older_commits:
+          description: Older commits in the requested range were left out.
+          type: boolean
+        repository:
+          type: string
+        series:
+          description: Ordered by name, then by first commit.
+          items:
+            $ref: "#/components/schemas/TrendSeries"
+          type: array
+      required:
+        - repository
+        - hardware
+        - older_commits
+        - commits
+        - series
+      type: object
     UpdateResultInputBody:
       additionalProperties: false
       properties:
@@ -3985,6 +4127,76 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Revoke one of the caller's API tokens
+  /api/trends:
+    get:
+      operationId: get-trends
+      parameters:
+        - description: Repository URL.
+          explode: false
+          in: query
+          name: repository
+          required: true
+          schema:
+            description: Repository URL.
+            minLength: 1
+            type: string
+        - description: Hardware name.
+          explode: false
+          in: query
+          name: hardware
+          required: true
+          schema:
+            description: Hardware name.
+            minLength: 1
+            type: string
+        - description: Benchmark name. * stands for any text, as in suite-*.
+          explode: false
+          in: query
+          name: name
+          required: true
+          schema:
+            description: Benchmark name. * stands for any text, as in suite-*.
+            minLength: 1
+            type: string
+        - description: Only commits at or after this instant, RFC3339.
+          explode: false
+          in: query
+          name: since
+          schema:
+            description: Only commits at or after this instant, RFC3339.
+            type: string
+        - description: Only commits at or before this instant, RFC3339.
+          explode: false
+          in: query
+          name: until
+          schema:
+            description: Only commits at or before this instant, RFC3339.
+            type: string
+        - description: Keep this many of the newest commits.
+          explode: false
+          in: query
+          name: commits
+          schema:
+            default: 500
+            description: Keep this many of the newest commits.
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trends"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: Get the history of a group of benchmarks on one machine
   /api/users/me:
     get:
       operationId: users-me

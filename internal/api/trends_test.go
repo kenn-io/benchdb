@@ -1,0 +1,149 @@
+package api_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/benchdb/internal/service"
+)
+
+func getTrends(t *testing.T, tapi humatest.TestAPI, query url.Values) service.Trends {
+	t.Helper()
+	query.Set("repository", defaultRepo)
+	resp := tapi.Get("/api/trends?" + query.Encode())
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	var trends service.Trends
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &trends))
+	return trends
+}
+
+func TestTrendsPutsAGroupOfBenchmarksOnSharedCommits(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	sha := func(i int) string { return "trend" + shaN(i) }
+	seed := func(i int, name string, seconds float64, change func(*seedOpts)) string {
+		opts := seedOpts{name: name, sha: sha(i), ts: day(i), data: []float64{seconds, seconds * 1.1}}
+		if change != nil {
+			change(&opts)
+		}
+		return seedResult(t, tapi, opts)
+	}
+	for i := range 12 {
+		seed(i, "suite-q2", 3, nil)
+		if i == 5 {
+			continue // suite-q1 has no result here, so this commit can be the cause of its step
+		}
+		seconds := 2.0
+		if i > 5 {
+			seconds = 1.5
+		}
+		seed(i, "suite-q1", seconds, nil)
+	}
+	rerun := seed(3, "suite-q1", 2.01, func(o *seedOpts) { o.runID = "rerun" })
+	seed(3, "suite-q1", 9, func(o *seedOpts) { o.runID = "slow" })
+	seed(4, "suite-q1", 7, func(o *seedOpts) { o.machine = "m2" })
+	seed(4, "other-suite-q1", 7, nil)
+
+	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
+	require.Len(t, got.Commits, 12)
+	assert.Equal(t, sha(0), got.Commits[0].Sha)
+	assert.Equal(t, sha(11), got.Commits[11].Sha)
+	assert.False(t, got.OlderCommits)
+	require.Len(t, got.Series, 2)
+
+	q1 := got.Series[0]
+	assert.Equal(t, "suite-q1", q1.Name)
+	require.NotNil(t, q1.LessIsBetter)
+	assert.True(t, *q1.LessIsBetter)
+	require.Len(t, q1.Points, 11, "one point for each commit with a result")
+	assert.Equal(t, service.TrendPoint{Commit: 3, Value: 2.01, ResultID: rerun}, q1.Points[3], "the middle one of three runs")
+	assert.Equal(t, 6, q1.Points[5].Commit)
+	require.Len(t, q1.Steps, 1)
+	step := q1.Steps[0]
+	assert.Equal(t, 4, step.PreviousCommit)
+	assert.Equal(t, 6, step.Commit)
+	assert.InDelta(t, -25, step.ChangePercent, 1e-9)
+	assert.Equal(t, "improved", step.Status)
+
+	assert.Equal(t, "suite-q2", got.Series[1].Name)
+	assert.Len(t, got.Series[1].Points, 12)
+	assert.Empty(t, got.Series[1].Steps)
+
+	newest := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-q1"}, "commits": {"4"}})
+	assert.True(t, newest.OlderCommits)
+	require.Len(t, newest.Commits, 4)
+	assert.Equal(t, sha(8), newest.Commits[0].Sha)
+	require.Len(t, newest.Series, 1, "a name without * matches only itself")
+	assert.Equal(t, 0, newest.Series[0].Points[0].Commit)
+
+	window := getTrends(t, tapi, url.Values{
+		"hardware": {"m1"}, "name": {"*q2"},
+		"since": {day(2).Format(time.RFC3339)}, "until": {day(4).Format(time.RFC3339)},
+	})
+	require.Len(t, window.Commits, 3)
+	assert.Equal(t, sha(2), window.Commits[0].Sha)
+	assert.Equal(t, sha(4), window.Commits[2].Sha)
+	require.Len(t, window.Series, 1)
+	assert.Equal(t, "suite-q2", window.Series[0].Name)
+}
+
+func TestTrendsKeepsSeriesWithDifferentContextsApart(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	for i := range 12 {
+		context := map[string]any{"compiler": "old"}
+		seconds := 2.0
+		if i >= 6 {
+			context, seconds = map[string]any{"compiler": "new"}, 1.0
+		}
+		seedResult(t, tapi, seedOpts{name: "suite-q1", sha: shaN(i), ts: day(i), data: []float64{seconds}, context: context})
+	}
+	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
+	require.Len(t, got.Series, 2)
+	assert.Equal(t, "old", got.Series[0].Context["compiler"])
+	assert.Equal(t, "new", got.Series[1].Context["compiler"])
+	assert.Empty(t, got.Series[0].Steps)
+	assert.Empty(t, got.Series[1].Steps, "a new context is not a change of the benchmark")
+}
+
+func TestTrendsRegressionOfAThroughput(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	for i := range 12 {
+		rate := 100.0
+		if i >= 6 {
+			rate = 80
+		}
+		seedResult(t, tapi, seedOpts{name: "suite-scan", sha: shaN(i), ts: day(i), data: []float64{rate}, unit: "B/s"})
+	}
+	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-scan"}})
+	require.Len(t, got.Series, 1)
+	require.Len(t, got.Series[0].Steps, 1)
+	assert.Equal(t, "regressed", got.Series[0].Steps[0].Status)
+	assert.InDelta(t, -20, got.Series[0].Steps[0].ChangePercent, 1e-9)
+}
+
+func TestTrendsWithoutMatchesAndWithBadInput(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	empty := tapi.Get("/api/trends?hardware=m1&name=nothing&repository=" + url.QueryEscape(defaultRepo))
+	require.Equal(t, http.StatusOK, empty.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(empty.Body.Bytes(), &body))
+	assert.Equal(t, []any{}, body["commits"])
+	assert.Equal(t, []any{}, body["series"])
+
+	for _, query := range []string{
+		"hardware=m1&name=suite-*",
+		"repository=r&name=suite-*",
+		"repository=r&hardware=m1",
+		"repository=r&hardware=m1&name=suite-*&since=yesterday",
+		"repository=r&hardware=m1&name=suite-*&commits=" + strconv.Itoa(1001),
+	} {
+		assert.Equal(t, http.StatusUnprocessableEntity, tapi.Get("/api/trends?"+query).Code, query)
+	}
+}

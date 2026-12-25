@@ -14,8 +14,10 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -2100,6 +2102,43 @@ func TestSeriesListCommandUsageErrorsExitTwo(t *testing.T) {
 			assert.Contains(t, stderr.String(), "Usage:")
 		})
 	}
+}
+
+func TestTrendsCommandUsageErrorsExitTwo(t *testing.T) {
+	complete := []string{"trends", "--server", "http://h", "--repository", "r", "--hardware", "m", "--name", "suite-*"}
+	tests := map[string][]string{"positional arg": append(slices.Clone(complete), "unexpected")}
+	for i := 1; i < len(complete); i += 2 {
+		tests["missing "+complete[i]] = slices.Concat(complete[:i], complete[i+2:])
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 2, run(args, &stdout, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), "Usage:")
+		})
+	}
+}
+
+func TestTrendsCommandSendsItsFlagsAndPrintsTheAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/trends", r.URL.Path)
+		assert.Equal(t, url.Values{
+			"repository": {"https://github.com/org/repo"}, "hardware": {"bench-01"}, "name": {"suite-*"},
+			"since": {"2026-01-01T00:00:00Z"}, "until": {"2026-02-01T00:00:00Z"}, "commits": {"50"},
+		}, r.URL.Query())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"repository":"https://github.com/org/repo","hardware":"bench-01","older_commits":true,"commits":[],"series":[]}`))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"trends", "--server", srv.URL, "--repository", "https://github.com/org/repo", "--hardware", "bench-01",
+		"--name", "suite-*", "--since", "2026-01-01T00:00:00Z", "--until", "2026-02-01T00:00:00Z", "--commits", "50",
+	}, &stdout, &stderr)
+	require.Equal(t, 0, code, stderr.String())
+	assert.JSONEq(t, `{"repository":"https://github.com/org/repo","hardware":"bench-01","older_commits":true,"commits":[],"series":[]}`, stdout.String())
 }
 
 func TestHistoryExportCommandUsageErrorsExitTwo(t *testing.T) {

@@ -1256,6 +1256,75 @@ export interface SubmitRequest {
   validation?: SubmitRequestValidation;
 }
 
+export interface TrendCommit {
+  sha: string;
+  timestamp: string;
+  /** First line of the commit message. */
+  title: string;
+}
+
+export interface TrendPoint {
+  /** Index into commits. */
+  commit: number;
+  result_id: string;
+  /** Single value summary. Of several results for the commit, the middle one. */
+  value: number;
+}
+
+export type TrendSeriesContext = { [key: string]: unknown };
+
+export type TrendSeriesTags = { [key: string]: unknown };
+
+export type TrendStepStatus = typeof TrendStepStatus[keyof typeof TrendStepStatus];
+
+
+export const TrendStepStatus = {
+  regressed: 'regressed',
+  improved: 'improved',
+} as const;
+
+export interface TrendStep {
+  /** Level after the step. */
+  after: number;
+  /** Level before the step. */
+  before: number;
+  /** Positive means a higher value. */
+  change_percent: number;
+  /** Index into commits of the first result at the new level. */
+  commit: number;
+  /** Index into commits of the last result at the old level. Any commit after it, up to and including commit, can be the cause. */
+  previous_commit: number;
+  status: TrendStepStatus;
+}
+
+export interface TrendSeries {
+  context: TrendSeriesContext;
+  history_fingerprint: string;
+  /** @nullable */
+  less_is_better: boolean | null;
+  name: string;
+  /** One value per commit, oldest first. */
+  points: TrendPoint[];
+  /** Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response. */
+  steps: TrendStep[];
+  tags: TrendSeriesTags;
+  /** @nullable */
+  unit: string | null;
+}
+
+export interface Trends {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Commits with a result in any of the series, oldest first. */
+  commits: TrendCommit[];
+  hardware: string;
+  /** Older commits in the requested range were left out. */
+  older_commits: boolean;
+  repository: string;
+  /** Ordered by name, then by first commit. */
+  series: TrendSeries[];
+}
+
 /**
  * @nullable
  */
@@ -1449,6 +1518,34 @@ export const ListSeriesStatus = {
   stable: 'stable',
   insufficient: 'insufficient',
 } as const;
+
+export type GetTrendsParams = {
+  /**
+   * Repository URL.
+   * @minLength 1
+   */
+  repository: string;
+  /**
+   * Hardware name.
+   * @minLength 1
+   */
+  hardware: string;
+  /**
+   * Benchmark name. * stands for any text, as in suite-*.
+   * @minLength 1
+   */
+  name: string;
+  /** Only commits at or after this instant, RFC3339. */
+  since?: string;
+  /** Only commits at or before this instant, RFC3339. */
+  until?: string;
+  /**
+   * Keep this many of the newest commits.
+   * @minimum 1
+   * @maximum 1000
+   */
+  commits?: number;
+};
 
 export const getBenchDB = (axiosInstance: AxiosInstance = axios) => {
 /**
@@ -2429,6 +2526,31 @@ const getDeleteTokenUrl = (id: string,) => {
 }
 
 /**
+ * @summary Get the history of a group of benchmarks on one machine
+ */
+const getTrends = (
+    params: GetTrendsParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<Trends>> => {
+    return axiosInstance.get(
+      `/api/trends`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getGetTrendsUrl = (params: GetTrendsParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/trends`,
+    baseURL: '',
+    params,
+
+  });
+}
+
+/**
  * @summary Current session identity
  */
 const usersMe = (
@@ -2451,7 +2573,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2492,4 +2614,5 @@ export type StorageStatusResult = AxiosResponse<StorageStatus>
 export type ListTokensResult = AxiosResponse<ListTokensOutputBody>
 export type CreateTokenResult = AxiosResponse<CreateTokenOutputBody>
 export type DeleteTokenResult = AxiosResponse<void>
+export type GetTrendsResult = AxiosResponse<Trends>
 export type UsersMeResult = AxiosResponse<MeOutputBody>
