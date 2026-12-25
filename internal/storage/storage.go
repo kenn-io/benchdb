@@ -22,12 +22,12 @@ import (
 // to its own not-found error for the API layer.
 var ErrNotFound = errors.New("storage: entity not found")
 
-// ErrHistoryTooLarge marks a history read stopped at MaxHistoryBytes.
+// ErrHistoryTooLarge marks a history or report read stopped at MaxHistoryBytes.
 var ErrHistoryTooLarge = errors.New("storage: history is too large to load")
 
-// MaxHistoryBytes bounds the history one request holds in memory. History rows
-// carry every raw measurement, and neither the archive nor a submission limits
-// how many a series gathers.
+// MaxHistoryBytes bounds the stored results one history or report request holds
+// in memory. The rows carry every raw measurement, and neither the archive nor a
+// submission limits how many a series or run gathers.
 const MaxHistoryBytes = 512 << 20
 
 // ErrConflict marks a unique submission-key race that the service resolves by lookup.
@@ -671,6 +671,13 @@ func (r HistoryRow) Size() int {
 		len(r.ChangeAnnotations) + len(r.OptionalBenchmarkInfo) + len(r.CommitMessage)
 }
 
+// Size estimates the memory the row holds, for MaxHistoryBytes. Each
+// measurement is a pointer and the number it points to.
+func (r CIReportResultRow) Size() int {
+	return historyRowOverhead + 16*len(r.Data) + len(r.CaseTags) + len(r.ContextTags) + len(r.InfoTags) +
+		len(r.Error) + len(r.ChangeAnnotations) + len(r.OptionalBenchmarkInfo)
+}
+
 // CompareResultRow is the per-result input to the compare endpoint: SVS inputs,
 // the history fingerprint, the run id, and the timestamps used as the baseline
 // execution cutoff. CommitID/CommitTimestamp are nil for a result
@@ -686,6 +693,11 @@ type CompareResultRow struct {
 	Error                 []byte
 	CommitID              *string
 	CommitTimestamp       *time.Time
+}
+
+// Size estimates the memory the row holds, for MaxHistoryBytes.
+func (r CompareResultRow) Size() int {
+	return historyRowOverhead + 16*len(r.Data) + len(r.Error) + len(r.OptionalBenchmarkInfo)
 }
 
 // ListResultsParams is the filter + pagination input for the list endpoint. Nil

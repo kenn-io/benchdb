@@ -67,7 +67,7 @@ func TestReportHistoryLimitCoversEveryBaselineTime(t *testing.T) {
 	store := &limitsStore{history: []storage.HistoryRow{row}}
 	reporter := NewCIReporter(store)
 	reporter.historyBytes = row.Size()
-	load := reporter.batchedHistory(nil)
+	load := reporter.batchedHistory(nil, 0)
 	baseline := func(day int) storage.CompareResultRow {
 		return storage.CompareResultRow{CommitTimestamp: new(time.Date(2024, 1, day, 0, 0, 0, 0, time.UTC))}
 	}
@@ -80,6 +80,15 @@ func TestReportHistoryLimitCoversEveryBaselineTime(t *testing.T) {
 	var invalid *ValidationError
 	require.ErrorAs(t, err, &invalid)
 	assert.Contains(t, invalid.Message, "too large")
+
+	_, err = reporter.batchedHistory(nil, 1)(t.Context(), "fp", baseline(1))
+	require.ErrorAs(t, err, &invalid, "the report's own results count toward the limit")
+}
+
+func TestOversizedReportResultsAreTheClientsToFix(t *testing.T) {
+	err := reportReadError("select", fmt.Errorf("read: %w", storage.ErrHistoryTooLarge))
+	var invalid *ValidationError
+	require.ErrorAs(t, err, &invalid)
 }
 
 func TestOversizedHistoryIsTheClientsToFix(t *testing.T) {

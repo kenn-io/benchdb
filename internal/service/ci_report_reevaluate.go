@@ -53,7 +53,7 @@ func (r *CIReporter) reevaluate(ctx context.Context, report *CIReport, resultIDs
 		comp.Analysis, comp.Reason, comp.HistoryPoints = nil, nil, nil
 		comp.HistoryRequired = 0
 	}
-	history := r.batchedHistory(pending)
+	history := r.batchedHistory(pending, heldBytes(rows))
 	for _, item := range pending {
 		if err := r.analyzeComparison(ctx, &report.Comparisons[item.index], item, report.Threshold, report.ThresholdZ, history); err != nil {
 			return err

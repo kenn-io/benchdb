@@ -147,14 +147,14 @@ JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
 JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
 LEFT JOIN "commit" c ON c.id=br.commit_id
 ORDER BY br.side_order,br.run_id,br.history_fingerprint,br."timestamp",br.id`,
-		[]any{ids, commits, baselineIDs, baselineCommits}, func(row rowScanner) (out storage.CIReportResultRow, err error) {
+		[]any{ids, commits, baselineIDs, baselineCommits}, withinBytes(s.historyBytes, func(row rowScanner) (out storage.CIReportResultRow, err error) {
 			err = row.Scan(&out.ResultID, &out.RunID, &out.ResultTimestamp, &out.HistoryFingerprint,
 				&out.CaseName, &out.CaseTags, &out.ContextTags, &out.InfoTags, &out.HardwareID, &out.HardwareType,
 				&out.HardwareName, &out.HardwareHash, &out.CommitID, &out.CommitSha, &out.CommitRepository,
 				&out.CommitParent, &out.CommitForkPointSha, &out.CommitTimestamp, &out.Unit,
 				nullableFloats{&out.Data}, &out.Error, &out.ChangeAnnotations, &out.OptionalBenchmarkInfo)
 			return
-		})
+		}))
 }
 
 // SelectRepositoryVerdictRuns discovers the repository's archived runs since

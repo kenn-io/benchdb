@@ -20,16 +20,17 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		}), "/base", 1, time.Minute)
-		get := func(path string) <-chan *httptest.ResponseRecorder {
+		request := func(method, path string) <-chan *httptest.ResponseRecorder {
 			done := make(chan *httptest.ResponseRecorder, 1)
 			go func() {
 				rec := httptest.NewRecorder()
-				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, nil))
 				done <- rec
 			}()
 			synctest.Wait()
 			return done
 		}
+		get := func(path string) <-chan *httptest.ResponseRecorder { return request(http.MethodGet, path) }
 
 		first := get("/base/api/ci/report?block")
 		assert.Equal(t, http.StatusNoContent, (<-get("/base/api/ping")).Code, "other requests are not limited")
@@ -38,6 +39,9 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, refused.Code)
 		assert.Equal(t, "30", refused.Header().Get("Retry-After"))
 		assert.Contains(t, refused.Body.String(), "too many large reads")
+
+		assert.Equal(t, http.StatusServiceUnavailable, (<-request(http.MethodHead, "/base/api/history/some-result")).Code,
+			"HEAD runs the same read as GET")
 
 		waiting := get("/base/api/benchmarks/some-benchmark")
 		close(release)

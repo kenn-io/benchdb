@@ -259,6 +259,11 @@ func TestCIReportIgnoresErroredBaselinesAcrossArchive(t *testing.T) {
 			gotRows, err := store.SelectCIReportRows(ctx, contKeys, baseKeys)
 			require.NoError(t, err)
 			assert.Equal(t, wantRows, gotRows)
+
+			limited := NewStore(pg, e)
+			limited.historyBytes = gotRows[0].Size()
+			_, err = limited.SelectCIReportRows(ctx, contKeys, baseKeys)
+			assert.ErrorIs(t, err, storage.ErrHistoryTooLarge)
 		})
 	}
 }

@@ -19,9 +19,10 @@ const (
 	heavyWriteTimeout = 2 * time.Minute
 )
 
-// isHeavyRead matches the reads that load whole histories or reports.
+// isHeavyRead matches the reads that load whole histories or reports. The mux
+// sends HEAD to the GET handler, which does the same work.
 func isHeavyRead(r *http.Request, basePath string) bool {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
 	path := strings.TrimPrefix(r.URL.Path, basePath)
