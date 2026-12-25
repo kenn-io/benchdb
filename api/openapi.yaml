@@ -2629,7 +2629,7 @@ components:
             $ref: "#/components/schemas/TrendPoint"
           type: array
         steps:
-          description: Changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
+          description: Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
           items:
             $ref: "#/components/schemas/TrendStep"
           type: array

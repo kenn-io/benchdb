@@ -960,6 +960,25 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 	return historyAsOfRowsFromRows(rows), nil
 }
 
+// SelectTrendRows returns the fingerprints' members at their newest commits.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
+	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
+		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until, Commits: int64(p.Commits),
+	})
+	if err != nil {
+		return storage.TrendRows{}, err
+	}
+	out := storage.TrendRows{Rows: make([]storage.HistoryRow, len(rows))}
+	for i, r := range rows {
+		out.OlderCommits = r.OlderCommits
+		out.Rows[i] = storage.HistoryRow{
+			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+		}
+	}
+	return out, nil
+}
+
 // GetResultForCompare returns one result's compare fields, or storage.ErrNotFound
 // when no result has that id.
 func (s *Store) GetResultForCompare(ctx context.Context, id string) (storage.CompareResultRow, error) {

@@ -43,8 +43,18 @@ func TestStepsIgnoresWhatDoesNotLast(t *testing.T) {
 			fast[i] *= 1.04
 		}
 	}
+	drift := func(perResult float64, count int) []float64 {
+		out := make([]float64, count)
+		for i := range out {
+			out[i] = math.Exp(perResult * float64(i))
+		}
+		return out
+	}
 	for name, values := range map[string][]float64{
 		"a level without change":       wobble(1, 40),
+		"a short smooth drift":         drift(0.01, 16),
+		"a long smooth drift":          drift(0.005, 100),
+		"a steep smooth drift":         drift(-0.05, 40),
 		"one or two slow runs":         slowRuns,
 		"a change too new to know":     slices.Concat(wobble(1, 30), wobble(1.5, MinStepLength-1)),
 		"a change below the threshold": slices.Concat(wobble(1, 20), wobble(1.02, 20)),
@@ -71,6 +81,20 @@ func TestStepsSpansResultsBetweenTwoLevels(t *testing.T) {
 	assert.InEpsilon(t, 1.5, steps[0].After, 0.005)
 
 	assert.Empty(t, Steps(slices.Concat(wobble(1, 20), wobble(1.5, 3), wobble(1, 20))), "back at the old level")
+}
+
+func TestStepsFindsAnAbruptChangeWithinADrift(t *testing.T) {
+	t.Parallel()
+	values := make([]float64, 40)
+	for i := range values {
+		values[i] = math.Exp(0.002 * float64(i))
+		if i >= 20 {
+			values[i] *= 1.2
+		}
+	}
+	steps := Steps(values)
+	require.Len(t, steps, 1)
+	assert.Equal(t, 20, steps[0].Index)
 }
 
 func TestStepsPutsATieOnTheEarlierResult(t *testing.T) {

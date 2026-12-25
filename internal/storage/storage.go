@@ -72,6 +72,10 @@ type Store interface {
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
 	// fingerprint up to asOf, ordered by fingerprint and then commit time.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
+	// SelectTrendRows returns the requested fingerprints' history members at
+	// their newest commits, ordered by fingerprint and then commit time. Rows
+	// carry only the measurements and the commit.
+	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
 	GetResultForCompare(ctx context.Context, id string) (CompareResultRow, error)
 	SelectResultsForCompare(ctx context.Context, ids []string) ([]CompareResultRow, error)
 	SelectBenchmarkResults(ctx context.Context, p ListResultsParams) ([]ResultListRow, error)
@@ -770,6 +774,22 @@ type SeriesMembersParams struct {
 	// Through keeps members ordered at or before this result, before the tail
 	// limit applies, so an older page row is scored against its own history.
 	Through *SeriesMemberBound
+}
+
+// TrendRowsParams selects history members on one shared commit axis: the newest
+// Commits commits, within the time bounds, at which any fingerprint has a member.
+type TrendRowsParams struct {
+	Fingerprints []string
+	Since        *time.Time
+	Until        *time.Time
+	Commits      int
+}
+
+// TrendRows is the answer to TrendRowsParams. OlderCommits reports that the time
+// bounds hold more commits.
+type TrendRows struct {
+	Rows         []HistoryRow
+	OlderCommits bool
 }
 
 // SeriesBoundaryQuery asks for the boundary in force just before Before in

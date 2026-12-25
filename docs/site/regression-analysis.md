@@ -121,9 +121,10 @@ where did a benchmark change over its history, and did the change last?
 They fit each series with constant levels and report a step where one level
 ends and the next begins. A step
 
-- is at least 3% of the level before it, and
+- is at least 3% of the level before it,
 - lasts for at least four commits, so a slow run or two are not a step. A new
-  change therefore shows only after its fourth commit.
+  change therefore shows only after its fourth commit, and
+- happens abruptly: most of the change lies between the results next to it.
 
 A step names two commits. The change came after `previous_commit`, the last
 result at the old level, and no later than `commit`, the first result at the new
@@ -134,7 +135,8 @@ counts, or the better of the two in the middle. Steps are computed from the
 commits in the response, so a different range can move a step near its edge.
 
 Series of the same benchmark with different contexts or hardware stay apart, and
-no step spans two of them. A slow drift made of smaller changes is not a step.
+no step spans two of them. A smooth drift is not a step, however far it goes. In
+a noisy series, a part of a drift can still look like one.
 
 ## Comparison verdicts
 
