@@ -2002,7 +2002,7 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 			RunReason:     &runReason,
 			Comparisons: []benchdb.CIReportComparison{{
 				Status:   benchdb.CIReportComparisonStatusRegressed,
-				Name:     "bench`name | [click](https://evil.example)\n## Fake",
+				Name:     "bench`name \\| [click](https://evil.example)\n## Fake",
 				Tags:     map[string]any{"name": "ignored", "k`1": "v](https://evil.example) @team\n## Fake"},
 				Unit:     &unit,
 				Hardware: benchdb.Hardware{Name: "box`1 [click](https://evil.example)\n## Fake"},
@@ -2022,7 +2022,7 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 	assert.NotContains(t, comment, "[Approve](https://evil.example)")
 	assert.NotContains(t, comment, "@org/team")
 	assert.Contains(t, comment, "``box`1 [click](https://evil.example) ## Fake``")
-	assert.Contains(t, comment, "``bench`name | [click](https://evil.example) ## Fake``")
+	assert.Contains(t, comment, "``bench`name \\| [click](https://evil.example) ## Fake``")
 	assert.Contains(t, comment, "``k`1=v](https://evil.example) @team ## Fake``")
 
 	details := githubCheckDetails(report)
@@ -2037,8 +2037,13 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 	assert.NotContains(t, markdown, "\n| fake | row |")
 	assert.Contains(t, markdown, "### `run-1 ## Injected`")
 	assert.Contains(t, markdown, "Baseline run: ``base`run ## Forged``")
-	assert.Contains(t, markdown, "``bench`name \\| [click](https://evil.example) ## Fake``")
-	assert.Contains(t, markdown, "`ms \\| [evil](https://evil.example) \\| fake \\| row \\|`")
+	assert.Contains(t, markdown, "``bench`name \\``&#124;` [click](https://evil.example) ## Fake`")
+	assert.Contains(t, markdown, "`ms `&#124;`  [evil](https://evil.example)  `&#124;`  fake  `&#124;`  row  `&#124;")
+	for line := range strings.Lines(markdown) {
+		if strings.HasPrefix(line, "| regressed |") {
+			assert.Equal(t, 6, strings.Count(line, "|"), "table row must keep exactly 5 columns: %s", line)
+		}
+	}
 }
 
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {

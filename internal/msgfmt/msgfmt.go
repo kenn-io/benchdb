@@ -83,10 +83,26 @@ func MarkdownCodeSpan(value string) string {
 }
 
 // MarkdownTableCodeSpan renders value as a single-line code span safe inside a
-// GitHub Flavored Markdown table cell, escaping pipe characters so they cannot
-// split table columns.
+// GitHub Flavored Markdown table cell. When value contains pipe characters, it
+// splits around them and joins the code-span segments with the HTML character
+// reference &#124; so no literal pipe appears in the cell (avoiding GFM parser
+// disagreements when backslashes precede a pipe).
 func MarkdownTableCodeSpan(value string) string {
-	return strings.ReplaceAll(MarkdownCodeSpan(value), "|", `\|`)
+	clean := SingleLine(value)
+	if !strings.ContainsRune(clean, '|') {
+		return MarkdownCodeSpan(clean)
+	}
+	parts := strings.Split(clean, "|")
+	var b strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteString("&#124;")
+		}
+		if part != "" {
+			b.WriteString(MarkdownCodeSpan(part))
+		}
+	}
+	return b.String()
 }
 
 // MarkdownText renders value as literal single-line GitHub Flavored Markdown

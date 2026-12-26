@@ -1,6 +1,7 @@
 package msgfmt
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,8 +36,24 @@ func TestMarkdownCodeSpanFencesBackticksAndSanitizesNewlines(t *testing.T) {
 }
 
 func TestMarkdownTableCodeSpanEscapesPipes(t *testing.T) {
-	assert.Equal(t, "`a\\|b`", MarkdownTableCodeSpan("a|b"))
-	assert.Equal(t, "``a`\\|b next``", MarkdownTableCodeSpan("a`|b\nnext"))
+	assert.Equal(t, "`plain`", MarkdownTableCodeSpan("plain"))
+	assert.Equal(t, "`a`&#124;`b`", MarkdownTableCodeSpan("a|b"))
+	assert.Equal(t, "`` a` ``&#124;`b next`", MarkdownTableCodeSpan("a`|b\nnext"))
+	assert.Equal(t, "&#124;`lead`", MarkdownTableCodeSpan("|lead"))
+	assert.Equal(t, "`trail`&#124;", MarkdownTableCodeSpan("trail|"))
+	assert.Equal(t, "`a`&#124;&#124;`b`", MarkdownTableCodeSpan("a||b"))
+
+	for _, name := range []string{
+		`a\|[click](https://evil.example)`,
+		`a\\|[click](https://evil.example)`,
+		`a\\\|[click](https://evil.example)`,
+		"a`|b|c",
+	} {
+		cell := MarkdownTableCodeSpan(name)
+		assert.NotContains(t, cell, "|", "cell for %q must contain no raw pipe", name)
+		row := "| regressed | " + cell + " | `-` | 1 | 2 |"
+		assert.Equal(t, 6, strings.Count(row, "|"), "rendered table row must keep 5 columns for %q: %s", name, row)
+	}
 }
 
 func TestMarkdownTextNeutralizesLinksMentionsHTMLAndAutolinks(t *testing.T) {
