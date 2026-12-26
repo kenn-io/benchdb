@@ -807,11 +807,13 @@ type TrendSeriesRow struct {
 
 // TrendRowsParams selects history members on one shared commit axis: the newest
 // Commits commits, within the time bounds, at which any fingerprint has a member.
+// Of the fingerprints with a member there, only the first Series are read.
 type TrendRowsParams struct {
 	Fingerprints []string
 	Since        *time.Time
 	Until        *time.Time
 	Commits      int
+	Series       int
 }
 
 // TrendRows is the answer to TrendRowsParams. OlderCommits reports that the time

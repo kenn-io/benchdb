@@ -143,13 +143,16 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 			})
 		}},
 		{"trends", func(st storage.Store) (any, error) {
-			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Until: &asOf, Commits: 1000})
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Until: &asOf, Commits: 1000, Series: 10})
 		}},
 		{"trends-newest-commits", func(st storage.Store) (any, error) {
-			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint, "old-repository-fingerprint"}, Commits: 2})
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint, "old-repository-fingerprint"}, Commits: 2, Series: 10})
+		}},
+		{"trends-first-series", func(st storage.Store) (any, error) {
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{"old-repository-fingerprint", summary.Fingerprint}, Commits: 1000, Series: 1})
 		}},
 		{"trends-since", func(st storage.Store) (any, error) {
-			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Since: &seriesCursor, Commits: 1000})
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Since: &seriesCursor, Commits: 1000, Series: 10})
 		}},
 		{"benchmark-history", func(st storage.Store) (any, error) { return st.SelectHistoryForBenchmark(ctx, benchmarkID) }},
 		{"series-members", func(st storage.Store) (any, error) {

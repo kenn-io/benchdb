@@ -18,12 +18,9 @@ import (
 const (
 	trendCommitsDefault = 500
 	trendCommitsMax     = 1000
-	// maxTrendSeries bounds one request. Comparable suites have a few dozen
-	// benchmarks, each with a few series.
-	maxTrendSeries = 500
 )
 
-// ErrTooManySeries reports a trend request whose names match too many series.
+// ErrTooManySeries reports a trend request with too many series in its answer.
 var ErrTooManySeries = errors.New("too many series match")
 
 // TrendQuery selects the benchmarks of one repository on one machine. A name may
@@ -108,14 +105,20 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 	}
 	history, err := r.store.SelectTrendRows(ctx, storage.TrendRowsParams{
 		Fingerprints: fingerprints, Since: q.Since, Until: q.Until, Commits: commits,
+		Series: r.trendSeriesLimit + 1, // one more shows that there are too many
 	})
 	if err != nil {
 		return nil, fmt.Errorf("select trend rows: %w", err)
 	}
+	// A long history has many retired series, so only those with a result at the
+	// chosen commits count.
+	byFingerprint := groupMembersByFingerprint(history.Rows)
+	if len(byFingerprint) > r.trendSeriesLimit {
+		return nil, fmt.Errorf("%w: more than %d; use a longer name, a later start, or fewer commits", ErrTooManySeries, r.trendSeriesLimit)
+	}
 	out.OlderCommits = history.OlderCommits
 	var position map[string]int
 	out.Commits, position = trendCommits(history.Rows)
-	byFingerprint := groupMembersByFingerprint(history.Rows)
 	for _, row := range listed {
 		series, err := trendSeriesFromRows(row, byFingerprint[row.HistoryFingerprint], position)
 		if err != nil {
@@ -148,11 +151,7 @@ func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.Trend
 	if err != nil {
 		return nil, fmt.Errorf("list trend series: %w", err)
 	}
-	series = slices.DeleteFunc(series, func(row storage.TrendSeriesRow) bool { return !name.MatchString(row.CaseName) })
-	if len(series) > maxTrendSeries {
-		return nil, fmt.Errorf("%w: more than %d; use a longer name or a later start", ErrTooManySeries, maxTrendSeries)
-	}
-	return series, nil
+	return slices.DeleteFunc(series, func(row storage.TrendSeriesRow) bool { return !name.MatchString(row.CaseName) }), nil
 }
 
 // trendCommits returns the commits of the rows, oldest first, and their indexes.

@@ -977,7 +977,8 @@ func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesPara
 // SelectTrendRows returns the fingerprints' members at their newest commits.
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
 	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
-		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until, Commits: int64(p.Commits),
+		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
+		Commits: int64(p.Commits), Series: int64(p.Series),
 	})
 	if err != nil {
 		return storage.TrendRows{}, err
