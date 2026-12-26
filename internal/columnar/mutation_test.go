@@ -81,7 +81,7 @@ func TestArchivedResultMutationsAndFinalization(t *testing.T) {
 	assert.Equal(t, id, replay.ID)
 	_, err = store.InsertBenchmarkResult(ctx, p)
 	require.ErrorIs(t, err, storage.ErrConflict)
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"exclude_from_history":true}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }))
 	result, err := store.GetBenchmarkResultByID(ctx, id)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"exclude_from_history":true}`, string(result.ChangeAnnotations))
