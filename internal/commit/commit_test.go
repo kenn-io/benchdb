@@ -36,6 +36,26 @@ func TestLocalProviderSynthesizesDefaultBranchCommit(t *testing.T) {
 	assert.Empty(t, info.AuthorName, "expected empty author")
 }
 
+func TestLocalProviderKeepsBranchAndPullRequestCommitsOffTheDefaultBranch(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, req := range map[string]commit.Request{
+		"branch":       {Commit: "abc123", Repository: "https://github.com/org/repo", ResultTimestamp: ts, Branch: "org:feature"},
+		"pull request": {Commit: "abc123", Repository: "https://github.com/org/repo", ResultTimestamp: ts, PRNumber: new(12)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			info, err := commit.LocalProvider{}.Resolve(t.Context(), req)
+			require.NoError(t, err)
+			assert.Nil(t, info.ForkPointSha, "without a fork point the commit stays out of history")
+			require.NotNil(t, info.Timestamp)
+			assert.True(t, info.Timestamp.Equal(ts))
+			if req.Branch != "" {
+				require.NotNil(t, info.Branch)
+				assert.Equal(t, req.Branch, *info.Branch)
+			}
+		})
+	}
+}
+
 func TestLocalProviderStripsTrailingSlash(t *testing.T) {
 	info, err := commit.LocalProvider{}.Resolve(t.Context(), commit.Request{
 		Commit:          "x",

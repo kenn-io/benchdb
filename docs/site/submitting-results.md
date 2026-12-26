@@ -77,6 +77,21 @@ These fields make results easier to compare and audit:
 `benchdb ci report --repository ... --commit ...` finds runs through
 `github.repository` and `github.commit`, so set both for CI reporting.
 
+### Which results count as the default branch
+
+Only results for commits on the default branch enter a benchmark's history.
+
+- **With GitHub credentials**, the server asks GitHub where the commit belongs.
+- **Without them**, it goes by your fields. A result that sets `github.branch` or
+  `github.pr_number` is not on the default branch, whatever the branch is
+  called. A CI job that sends `github.branch` on every run, `main` included,
+  gets no history for `main`. Leave both fields out for default-branch runs.
+
+The first result for a commit decides this for good. If you benchmark a commit on
+a branch and then fast-forward `main` to it, results for that commit never enter
+the history of `main`, and `benchdb admin repair-commits` does not change that.
+Squash and rebase merges create new commits, so they are not affected.
+
 ## Submitting many results
 
 One file per result works well:
