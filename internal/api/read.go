@@ -91,6 +91,13 @@ func (h *ReadHandler) Register(api huma.API) {
 	}, h.getSeries)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "get-trends",
+		Summary:     "Get the history of a group of benchmarks on one machine",
+		Method:      http.MethodGet,
+		Path:        "/api/trends",
+	}, h.getTrends)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "list-benchmarks",
 		Summary:     "List logical benchmarks across the fleet",
 		Method:      http.MethodGet,
@@ -173,7 +180,7 @@ func mapReadError(err error) error {
 	if tooLarge := tooLargeError(err); tooLarge != nil {
 		return tooLarge
 	}
-	if errors.Is(err, service.ErrNotComparable) {
+	if errors.Is(err, service.ErrNotComparable) || errors.Is(err, service.ErrTooManySeries) {
 		return huma.Error422UnprocessableEntity(err.Error())
 	}
 	var pgErr *pgconn.PgError

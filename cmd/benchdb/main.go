@@ -4,6 +4,7 @@
 //	benchdb results get <id> --server URL
 //	benchdb compare <baseline-id> <contender-id> --server URL [--threshold N] [--threshold-z N]
 //	benchdb series list --server URL [--q TEXT] [--hardware NAME] [--repository URL] [--fingerprint FP] [--active-since RFC3339] [--active-until RFC3339] [--cursor CURSOR] [--page-size N]
+//	benchdb trends --server URL --repository URL --hardware NAME --name PATTERN [--since RFC3339] [--until RFC3339] [--commits N]
 //	benchdb history export <result-id> --server URL [--token TOKEN] [--output PATH]
 //	benchdb ci report --server URL [--repository URL --commit SHA] [--run-ids ID[,ID...]] [--baseline-run-ids ID[,ID...]] [--github-check] [--github-pr-comment]
 //	benchdb openapi [--downgrade]
@@ -140,6 +141,7 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		resultsCommand(stdout),
 		compareCommand(stdout),
 		seriesCommand(stdout),
+		trendsCommand(stdout),
 		historyCommand(stdout),
 		ciCommand(stdout),
 		openAPICommand(stdout),

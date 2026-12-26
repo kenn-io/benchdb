@@ -325,3 +325,160 @@ func (q *Queries) SelectHistoryForFingerprintsAsOf(ctx context.Context, arg Sele
 	}
 	return items, nil
 }
+
+const selectTrendRows = `-- name: SelectTrendRows :many
+WITH members AS (
+  SELECT br.id, c.sha, c.message, c."timestamp" AS commit_timestamp
+  FROM benchmark_result_local br
+  JOIN LATERAL (
+    SELECT dc.sha, split_part(dc.message, E'\n', 1) AS message, dc."timestamp"
+    FROM commit dc
+    WHERE dc.id = br.commit_id
+      AND dc.sha = dc.fork_point_sha
+      AND dc."timestamp" IS NOT NULL
+      AND ($2::timestamp IS NULL OR dc."timestamp" >= $2)
+      AND ($3::timestamp IS NULL OR dc."timestamp" <= $3)
+    OFFSET 0
+  ) c ON true
+  WHERE br.history_fingerprint = ANY($4::text[])
+    AND br.error IS NULL
+    AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+), ranked AS (
+  SELECT id, sha, message, commit_timestamp,
+    dense_rank() OVER (ORDER BY commit_timestamp DESC, sha COLLATE "C" DESC) AS newest
+  FROM members
+)
+SELECT
+  br.id,
+  br.history_fingerprint,
+  br.unit,
+  br.data,
+  r.sha AS commit_sha,
+  r.message AS commit_message,
+  r.commit_timestamp,
+  EXISTS (SELECT 1 FROM ranked o WHERE o.newest > $1::bigint) AS older_commits
+FROM ranked r
+JOIN benchmark_result_local br ON br.id = r.id
+WHERE r.newest <= $1::bigint
+ORDER BY br.history_fingerprint, r.commit_timestamp, br.id
+`
+
+type SelectTrendRowsParams struct {
+	Commits             int64
+	Since               *time.Time
+	Until               *time.Time
+	HistoryFingerprints []string
+}
+
+type SelectTrendRowsRow struct {
+	ID                 string
+	HistoryFingerprint string
+	Unit               *string
+	Data               []*float64
+	CommitSha          string
+	CommitMessage      string
+	CommitTimestamp    *time.Time
+	OlderCommits       bool
+}
+
+// The history members of the requested fingerprints at their newest commits,
+// for one shared commit axis. Membership matches SelectHistoryForFingerprintsAsOf.
+// The commits are ranked on ids alone, so measurements are read only for the
+// commits that stay. older_commits tells whether the range has more commits.
+func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams) ([]SelectTrendRowsRow, error) {
+	rows, err := q.db.Query(ctx, selectTrendRows,
+		arg.Commits,
+		arg.Since,
+		arg.Until,
+		arg.HistoryFingerprints,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectTrendRowsRow{}
+	for rows.Next() {
+		var i SelectTrendRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.HistoryFingerprint,
+			&i.Unit,
+			&i.Data,
+			&i.CommitSha,
+			&i.CommitMessage,
+			&i.CommitTimestamp,
+			&i.OlderCommits,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectTrendSeries = `-- name: SelectTrendSeries :many
+SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+FROM benchmark_result_local br
+JOIN hardware hw ON hw.id = br.hardware_id
+JOIN "case" cs ON cs.id = br.case_id
+JOIN context ctx ON ctx.id = br.context_id
+JOIN commit c ON c.id = br.commit_id
+WHERE br.commit_repo_url = $1
+  AND hw.name = $2
+  AND br.error IS NULL
+  AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+  AND c.sha = c.fork_point_sha
+  AND c."timestamp" IS NOT NULL
+  AND ($3::timestamp IS NULL OR c."timestamp" >= $3)
+  AND ($4::timestamp IS NULL OR c."timestamp" <= $4)
+ORDER BY br.history_fingerprint
+`
+
+type SelectTrendSeriesParams struct {
+	Repository string
+	Hardware   string
+	Since      *time.Time
+	Until      *time.Time
+}
+
+type SelectTrendSeriesRow struct {
+	HistoryFingerprint string
+	CaseName           string
+	CaseTags           []byte
+	ContextTags        []byte
+}
+
+// The series with a history member on the machine within the time bounds. It
+// reads no measurements.
+func (q *Queries) SelectTrendSeries(ctx context.Context, arg SelectTrendSeriesParams) ([]SelectTrendSeriesRow, error) {
+	rows, err := q.db.Query(ctx, selectTrendSeries,
+		arg.Repository,
+		arg.Hardware,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectTrendSeriesRow{}
+	for rows.Next() {
+		var i SelectTrendSeriesRow
+		if err := rows.Scan(
+			&i.HistoryFingerprint,
+			&i.CaseName,
+			&i.CaseTags,
+			&i.ContextTags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

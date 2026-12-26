@@ -35,7 +35,7 @@ func isHeavyRead(r *http.Request, basePath string) bool {
 		return false
 	}
 	path := strings.TrimPrefix(r.URL.Path, basePath)
-	if path == "/api/ci/report" || path == "/api/history" || path == "/api/series" || path == "/api/compare/benchmark-results" {
+	if path == "/api/ci/report" || path == "/api/history" || path == "/api/series" || path == "/api/trends" || path == "/api/compare/benchmark-results" {
 		return true
 	}
 	for _, prefix := range []string{"/api/ci/reports/", "/api/history/", "/api/benchmarks/"} {

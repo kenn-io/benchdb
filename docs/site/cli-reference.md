@@ -47,7 +47,7 @@ macOS it is `~/Library/Application Support/benchdb/credentials.json`. It maps ea
 `--server` value to a token, so the server URL must match the one used at login.
 The CLI writes the file with mode `0600`.
 
-`results get`, `compare`, and `series list` do not send a token.
+`results get`, `compare`, `series list`, and `trends` do not send a token.
 
 ### Database access
 
@@ -144,6 +144,29 @@ benchdb series list --server URL
 | `--active-until` | none | Latest commit at or before this RFC3339 instant. |
 | `--cursor` | none | Pagination cursor from the previous page's `next_page_cursor`. |
 | `--page-size` | server default, `100` | Page size. The server caps it at 1000. |
+
+### `benchdb trends`
+
+Show how a group of benchmarks changed on one machine, as JSON:
+
+```bash
+benchdb trends --server URL --repository https://github.com/org/repo \
+  --hardware bench-01 --name 'suite-*'
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. |
+| `--repository` | none, required | Repository URL. |
+| `--hardware` | none, required | Hardware name. |
+| `--name` | none, required | Benchmark name. `*` stands for any text. |
+| `--since` | none | Only commits at or after this RFC3339 instant. |
+| `--until` | none | Only commits at or before this RFC3339 instant. |
+| `--commits` | server default, `500` | Keep this many of the newest commits, at most 1000. |
+
+Each series lists its `steps`: the lasting changes, with their size and the
+commits that can be the cause. See
+[Lasting changes](regression-analysis.md#lasting-changes).
 
 ### `benchdb history export`
 

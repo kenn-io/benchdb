@@ -1717,6 +1717,50 @@ func (o *DeleteTokenRequestOptions) GetHeader() (map[string]string, error) {
 	return runtime.AsMap[string](o.Header)
 }
 
+// GetTrendsRequestOptions is the options needed to make a request to GetTrends.
+type GetTrendsRequestOptions struct {
+	Query *GetTrendsQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetTrendsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetTrendsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetTrendsRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetTrendsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetTrendsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // Client is the client for the API implementing the ClientInterface interface.
 type Client struct {
 	apiClient runtime.APIClient
@@ -1779,6 +1823,7 @@ type ClientInterface interface {
 	ListTokensWithResponse(ctx context.Context, options *ListTokensRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListTokensResp, error)
 	CreateTokenWithResponse(ctx context.Context, options *CreateTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateTokenResp, error)
 	DeleteTokenWithResponse(ctx context.Context, options *DeleteTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteTokenResp, error)
+	GetTrendsWithResponse(ctx context.Context, options *GetTrendsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrendsResp, error)
 	UsersMeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*UsersMeResp, error)
 }
 
@@ -4197,6 +4242,67 @@ func (c *Client) DeleteTokenWithResponse(ctx context.Context, options *DeleteTok
 	}
 }
 
+// GetTrends Get the history of a group of benchmarks on one machine
+func (c *Client) GetTrendsWithResponse(ctx context.Context, options *GetTrendsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrendsResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/trends",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/trends")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetTrendsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetTrendsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTrendsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetTrendsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTrendsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // UsersMe Current session identity
 func (c *Client) UsersMeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*UsersMeResp, error) {
 	var err error
@@ -4468,6 +4574,23 @@ func (s StorageStatusBackend) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid StorageStatusBackend value, got: %v", s))
+	}
+}
+
+type TrendStepStatus string
+
+const (
+	TrendStepStatusImproved  TrendStepStatus = "improved"
+	TrendStepStatusRegressed TrendStepStatus = "regressed"
+)
+
+// Validate checks if the TrendStepStatus value is valid
+func (t TrendStepStatus) Validate() error {
+	switch t {
+	case TrendStepStatusImproved, TrendStepStatusRegressed:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid TrendStepStatus value, got: %v", t))
 	}
 }
 
@@ -5030,6 +5153,30 @@ func (l ListSeriesQuery) Validate() error {
 	return errors
 }
 
+type GetTrendsQuery struct {
+	// Repository Repository URL.
+	Repository string `json:"repository" validate:"required,min=1"`
+
+	// Hardware Hardware name.
+	Hardware string `json:"hardware" validate:"required,min=1"`
+
+	// Name Benchmark name. * stands for any text, as in suite-*.
+	Name string `json:"name" validate:"required,min=1"`
+
+	// Since Only commits at or after this instant, RFC3339.
+	Since *string `json:"since,omitempty"`
+
+	// Until Only commits at or before this instant, RFC3339.
+	Until *string `json:"until,omitempty"`
+
+	// Commits Keep this many of the newest commits.
+	Commits *int64 `json:"commits,omitempty" validate:"omitempty,gte=1,lte=1000"`
+}
+
+func (g GetTrendsQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type ListAlertRulesResponse = ListAlertRulesOutputBody
 
 type ListAlertRulesErrorResponse = ErrorModel
@@ -5181,6 +5328,10 @@ type CreateTokenResponse = CreateTokenOutputBody
 type CreateTokenErrorResponse = ErrorModel
 
 type DeleteTokenErrorResponse = ErrorModel
+
+type GetTrendsResponse = Trends
+
+type GetTrendsErrorResponse = ErrorModel
 
 type UsersMeResponse = MeOutputBody
 
@@ -5530,6 +5681,14 @@ type DeleteTokenResp struct {
 	Body                              []byte
 	StatusCode                        int
 	ApplicationProblemPlusJSONDefault *DeleteTokenErrorResponse
+}
+
+type GetTrendsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *GetTrendsResponse
+	ApplicationProblemPlusJSONDefault *GetTrendsErrorResponse
 }
 
 type UsersMeResp struct {
@@ -7674,6 +7833,166 @@ type TokenView struct {
 
 func (t TokenView) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TrendCommit struct {
+	Sha       string    `json:"sha" validate:"required"`
+	Timestamp time.Time `json:"timestamp" validate:"required"`
+
+	// Title First line of the commit message.
+	Title string `json:"title" validate:"required"`
+}
+
+func (t TrendCommit) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TrendPoint struct {
+	// Commit Index into commits.
+	Commit   int64  `json:"commit"`
+	ResultID string `json:"result_id" validate:"required"`
+
+	// Value Single value summary. Of several results for the commit, the middle one.
+	Value float64 `json:"value"`
+}
+
+func (t TrendPoint) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TrendSeries struct {
+	Context            map[string]any `json:"context"`
+	HistoryFingerprint string         `json:"history_fingerprint" validate:"required"`
+	LessIsBetter       *bool          `json:"less_is_better"`
+	Name               string         `json:"name" validate:"required"`
+
+	// Points One value per commit, oldest first.
+	Points []TrendPoint `json:"points" validate:"required"`
+
+	// Steps Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response.
+	Steps []TrendStep    `json:"steps" validate:"required"`
+	Tags  map[string]any `json:"tags"`
+	Unit  *string        `json:"unit" validate:"required"`
+}
+
+func (t TrendSeries) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.HistoryFingerprint, "required"); err != nil {
+		errors = errors.Append("HistoryFingerprint", err)
+	}
+	if err := typesValidator.Var(t.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(t.Points, "required"); err != nil {
+		errors = errors.Append("Points", err)
+	}
+	for i, item := range t.Points {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Points[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Steps, "required"); err != nil {
+		errors = errors.Append("Steps", err)
+	}
+	for i, item := range t.Steps {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Steps[%d]", i), err)
+			}
+		}
+	}
+	if t.Unit != nil {
+		if err := typesValidator.Var(t.Unit, "required"); err != nil {
+			errors = errors.Append("Unit", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TrendStep struct {
+	// After Level after the step.
+	After float64 `json:"after"`
+
+	// Before Level before the step.
+	Before float64 `json:"before"`
+
+	// ChangePercent Positive means a higher value.
+	ChangePercent float64 `json:"change_percent"`
+
+	// Commit Index into commits of the first result at the new level.
+	Commit int64 `json:"commit"`
+
+	// PreviousCommit Index into commits of the last result at the old level. Any commit after it, up to and including commit, can be the cause.
+	PreviousCommit int64           `json:"previous_commit"`
+	Status         TrendStepStatus `json:"status" validate:"required"`
+}
+
+func (t TrendStep) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(t.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type Trends struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Commits Commits with a result in any of the series, oldest first.
+	Commits  []TrendCommit `json:"commits" validate:"required"`
+	Hardware string        `json:"hardware" validate:"required"`
+
+	// OlderCommits Older commits in the requested range were left out.
+	OlderCommits bool   `json:"older_commits"`
+	Repository   string `json:"repository" validate:"required"`
+
+	// Series Ordered by name, then by first commit.
+	Series []TrendSeries `json:"series" validate:"required"`
+}
+
+func (t Trends) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Commits, "required"); err != nil {
+		errors = errors.Append("Commits", err)
+	}
+	for i, item := range t.Commits {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Commits[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Hardware, "required"); err != nil {
+		errors = errors.Append("Hardware", err)
+	}
+	if err := typesValidator.Var(t.Repository, "required"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(t.Series, "required"); err != nil {
+		errors = errors.Append("Series", err)
+	}
+	for i, item := range t.Series {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Series[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type UpdateResultInputBody struct {

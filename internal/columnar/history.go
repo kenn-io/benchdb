@@ -71,6 +71,84 @@ WHERE `+where+` `+order, args, scanHistory)
 	return
 }
 
+// SelectTrendSeries finds the series in the summaries and among the hot results.
+// It opens no archived facts, so an archived series whose only member in the
+// time bounds left history can be listed too.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) (out []storage.TrendSeriesRow, err error) {
+	err = s.pinned(ctx, func(ctx context.Context, q *ReadSnapshot) error {
+		if err := q.seriesSummaries(ctx); err != nil {
+			return err
+		}
+		if err := q.staleSeries(ctx); err != nil {
+			return err
+		}
+		if err := q.selectFacts(ctx, queryScope{}); err != nil {
+			return err
+		}
+		commits, err := referencedRows(ctx, q, `SELECT DISTINCT commit_id FROM benchmark_result
+WHERE commit_repo_url=$1 AND error IS NULL AND commit_id IS NOT NULL`, []any{p.Repository}, "commit")
+		if err != nil {
+			return err
+		}
+		// A changed or stale summary's times say nothing, so its series stay in.
+		series := `SELECT DISTINCT found.history_fingerprint,found.case_id,found.context_id FROM (
+SELECT history_fingerprint,case_id,context_id,hardware_id FROM archive_series_catalog
+WHERE commit_repo_url=$1 AND ((point_count>0 AND ($3::TIMESTAMP IS NULL OR commit_timestamp>=$3)
+AND ($4::TIMESTAMP IS NULL OR first_commit_timestamp<=$4)) OR history_fingerprint IN (` + affectedSeriesSQL + `))
+UNION ALL SELECT br.history_fingerprint,br.case_id,br.context_id,br.hardware_id FROM benchmark_result br
+JOIN ` + commits[0] + ` c ON c.id=br.commit_id WHERE br.commit_repo_url=$1 AND ` + historyMembership + `
+AND ($3::TIMESTAMP IS NULL OR c."timestamp">=$3) AND ($4::TIMESTAMP IS NULL OR c."timestamp"<=$4)) found JOIN hardware hw ON hw.id=found.hardware_id WHERE hw.name=$2`
+		args := []any{p.Repository, p.Hardware, p.Since, p.Until}
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT case_id,context_id FROM (`+series+`)`, args, "case", "context")
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, `SELECT s.history_fingerprint,cs.name,cs.tags,ctx.tags FROM (`+series+`) s
+JOIN `+rows[0]+` cs ON cs.id=s.case_id JOIN `+rows[1]+` ctx ON ctx.id=s.context_id
+ORDER BY s.history_fingerprint`, args, func(row rowScanner) (out storage.TrendSeriesRow, err error) {
+			err = row.Scan(&out.HistoryFingerprint, &out.CaseName, &out.CaseTags, &out.ContextTags)
+			return
+		})
+		return err
+	})
+	return
+}
+
+// SelectTrendRows picks the commits first, so measurements are read only for the
+// commits that stay.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (out storage.TrendRows, err error) {
+	const facts = `br.error IS NULL AND json_extract(br.change_annotations, '$.exclude_from_history') IS DISTINCT FROM 'true'::JSON
+AND br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`
+	out.Rows = []storage.HistoryRow{}
+	err = s.read(ctx, queryScope{Fingerprints: p.Fingerprints}, func(ctx context.Context, q queryer) error {
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT br.commit_id FROM benchmark_result br
+WHERE br.commit_id IS NOT NULL AND `+facts, []any{p.Fingerprints}, "commit")
+		if err != nil {
+			return err
+		}
+		commits, err := collectRows(ctx, q, `SELECT c.id FROM `+rows[0]+` c
+WHERE c.sha=c.fork_point_sha AND c."timestamp" IS NOT NULL
+AND ($1::TIMESTAMP IS NULL OR c."timestamp">=$1) AND ($2::TIMESTAMP IS NULL OR c."timestamp"<=$2)
+ORDER BY c."timestamp" DESC,c.sha DESC LIMIT $3`, []any{p.Since, p.Until, p.Commits + 1}, scanString)
+		if err != nil || len(commits) == 0 {
+			return err
+		}
+		if len(commits) > p.Commits {
+			out.OlderCommits, commits = true, commits[:p.Commits]
+		}
+		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,string_split(c.message,chr(10))[1],c."timestamp"
+FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
+WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{p.Fingerprints},
+			func(row rowScanner) (out storage.HistoryRow, err error) {
+				err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Unit, denseFloats{&out.Data},
+					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp)
+				return
+			})
+		return err
+	})
+	return
+}
+
 // referencedRows returns, for each table, a source of only the rows that
 // the facts selected by keys reference. Each column of keys holds IDs of the
 // table in the same position. DuckDB does not pass join keys to the
