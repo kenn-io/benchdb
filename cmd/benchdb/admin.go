@@ -953,7 +953,8 @@ func writeAdminRepairSummary(stdout io.Writer, format string, summary commitrepa
 
 func writeAdminRepairWarnings(stderr io.Writer, summary commitrepair.Summary) {
 	for _, failure := range summary.Failures {
-		fmt.Fprintf(stderr, "commit repair warning: repository=%s sha=%s error=%s\n",
+		// Submitters choose these values; quoting keeps control characters off the terminal.
+		fmt.Fprintf(stderr, "commit repair warning: repository=%q sha=%q error=%q\n",
 			failure.Repository, failure.Sha, failure.Error)
 	}
 }

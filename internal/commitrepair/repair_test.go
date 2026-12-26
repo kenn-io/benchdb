@@ -252,7 +252,7 @@ func TestRunClassifiesRealGitHubClientUnauthorizedFailure(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
-		candidate("id-1", "https://github.com/org/repo", "abc123"),
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
 	}}
 	client := commit.NewGitHubClient("abcde", server.URL)
 	provider := commit.NewGitHubProvider(client, time.Second, nil)
@@ -279,7 +279,7 @@ func TestRunClassifiesGitHubAppTokenExchangeUnauthorizedFailure(t *testing.T) {
 	})
 	require.NoError(t, err)
 	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
-		candidate("id-1", "https://github.com/org/repo", "abc123"),
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
 	}}
 	client := commit.NewGitHubClientWithTokenSource(source, server.URL)
 	provider := commit.NewGitHubProvider(client, time.Second, nil)

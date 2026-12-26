@@ -44,6 +44,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_COMMIT_GITHUB_APP_ID` | unset | GitHub App ID. Set the three App settings instead of `GITHUB_API_TOKEN` to fetch commit metadata as a GitHub App. |
 | `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID` | unset | GitHub App installation ID, a positive integer. |
 | `BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE` | unset | Path to the GitHub App private-key PEM file, at most 64 KiB. |
+| `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES` | unset | Comma-separated private repositories, as `org/repo`, whose commit details BenchDB may fetch and show. Public repositories need no listing. |
 | `BENCHDB_GITHUB_TIMEOUT` | `5s` | Go duration budget for GitHub enrichment inside a request. |
 | `BENCHDB_ARTIFACT_BUCKET` | unset | S3-compatible bucket for result attachments. [Attachment storage](submitting-results.md#attachment-storage) covers `BENCHDB_ARTIFACT_ENDPOINT`, `AWS_REGION`, and credentials. |
 | `BENCHDB_AUTH_DISABLED` | unset | Development only. `true` disables write auth. Do not use in shared deployments. |
@@ -61,6 +62,12 @@ Startup also enforces these rules:
   builds commit rows from the result payload without calling GitHub. Those rows
   have no message or author, and the result timestamp stands in for the commit
   time.
+- Anyone who can open BenchDB can read the commit subjects, authors, and dates
+  it fetches. BenchDB therefore skips a private repository, even when the
+  credential can read it, until you list it in
+  `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`. Results for a skipped
+  repository are stored, but their commits stay
+  [unknown](#repair-unknown-commits).
 - `BENCHDB_INTENDED_BASE_URL` must be an absolute HTTP(S) URL with a clean,
   unescaped path and no credentials, query, or fragment.
 
@@ -810,8 +817,8 @@ defaults are `BENCHDB_DUCKDB_THREADS=2`, `BENCHDB_DUCKDB_MEMORY_MB=1024`, and
 `BENCHDB_DUCKDB_READERS=1`; set these deployment inputs to change the budgets.
 `BENCHDB_MAINTENANCE_INTERVAL`, `BENCHDB_ARCHIVE_RETENTION`,
 `BENCHDB_ANALYTICAL_READ_TIMEOUT`, `BENCHDB_ARCHIVE_URL`, the three
-`BENCHDB_ARCHIVE_S3_*` settings, and `BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES` are
-forwarded to the ConfigMap when supplied. Give an S3 archive's pod AWS
+`BENCHDB_ARCHIVE_S3_*` settings, `BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES`, and
+`BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES` are forwarded to the ConfigMap when supplied. Give an S3 archive's pod AWS
 credentials through its service account, and a GCS archive's pod Google
 credentials through workload identity; the script mounts no credentials file. The memory setting
 bounds DuckDB buffers; leave additional pod memory for the server and other
@@ -1020,7 +1027,8 @@ lookback.
 
 `benchdb admin repair-commits` fixes those rows in place. It needs
 `BENCHDB_DB_URL` and GitHub credentials, either `GITHUB_API_TOKEN` or the three
-`BENCHDB_COMMIT_GITHUB_APP_*` settings. It does not fall back to
+`BENCHDB_COMMIT_GITHUB_APP_*` settings. Private repositories also need
+`BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`. It does not fall back to
 `DATABASE_URL`. Start with a dry run, which calls GitHub and reports what it
 would change without writing to the database:
 
