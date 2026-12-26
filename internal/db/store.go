@@ -1200,7 +1200,7 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 		return storage.BenchmarkList{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
+	q := New(meteredDB{DBTX: tx, budget: storage.ReadBudgetFrom(ctx)})
 	// One extra row tells whether another page follows.
 	page := p
 	page.PageSize++

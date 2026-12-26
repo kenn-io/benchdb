@@ -119,7 +119,6 @@ WITH scoped AS (
     v.machine_name,
     v.repository,
     v.point_count,
-    v.preview_points,
     v.unit,
     v.change_percent,
     v.status_fingerprint,
@@ -157,7 +156,7 @@ benchmark AS (
     -- sort within each group.
     coalesce(CASE WHEN count(s.unit) = count(*) AND min(s.unit) = max(s.unit) THEN min(s.unit) END, '')::text AS unit,
     (CASE WHEN count(s.unit) = count(*) AND min(s.unit) = max(s.unit) THEN min(s.status_rank) ELSE 3 END)::integer AS status_rank,
-    array_agg(s.machine_name ORDER BY s.machine_name)::text[] AS machine_names
+    array_agg(s.machine_name ORDER BY s.machine_name COLLATE "C")::text[] AS machine_names
   FROM scoped s
   GROUP BY s.benchmark_id, s.repository, s.case_name, s.case_tags
 ),
@@ -167,11 +166,17 @@ page AS (
   WHERE ($7::integer IS NULL OR b.status_rank = $7::integer)
     AND (
       $8::integer IS NULL
-      OR (b.status_rank, b.case_name, b.benchmark_id)
+      OR (b.status_rank, b.case_name COLLATE "C", b.benchmark_id COLLATE "C")
          > ($8::integer, $9::text, $10::text)
     )
-  ORDER BY b.status_rank, b.case_name, b.benchmark_id
+  ORDER BY b.status_rank, b.case_name COLLATE "C", b.benchmark_id COLLATE "C"
   LIMIT $11
+),
+tracks AS MATERIALIZED (
+  SELECT s.benchmark_id, s.machine_name, s.repository, s.point_count, s.unit, s.change_percent, s.status_fingerprint, s.latest_result_id, s.latest_result_timestamp, s.latest_commit_sha, s.latest_commit_timestamp, s.case_name, s.case_tags, s.status_rank, v.preview_points
+  FROM page p
+  JOIN scoped s ON s.benchmark_id = p.benchmark_id
+  JOIN benchmark_verdict v ON v.benchmark_id = s.benchmark_id AND v.machine_name = s.machine_name
 ),
 latest AS (
   SELECT DISTINCT ON (s.benchmark_id)
@@ -180,9 +185,8 @@ latest AS (
     s.latest_result_timestamp,
     s.latest_commit_sha,
     s.latest_commit_timestamp
-  FROM scoped s
-  JOIN page p ON p.benchmark_id = s.benchmark_id
-  ORDER BY s.benchmark_id, s.latest_commit_timestamp DESC, s.latest_result_id DESC
+  FROM tracks s
+  ORDER BY s.benchmark_id, s.latest_commit_timestamp DESC, s.latest_result_id COLLATE "C" DESC
 )
 SELECT
   p.benchmark_id,
@@ -210,14 +214,14 @@ SELECT
           AND ($1::timestamp IS NULL OR c."timestamp" >= $1::timestamp)
           AND ($2::timestamp IS NULL OR c."timestamp" <= $2::timestamp)
       ) END), 0)
-    FROM scoped s
+    FROM tracks s
     WHERE s.benchmark_id = p.benchmark_id
   )::bigint AS point_count,
   (
     SELECT jsonb_agg(jsonb_build_object('machine_name', s.machine_name, 'history_fingerprint', s.status_fingerprint,
                                         'points', s.preview_points)
-                     ORDER BY s.machine_name)
-    FROM scoped s
+                     ORDER BY s.machine_name COLLATE "C")
+    FROM tracks s
     WHERE s.benchmark_id = p.benchmark_id
   )::jsonb AS preview_tracks,
   l.latest_result_id,
@@ -232,13 +236,13 @@ FROM page p
 JOIN latest l ON l.benchmark_id = p.benchmark_id
 LEFT JOIN LATERAL (
   SELECT s.change_percent, s.machine_name
-  FROM scoped s
+  FROM tracks s
   WHERE s.benchmark_id = p.benchmark_id
-  ORDER BY s.status_rank, abs(s.change_percent) DESC NULLS LAST, s.machine_name
+  ORDER BY s.status_rank, abs(s.change_percent) DESC NULLS LAST, s.machine_name COLLATE "C"
   LIMIT 1
 ) d ON true
 LEFT JOIN benchmark_result_local br ON br.id = l.latest_result_id
-ORDER BY p.status_rank, p.case_name, p.benchmark_id
+ORDER BY p.status_rank, p.case_name COLLATE "C", p.benchmark_id COLLATE "C"
 `
 
 type SelectBenchmarkPageParams struct {
@@ -281,12 +285,14 @@ type SelectBenchmarkPageRow struct {
 // it. A benchmark's status rank (0 regressed, 1 improved, 2 stable,
 // 3 insufficient) is the worst across its tracks, or insufficient when the
 // tracks do not share one unit. Pages run in status order, regressions first,
-// then by name. Point counts cover the tracks' history points inside the
-// active window, and previews hold each track's stored latest points. The
-// change is the stored change of the track that sets the benchmark's status,
-// the largest one when several tracks share that status; callers drop it when
-// the tracks do not share one unit.
+// then by name in byte order, whatever the database's collation. Point counts
+// cover the tracks' history points inside the active window, and previews hold
+// each track's stored latest points. The change is the stored change of the
+// track that sets the benchmark's status, the largest one when several tracks
+// share that status; callers drop it when the tracks do not share one unit.
 // CountBenchmarkStatuses applies the same scope.
+// Only the page's tracks, so the details below do not search every benchmark
+// again for each row.
 func (q *Queries) SelectBenchmarkPage(ctx context.Context, arg SelectBenchmarkPageParams) ([]SelectBenchmarkPageRow, error) {
 	rows, err := q.db.Query(ctx, selectBenchmarkPage,
 		arg.ActiveSince,
