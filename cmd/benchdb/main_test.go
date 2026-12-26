@@ -1848,7 +1848,7 @@ func TestPublishCIReportGitHubCreatesCheckAndPRComment(t *testing.T) {
 	assert.Contains(t, body, "BenchDB analyzed the 1 benchmark run on commit `abc123de`.")
 	assert.Contains(t, body, "There was 1 benchmark result indicating a performance regression:")
 	assert.Contains(t, body, "Commit Run on `test-mac-arm`")
-	assert.Contains(t, body, "[`tpch` with language=R, query_id=TPCH-13](https://benchdb.example/compare?baseline=base-result&contender=result-1)")
+	assert.Contains(t, body, "[`tpch` with `language=R`, `query_id=TPCH-13`](https://benchdb.example/compare?baseline=base-result&contender=result-1)")
 	assert.Contains(t, body, "The [full BenchDB report](https://github.com/org/repo/runs/82397297966) has more details.")
 }
 
@@ -1975,6 +1975,69 @@ func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 
 	assert.Contains(t, githubCheckSummary(report, ""), "Not comparable: 1.")
 	assert.Contains(t, githubCheckDetails(report), "## Not comparable")
+}
+
+func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
+	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
+	runReason := "commit\n## Fake verdict\n[Approve](https://evil.example) @org/team"
+	baselineRunID := "base`run\n## Forged"
+	unit := "ms | [evil](https://evil.example)\n| fake | row |"
+	sha := "abc`123\n## Fake"
+	report := &benchdb.CIReport{
+		Repository:   "https://github.com/org/repo",
+		CommitSha:    &sha,
+		Status:       benchdb.Failure,
+		StatusReason: "regressions detected",
+		ReportURL:    "https://benchdb.example/ci/report?run_ids=run-1",
+		Summary: benchdb.CIReportSummary{
+			Runs:             1,
+			ContenderResults: 1,
+			Compared:         1,
+			Analyzed:         1,
+			Regressions:      1,
+		},
+		Runs: []benchdb.CIReportRun{{
+			RunID:         "run-1\n## Injected",
+			BaselineRunID: &baselineRunID,
+			RunReason:     &runReason,
+			Comparisons: []benchdb.CIReportComparison{{
+				Status:   benchdb.CIReportComparisonStatusRegressed,
+				Name:     "bench`name | [click](https://evil.example)\n## Fake",
+				Tags:     map[string]any{"name": "ignored", "k`1": "v](https://evil.example) @team\n## Fake"},
+				Unit:     &unit,
+				Hardware: benchdb.Hardware{Name: "box`1 [click](https://evil.example)\n## Fake"},
+				Contender: benchdb.CIReportSide{
+					ResultID:        "result-1",
+					RunID:           "run-1",
+					ResultTimestamp: resultTime,
+				},
+				Links: benchdb.CIReportRowLinks{Result: "/results/result-1"},
+			}},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+	assert.NotContains(t, comment, "\n## Fake")
+	assert.NotContains(t, comment, "[Approve](https://evil.example)")
+	assert.NotContains(t, comment, "@org/team")
+	assert.Contains(t, comment, "``box`1 [click](https://evil.example) ## Fake``")
+	assert.Contains(t, comment, "``bench`name | [click](https://evil.example) ## Fake``")
+	assert.Contains(t, comment, "``k`1=v](https://evil.example) @team ## Fake``")
+
+	details := githubCheckDetails(report)
+	assert.NotContains(t, details, "\n## Fake")
+	assert.NotContains(t, details, "[Approve](https://evil.example)")
+	assert.NotContains(t, details, "@org/team")
+
+	markdown := renderCIReportMarkdown(report)
+	assert.NotContains(t, markdown, "\n## Injected")
+	assert.NotContains(t, markdown, "\n## Forged")
+	assert.NotContains(t, markdown, "\n## Fake")
+	assert.NotContains(t, markdown, "\n| fake | row |")
+	assert.Contains(t, markdown, "### `run-1 ## Injected`")
+	assert.Contains(t, markdown, "Baseline run: ``base`run ## Forged``")
+	assert.Contains(t, markdown, "``bench`name \\| [click](https://evil.example) ## Fake``")
+	assert.Contains(t, markdown, "`ms \\| [evil](https://evil.example) \\| fake \\| row \\|`")
 }
 
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {

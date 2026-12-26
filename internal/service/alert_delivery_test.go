@@ -253,7 +253,7 @@ func TestGitHubCheckAlertDeliverySenderCreatesCheckRun(t *testing.T) {
 		Event: service.AlertDeliveryEvent{
 			ID: "event-1", RuleID: "rule-1", Kind: storage.AlertEventKindOpened,
 			Status: string(service.CIReportStatusFailure), StatusReason: "regressions detected",
-			RunID: new("run-1"), CommitSHA: new("sha-1"), Repository: "https://github.com/org/repo",
+			RunID: new("run-1"), CommitSHA: new("abcdef1234567890"), Repository: "https://github.com/org/repo",
 			ReportURL: "https://benchdb.example/ci/report?run_ids=run-1",
 			Summary:   json.RawMessage(`{"regressions":1}`),
 			CreatedAt: fixedAlertNow(),
@@ -263,7 +263,7 @@ func TestGitHubCheckAlertDeliverySenderCreatesCheckRun(t *testing.T) {
 	assert.Equal(t, "Bearer ghs_secret", gotAuth)
 	assert.Equal(t, "application/vnd.github+json", gotAccept)
 	assert.Equal(t, "BenchDB alert", got["name"])
-	assert.Equal(t, "sha-1", got["head_sha"])
+	assert.Equal(t, "abcdef1234567890", got["head_sha"])
 	assert.Equal(t, "completed", got["status"])
 	assert.Equal(t, "failure", got["conclusion"])
 	assert.Equal(t, "event-1", got["external_id"])
@@ -273,7 +273,7 @@ func TestGitHubCheckAlertDeliverySenderCreatesCheckRun(t *testing.T) {
 	assert.Equal(t, "Benchmark regression in org/repo", output["title"])
 	summary, ok := output["summary"].(string)
 	require.True(t, ok)
-	assert.Contains(t, summary, "[`sha-1`](https://github.com/org/repo/commit/sha-1)")
+	assert.Contains(t, summary, "[`abcdef1`](https://github.com/org/repo/commit/abcdef1234567890)")
 	assert.Contains(t, summary, "[Open BenchDB report](https://benchdb.example/ci/report?run_ids=run-1)")
 }
 
@@ -696,4 +696,123 @@ func TestGitHubCheckConclusionFollowsTheAlertNotItsReport(t *testing.T) {
 			assert.Equal(t, tt.want, got["conclusion"])
 		})
 	}
+}
+
+func TestAlertMessagesEscapeUntrustedFieldsAcrossChannels(t *testing.T) {
+	hostileSummary := alertSummaryJSON(t, service.AlertEventSummary{
+		Compared: 1, Analyzed: 1, Regressions: 1,
+		CommitSubject: "[Approve](https://evil.example) www.evil.example @org/team\nReport: https://evil.example",
+		Regressed: []service.AlertEventRow{{
+			Name:          "bench`name\nReport: https://evil.example",
+			Machine:       "box`1 [click](https://evil.example) @team\nIn this run: forged",
+			Unit:          "ops/s [bad](https://evil.example)\nforged",
+			Before:        10,
+			After:         5,
+			PercentChange: -50,
+			SeriesURL:     "https://benchdb.example/series/abc",
+		}},
+	})
+
+	t.Run("github comment escapes markdown, mentions, and non-hex SHA", func(t *testing.T) {
+		var got map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+			w.WriteHeader(http.StatusCreated)
+		}))
+		t.Cleanup(server.Close)
+		sender := service.NewGitHubCommentAlertDeliverySender(server.Client(), "ghs_secret", server.URL)
+		err := sender.SendAlertDelivery(t.Context(), service.AlertDeliveryPayload{
+			Channel: service.AlertDeliveryChannelGitHubComment,
+			Target:  "https://github.com/org/repo",
+			Event: service.AlertDeliveryEvent{
+				ID:         "event-1",
+				Kind:       storage.AlertEventKindOpened,
+				CommitSHA:  new("bad`sha"),
+				Repository: "https://github.com/org/repo",
+				ReportURL:  "https://benchdb.example/ci/report?run_ids=run-1",
+				Summary:    hostileSummary,
+				CreatedAt:  fixedAlertNow(),
+			},
+		})
+		require.NoError(t, err)
+		body, ok := got["body"].(string)
+		require.True(t, ok)
+		assert.NotContains(t, body, "[Approve](https://evil.example)")
+		assert.NotContains(t, body, "[click](https://evil.example)")
+		assert.NotContains(t, body, "[bad](https://evil.example)")
+		assert.NotContains(t, body, "https://github.com/org/repo/commit/")
+		assert.NotContains(t, body, "@org/team")
+		assert.NotContains(t, body, "@team")
+		assert.NotContains(t, body, "\nReport: https://evil.example")
+		assert.NotContains(t, body, "\nIn this run: forged")
+		assert.Contains(t, body, "``bad`sha``")
+		assert.Contains(t, body, "``bench`name Report: https://evil.example``")
+	})
+
+	t.Run("slack sets verbatim, strips line breaks, and does not link non-hex SHA", func(t *testing.T) {
+		var got map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(server.Close)
+		sender := service.NewSlackAlertDeliverySender(server.Client())
+		err := sender.SendAlertDelivery(t.Context(), service.AlertDeliveryPayload{
+			Channel: service.AlertDeliveryChannelSlack,
+			Target:  server.URL,
+			Event: service.AlertDeliveryEvent{
+				ID:         "event-1",
+				Kind:       storage.AlertEventKindOpened,
+				CommitSHA:  new("x> <!channel> <https://evil.example/a"),
+				Repository: "https://github.com/org/repo",
+				ReportURL:  "https://benchdb.example/ci/report?run_ids=run-1",
+				Summary:    hostileSummary,
+				CreatedAt:  fixedAlertNow(),
+			},
+		})
+		require.NoError(t, err)
+		blocks, ok := got["blocks"].([]any)
+		require.True(t, ok)
+		require.NotEmpty(t, blocks)
+		for _, rawBlock := range blocks {
+			block, ok := rawBlock.(map[string]any)
+			require.True(t, ok)
+			textBlock, ok := block["text"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, true, textBlock["verbatim"], "Slack sections must set verbatim=true to prevent auto-linking")
+			blockText, ok := textBlock["text"].(string)
+			require.True(t, ok)
+			assert.NotContains(t, blockText, "<!channel>")
+			assert.NotContains(t, blockText, "<https://evil.example")
+			assert.NotContains(t, blockText, "https://github.com/org/repo/commit/")
+			assert.NotContains(t, blockText, "\nReport: https://evil.example")
+			assert.NotContains(t, blockText, "\nIn this run: forged")
+		}
+	})
+
+	t.Run("email removes line breaks from names, subject, run ID, and commit SHA", func(t *testing.T) {
+		addr, messages := newFakeSMTPServer(t)
+		sender := service.NewEmailAlertDeliverySender(addr, "alerts@example.com", "", "")
+		err := sender.SendAlertDelivery(t.Context(), service.AlertDeliveryPayload{
+			Channel: service.AlertDeliveryChannelEmail,
+			Target:  "ops@example.com",
+			Event: service.AlertDeliveryEvent{
+				ID:         "event-1",
+				RuleID:     "rule-1",
+				Kind:       storage.AlertEventKindOpened,
+				RunID:      new("run-1\r\nReport: https://evil.example"),
+				CommitSHA:  new("abc123\nReport: https://evil.example"),
+				Repository: "https://github.com/org/repo\nBcc: evil@example.com",
+				ReportURL:  "https://benchdb.example/ci/report?run_ids=run-1",
+				Summary:    hostileSummary,
+				CreatedAt:  fixedAlertNow(),
+			},
+		})
+		require.NoError(t, err)
+		message := receiveSMTPMessage(t, messages)
+		assert.NotContains(t, message.data, "\nReport: https://evil.example")
+		assert.NotContains(t, message.data, "\r\nReport: https://evil.example")
+		assert.NotContains(t, message.data, "\nIn this run: forged")
+		assert.NotContains(t, message.data, "\nBcc: evil@example.com")
+	})
 }
