@@ -6,7 +6,7 @@ RUN bun install --frozen-lockfile
 COPY web ./
 RUN bun run build
 
-FROM golang:1.27.5-bookworm AS go-build
+FROM golang:1.27.5-trixie AS go-build
 
 WORKDIR /src
 # "|" falls back to the source repo on any proxy error, including HTTP/2 stream resets mid-download.
@@ -23,16 +23,18 @@ RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags "-X go.kenn.io/benchdb/internal/buildinfo.revision=${BENCHDB_REVISION}" \
     -o /out/benchdb ./cmd/benchdb
 RUN scripts/install_duckdb_extensions.sh /out/duckdb/extensions
+# The final image has no shell to create the archive directory.
+RUN install -d -m 0700 -o 65532 -g 65532 /out/rootfs/var/lib/benchdb
 
 # Only the extension-check target builds this test binary.
 FROM go-build AS extension-check-build
 RUN CGO_ENABLED=1 go test -trimpath -c -o /out/columnar.test ./internal/columnar
 
-FROM debian:bookworm-slim AS runtime
+# Keep this Debian release aligned with the go-build stage: BenchDB and the
+# DuckDB extensions link to its glibc, libstdc++, and CA certificates.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 -o 65532 -g 65532 /var/lib/benchdb
+COPY --from=go-build /out/rootfs/ /
 
 # Loads the image's packaged DuckDB extensions with networking disabled and
 # reads S3 and GCS objects from a loopback service through them. Build it
@@ -40,6 +42,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 FROM runtime AS extension-check
 COPY --from=go-build /out/duckdb/extensions /usr/local/share/benchdb/duckdb/extensions
 COPY --from=extension-check-build /out/columnar.test /usr/local/bin/columnar.test
+# The test issues AWS keys through credential_process, which the AWS SDK runs
+# with a shell. Only this check carries one.
+COPY --from=go-build /usr/bin/dash /usr/bin/sh
+COPY --from=go-build /usr/bin/cat /usr/bin/cat
 ENV BENCHDB_DUCKDB_EXTENSION_DIR=/usr/local/share/benchdb/duckdb/extensions
 USER 65532:65532
 RUN --network=none ["/usr/local/bin/columnar.test", "-test.run", "^TestPackagedExtensionsLoadOffline$"]

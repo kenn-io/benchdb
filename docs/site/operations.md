@@ -20,7 +20,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_DB_URL` | required | Postgres connection URL. |
 | `BENCHDB_DATA_DIR` | required | Local working directory for staging, lookup builds, and bounded spill. Without `BENCHDB_ARCHIVE_URL` it also holds the archived results, so it must be persistent. The image uses `/var/lib/benchdb`. |
 | `BENCHDB_ARCHIVE_URL` | unset (`BENCHDB_DATA_DIR`) | Archive root: `file:///path`, `s3://bucket/prefix`, or `gs://bucket/prefix`. A new root must be empty. The database records the root it uses and refuses a different one at startup; see [persistent result storage](#persistent-result-storage). S3 and GCS archives are in development and not yet supported for production: live tests against real S3 and GCS buckets run daily, but cloud cost and latency measurements remain. |
-| `BENCHDB_ARCHIVE_S3_ENDPOINT` | unset (AWS) | Origin of an S3-compatible service, such as `https://storage.example:9000`. Only for `s3://` archives. Credentials come from the AWS credential chain: environment, shared files, web identity, container, or instance credentials. |
+| `BENCHDB_ARCHIVE_S3_ENDPOINT` | unset (AWS) | Origin of an S3-compatible service, such as `https://storage.example:9000`. Only for `s3://` archives. Credentials come from the AWS credential chain: environment, shared files, web identity, container, or instance credentials. In the container image, a shared file cannot use `credential_process`, because the AWS SDK runs it with a shell and the image has none. |
 | `BENCHDB_ARCHIVE_S3_REGION` | `us-east-1` | S3 region. Only for `s3://` archives. |
 | `BENCHDB_ARCHIVE_S3_URL_STYLE` | `vhost` | `vhost` or `path` addressing. Only for `s3://` archives. |
 | `BENCHDB_ARCHIVE_GCS_CREDENTIALS_FILE` | unset (application default credentials) | Google credentials JSON file for `gs://` archives. Unset uses application default credentials, including workload identity. One credential serves uploads and DuckDB reads. Metadata-server credentials (Compute Engine, GKE workload identity, Cloud Run) work while `BENCHDB_ANALYTICAL_READ_TIMEOUT` is below 4 minutes. BenchDB starts asking for a new access token 20 minutes before the current one expires. It rejects a token for a read or maintenance statement only when the token has less than the read deadline plus one minute left (3 minutes by default); the operation then fails unless renewal provides a longer-lived token. A maintenance statement that outlives its token fails its unit, and the next cycle retries it; see [GCS authentication](remote-archive-design.md#gcs-authentication). Restart to change the setting. |
@@ -637,8 +637,11 @@ first seven characters at the bottom of the sidebar. The release workflow, the
 `make build-benchdb-container-image` target, and `scripts/go_deploy_runtime.sh`
 already pass it.
 
-The image has no shell or wget. Use the built-in health command in an
-exec-form health check:
+The image is based on [distroless](https://github.com/GoogleContainerTools/distroless)
+Debian and runs as UID and GID `65532`. It has no shell, package manager, or
+wget, so `docker exec` and `kubectl exec` can run only `benchdb` itself. To look
+at the archive files, mount the volume in another container. Use the built-in
+health command in an exec-form health check:
 
 ```yaml
 healthcheck:
