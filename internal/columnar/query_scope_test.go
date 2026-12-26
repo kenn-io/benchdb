@@ -175,7 +175,7 @@ func newFactScopeFixture(t *testing.T) (*factScopeFixture, context.Context) {
 	require.True(t, complete, "reads must select facts through a complete lookup directory")
 	for _, st := range []storage.Store{f.oracle, f.archived} {
 		require.NoError(t, st.DeleteBenchmarkResult(ctx, f.results["b2"]))
-		require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, f.results["a3"], []byte(`{"exclude_from_history":true}`)))
+		require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, f.results["a3"], func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }))
 	}
 	for _, p := range []*pgxpool.Pool{pool, f.oracleRaw} {
 		_, err := p.Exec(ctx, `UPDATE "commit" SET "timestamp"='2030-01-05' WHERE id=$1`, f.commits["c2"])
@@ -260,7 +260,7 @@ func (f *factScopeFixture) endpoints(ctx context.Context) []scopeEndpoint {
 		}},
 		{name: "deleted-result", read: func(st storage.Store) (any, error) { return notFound(st.GetBenchmarkResultByID(ctx, r["b2"])) }},
 		{name: "mutation", read: func(st storage.Store) (any, error) {
-			if err := st.UpdateBenchmarkResultChangeAnnotations(ctx, r["a3"], []byte(`{"exclude_from_history":true}`)); err != nil {
+			if err := st.UpdateBenchmarkResultChangeAnnotations(ctx, r["a3"], func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }); err != nil {
 				return nil, err
 			}
 			return notFound(st.GetBenchmarkResultByID(ctx, r["a3"]))

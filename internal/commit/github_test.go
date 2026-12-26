@@ -3,6 +3,7 @@ package commit_test
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func TestGitHubProviderEnrichesDefaultBranchCommit(t *testing.T) {
 	assert.Equal(t, "https://github.com/org/repo", rec.jobs[0].RepoURL)
 	assert.Equal(t, "org/repo", rec.jobs[0].Spec)
 	assert.Equal(t, "org:main", rec.jobs[0].DefaultBranch)
-	assert.True(t, rec.jobs[0].Until.Equal(*info.Timestamp))
+	assert.Equal(t, "4beb514d071c9beec69b8917b5265e77ade22fb3", rec.jobs[0].From, "the commit itself is stored by the caller")
 }
 
 func TestGitHubProviderEnrichReturnsBackfillJobWithoutCountingUnknown(t *testing.T) {
@@ -139,7 +140,44 @@ func TestGitHubProviderPRNumberResolvesBranch(t *testing.T) {
 	assert.Equal(t, "someuser:feature", *info.Branch)
 	require.NotNil(t, info.ForkPointSha)
 	assert.Equal(t, "otherforkpoint", *info.ForkPointSha)
-	assert.Empty(t, rec.jobs, "non-default-branch commit must not enqueue backfill")
+	require.Len(t, rec.jobs, 1)
+	assert.Equal(t, "otherforkpoint", rec.jobs[0].From, "a pull request needs the default branch up to its fork point")
+}
+
+func TestGitHubProviderKeepsCommitWhenPullRequestLookupFails(t *testing.T) {
+	for name, handle := range map[string]http.HandlerFunc{
+		"unknown pull request": http.NotFound,
+		"missing permission": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := githubtest.NewServer(t)
+			srv.HandleJSON("/repos/org/repo/commits/"+childSha, githubtest.Fixture(t, "github_child.json"))
+			srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+			srv.HandleJSON("/repos/org/repo/compare/org:main..."+childSha,
+				[]byte(`{"merge_base_commit":{"sha":"otherforkpoint"}}`))
+			var lookups atomic.Int32
+			srv.Mux.HandleFunc("/repos/org/repo/pulls/7", func(w http.ResponseWriter, r *http.Request) {
+				lookups.Add(1)
+				handle(w, r)
+			})
+			p := newProvider(t, srv, nil)
+
+			info, err := p.Resolve(t.Context(), commit.Request{
+				Commit: childSha, Repository: "https://github.com/org/repo", PRNumber: new(7),
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, "Diana Clarke", info.AuthorName)
+			require.NotNil(t, info.ForkPointSha)
+			assert.Equal(t, "otherforkpoint", *info.ForkPointSha)
+			assert.Nil(t, info.Branch, "the branch name is unknown, not the default branch")
+			assert.Equal(t, int32(1), lookups.Load(), "neither answer is worth a retry")
+			assert.Zero(t, p.UnknownCommitCount())
+		})
+	}
 }
 
 func TestGitHubProviderDegradesToUnknownOnAPIError(t *testing.T) {

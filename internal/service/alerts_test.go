@@ -1081,6 +1081,62 @@ func TestAlertEvaluatorConfirmsASustainedSlowdownAgainstItsParent(t *testing.T) 
 	assert.Equal(t, 1, fixed.Resolved, "back inside its history, the benchmark no longer holds the rule open")
 }
 
+// TestAlertEvaluatorIgnoresPullRequestRunsBetweenSlowMainRuns covers a rule
+// without a run reason: a pull request that forked before the slowdown stays
+// fast, which says nothing about the default branch.
+func TestAlertEvaluatorIgnoresPullRequestRunsBetweenSlowMainRuns(t *testing.T) {
+	_, store, pool, ctx := newIngester(t)
+	t0 := time.Date(2024, 4, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+	var parent *string
+	day := 0
+	mainRun := func(sha string, value float64) *service.Result {
+		t.Helper()
+		provider[sha] = ciCommitInfo(sha, parent, sha, t0.Add(time.Duration(day)*24*time.Hour))
+		parent, day = &sha, day+1
+		return ciSubmit(t, ing, ctx, "run-"+sha, sha, value)
+	}
+	for i, value := range []float64{10, 10.4, 9.6, 10.2, 9.8, 10, 10.4, 9.6, 10.2, 9.8, 10} {
+		mainRun(fmt.Sprintf("steady-%02d", i), value)
+	}
+	forkPoint := *parent
+	_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+		UserID: dbtest.SeedUser(t, ctx, pool), Name: "main", Repository: testRepo,
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 2,
+		Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
+	})
+	require.NoError(t, err)
+	evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
+	finalize := func(sha string, result *service.Result) {
+		t.Helper()
+		finalizeAlertRun(t, ctx, store, "run-"+sha, result.ID)
+	}
+	pullRequestRun := func(sha string) {
+		t.Helper()
+		provider[sha] = ciCommitInfo(sha, &forkPoint, forkPoint, t0.Add(time.Duration(day)*24*time.Hour))
+		finalize(sha, ciSubmit(t, ing, ctx, "run-"+sha, sha, 10))
+	}
+	evaluate := func() service.AlertEvaluationSummary {
+		t.Helper()
+		summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+		require.NoError(t, err)
+		return summary
+	}
+
+	finalize("slow-1", mainRun("slow-1", 20))
+	pullRequestRun("pull-1")
+	assert.Equal(t, 1, evaluate().Unconfirmed, "the rule starts at the newest main run, not at the pull request run after it")
+	pullRequestRun("pull-2")
+	assert.Equal(t, 1, evaluate().NoCandidate)
+	finalize("slow-2", mainRun("slow-2", 20))
+	assert.Equal(t, 1, evaluate().Opened, "the pull request runs did not end the streak")
+	pullRequestRun("pull-3")
+	assert.Zero(t, evaluate().Resolved, "nor does one resolve the open rule")
+	finalize("fixed", mainRun("fixed", 10))
+	assert.Equal(t, 1, evaluate().Resolved)
+}
+
 // TestAlertEvaluatorOpensAfterParentBenchmarkFailed covers a parent-baseline
 // rule when one benchmark failed on the commit right before a sustained
 // slowdown. Skipping the failed result lets the first slow commit compare

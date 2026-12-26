@@ -27,12 +27,12 @@ var (
 )
 
 // BackfillJob asks the ancestry backfiller to catch up the default branch of a
-// repo through Until (the enriched commit's author timestamp).
+// repo through From: that commit and those of its ancestors that are missing.
 type BackfillJob struct {
 	RepoURL       string // normalized https URL (commit.repository column value)
 	Spec          string // "org/repo" for API calls
 	DefaultBranch string // "org:branch" form (commit.branch column value)
-	Until         time.Time
+	From          string // full sha of a default-branch commit
 }
 
 // BackfillEnqueuer accepts backfill jobs; *Backfiller implements it, and tests
@@ -48,7 +48,8 @@ type BackfillEnqueuer interface {
 // including a parent request context with little time remaining, degrades the
 // same way, and the unknown row persists permanently (resubmission
 // short-circuits on it; only the Phase 6 repair job re-enriches). Successful
-// enrichment of a default-branch commit enqueues an async ancestry backfill.
+// enrichment enqueues an async backfill of the default-branch history the commit
+// builds on.
 type GitHubProvider struct {
 	client   *GitHubClient
 	budget   time.Duration
@@ -99,7 +100,9 @@ func (p *GitHubProvider) Resolve(ctx context.Context, req Request) (*Info, error
 }
 
 // Enrich resolves commit metadata from GitHub and returns any default-branch
-// backfill job the caller may choose to enqueue.
+// backfill job the caller may choose to enqueue. The job starts at the parent of
+// a default-branch commit, or at the fork point of any other commit, so that a
+// pull request finds its baseline before the default branch is measured again.
 func (p *GitHubProvider) Enrich(ctx context.Context, req Request) (*Info, *BackfillJob, error) {
 	if req.Commit == "" {
 		return nil, nil, nil
@@ -116,10 +119,14 @@ func (p *GitHubProvider) Enrich(ctx context.Context, req Request) (*Info, *Backf
 
 	info := enr.info
 	var job *BackfillJob
-	if info.Timestamp != nil && info.ForkPointSha != nil && *info.ForkPointSha == info.Sha {
+	from := info.ForkPointSha
+	if from != nil && *from == info.Sha {
+		from = info.Parent
+	}
+	if from != nil && *from != "" {
 		job = &BackfillJob{
 			RepoURL: repoURL, Spec: enr.spec,
-			DefaultBranch: enr.defaultBranch, Until: *info.Timestamp,
+			DefaultBranch: enr.defaultBranch, From: *from,
 		}
 	}
 	return info, job, nil
@@ -134,10 +141,12 @@ type enrichment struct {
 }
 
 // enrich performs the in-request GitHub calls in legacy order: commit
-// metadata, branch resolution (explicit branch > pr_number > default branch),
-// then the fork point (merge base against the default branch). The default
+// metadata, the fork point (merge base against the default branch), then the
+// branch name (explicit branch > pr_number > default branch). The default
 // branch is fetched once and reused for the fork-point base (legacy fetches it
-// twice; same dependency set). Any error aborts the whole enrichment.
+// twice; same dependency set). An error aborts the whole enrichment, except in
+// the pull request lookup: it runs last and only names the branch, so without
+// it the commit keeps everything else.
 func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request) (enrichment, error) {
 	var zero enrichment
 	spec, ok := repoSpec(repoURL)
@@ -157,20 +166,23 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 		return zero, fmt.Errorf("resolve default branch: %w", err)
 	}
 
-	branch := req.Branch
-	if branch == "" && req.PRNumber != nil {
-		branch, err = p.client.prBranch(ctx, spec, *req.PRNumber)
-		if err != nil {
-			return zero, fmt.Errorf("resolve branch from pr %d: %w", *req.PRNumber, err)
-		}
-	}
-	if branch == "" {
-		branch = defaultBranch
-	}
-
 	forkPoint, err := p.client.mergeBase(ctx, spec, defaultBranch, req.Commit)
 	if err != nil {
 		return zero, fmt.Errorf("resolve fork point: %w", err)
+	}
+
+	branch := &defaultBranch
+	if req.Branch != "" {
+		branch = &req.Branch
+	} else if req.PRNumber != nil {
+		label, err := p.client.prBranch(ctx, spec, *req.PRNumber)
+		if err != nil {
+			slog.Warn("github pull request lookup failed; storing commit without a branch name",
+				"repository", repoURL, "sha", req.Commit, "pr_number", *req.PRNumber, "error", err)
+			branch = nil
+		} else if label != "" {
+			branch = &label
+		}
 	}
 
 	ts := meta.Timestamp
@@ -183,7 +195,7 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 		AuthorLogin:  meta.AuthorLogin,
 		AuthorAvatar: meta.AuthorAvatar,
 		Timestamp:    &ts,
-		Branch:       &branch,
+		Branch:       branch,
 		ForkPointSha: &forkPoint,
 	}
 	return enrichment{info: info, spec: spec, defaultBranch: defaultBranch}, nil

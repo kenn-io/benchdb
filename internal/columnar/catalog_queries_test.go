@@ -139,7 +139,7 @@ func TestCatalogPagesMergeAndRefresh(t *testing.T) {
 	}
 
 	require.NoError(t, store.DeleteBenchmarkResult(ctx, ids[1]))
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, ids[4], []byte(`{"exclude_from_history":true}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, ids[4], func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }))
 	for _, phase := range []string{"overlay", "compacted"} {
 		if phase == "compacted" {
 			_, err := e.Maintain(ctx)

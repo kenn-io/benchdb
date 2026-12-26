@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -161,7 +162,8 @@ type commitJSON struct {
 // parseCommit converts a GitHub commit object to the column subset: first
 // parent, author date (the authored-at time, not the commit date), first
 // message line truncated to 240 characters, and the author identity (login and
-// avatar are null when GitHub cannot associate a user account).
+// avatar are null when GitHub cannot associate a user account). The name is cut
+// to the column's 100 characters, because Git does not limit it.
 func parseCommit(cj commitJSON) (parsedCommit, error) {
 	ts, err := time.Parse(time.RFC3339, cj.Commit.Author.Date)
 	if err != nil {
@@ -170,7 +172,7 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 	p := parsedCommit{
 		Timestamp:  ts.UTC(),
 		Message:    firstLine240(cj.Commit.Message),
-		AuthorName: cj.Commit.Author.Name,
+		AuthorName: truncateRunes(cj.Commit.Author.Name, 100),
 	}
 	if len(cj.Parents) > 0 {
 		p.Parent = &cj.Parents[0].Sha
@@ -186,9 +188,13 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 // (runes, matching Python's [:240] slice; the column is varchar(250)).
 func firstLine240(msg string) string {
 	line, _, _ := strings.Cut(msg, "\n")
-	r := []rune(line)
-	if len(r) > 240 {
-		r = r[:240]
+	return truncateRunes(line, 240)
+}
+
+func truncateRunes(s string, limit int) string {
+	r := []rune(s)
+	if len(r) > limit {
+		r = r[:limit]
 	}
 	return string(r)
 }
@@ -259,55 +265,23 @@ func (c *GitHubClient) mergeBase(ctx context.Context, spec, base, sha string) (s
 	return cmp.MergeBaseCommit.Sha, nil
 }
 
-// commitsOnBranch pages GET /repos/{spec}/commits for the branch between since
-// and until (both inclusive, per the GitHub API; the backfill trims the bounds).
-// The branch's "org:" prefix is stripped for the query (legacy commit.py:707).
-func (c *GitHubClient) commitsOnBranch(ctx context.Context, spec, branch string, since, until time.Time) ([]commitJSON, error) {
-	if _, b, found := strings.Cut(branch, ":"); found {
-		branch = b
-	}
-	base := fmt.Sprintf("%s/repos/%s/commits?per_page=100&sha=%s&since=%s&until=%s",
-		c.baseURL, spec, url.QueryEscape(branch), isoZ(since), isoZ(until))
-	// A deadline-bearing ctx (the provider's per-resolve budget) stays
-	// authoritative. A deadline-less ctx (the backfiller's root context) would
-	// let getJSON's retry loop spin on a persistently failing page forever, so
-	// bound each page fetch.
-	_, hasDeadline := ctx.Deadline()
-	var all []commitJSON
-	for page := 1; ; page++ {
-		var batch []commitJSON
-		err := c.fetchPage(ctx, fmt.Sprintf("%s&page=%d", base, page), hasDeadline, &batch)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, batch...)
-		if len(batch) < 100 {
-			return all, nil
-		}
-	}
-}
-
-// fetchPage fetches one commits-list page, applying a per-page timeout only
-// when the caller's context carries no deadline of its own.
-func (c *GitHubClient) fetchPage(ctx context.Context, u string, hasDeadline bool, out *[]commitJSON) error {
-	if hasDeadline {
-		return c.getJSON(ctx, u, out)
-	}
-	pageCtx, cancel := context.WithTimeout(ctx, backfillCallTimeout)
+// commitsFrom fetches one page of GET /repos/{spec}/commits: the commit sha and
+// its ancestors, newest first. Pages start at 1. The page gets its own timeout,
+// because the backfiller's root context has none and the retry loop would spin on
+// a persistently failing page forever.
+func (c *GitHubClient) commitsFrom(ctx context.Context, spec, sha string, page, perPage int) ([]commitJSON, error) {
+	ctx, cancel := context.WithTimeout(ctx, backfillCallTimeout)
 	defer cancel()
-	return c.getJSON(pageCtx, u, out)
-}
-
-// isoZ formats a timestamp the way the GitHub list API expects (legacy
-// commit.py:709-710: tz-naive ISO 8601 plus "Z").
-func isoZ(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05Z")
+	var commits []commitJSON
+	err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s/commits?per_page=%d&sha=%s&page=%d",
+		c.baseURL, spec, perPage, url.QueryEscape(sha), page), &commits)
+	return commits, err
 }
 
 // getJSON fetches url, retrying retryable failures (network errors, 5xx,
-// rate-limit 403s) with exponential backoff and jitter until ctx expires, and decodes
-// the 200 body into out. Token rotation on quota exhaustion follows
-// commit.py:944-973: rotate and retry until rotations exceed the pool size.
+// rate limits) with exponential backoff and jitter until ctx expires, and decodes
+// the 200 body into out. A refused token or an exhausted quota rotates the token
+// pool and retries until rotations exceed the pool size.
 func (c *GitHubClient) getJSON(ctx context.Context, u string, out any) error {
 	rotations := 0
 	refreshedSource := false
@@ -353,7 +327,7 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	if err != nil {
 		return nil, false, fmt.Errorf("build github request: %w", err)
 	}
-	tok, err := c.token(ctx)
+	tok, position, err := c.token(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("get github authentication token: %w", err)
 	}
@@ -373,10 +347,17 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		return body, false, nil
+	case resp.StatusCode == http.StatusForbidden && bytes.Contains(body, []byte("Resource not accessible")):
+		// The credential lacks a permission, so waiting cannot help.
+		return nil, false, fmt.Errorf("unexpected github response 403 for %s: %.150s", u, string(body))
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, false, &unauthorizedError{requestURL: u, token: tok, body: string(body)}
-	case resp.StatusCode == http.StatusForbidden:
-		retryable, ferr := c.handle403(resp, rotations)
+		rotated := c.rotate(position, rotations)
+		if rotated {
+			slog.Warn("github: token refused, trying the next one", "token_position", position%int64(len(c.tokens))+1)
+		}
+		return nil, rotated, &unauthorizedError{requestURL: u, token: tok, body: string(body)}
+	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusTooManyRequests:
+		retryable, ferr := c.handleRateLimit(resp, position, rotations)
 		return nil, retryable, ferr
 	case resp.StatusCode >= 500:
 		return nil, true, fmt.Errorf("github %d for %s", resp.StatusCode, u)
@@ -385,32 +366,45 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (b
 	}
 }
 
-// token returns the current auth token, or "" when unauthenticated.
-func (c *GitHubClient) token(ctx context.Context) (string, error) {
+// token returns the current auth token, or "" when unauthenticated, and the
+// pool index it was read at.
+func (c *GitHubClient) token(ctx context.Context) (string, int64, error) {
 	if c.tokenSource != nil {
-		return c.tokenSource.Token(ctx)
+		tok, err := c.tokenSource.Token(ctx)
+		return tok, 0, err
 	}
 	if len(c.tokens) == 0 {
-		return "", nil
+		return "", 0, nil
 	}
-	return c.tokens[int(c.cur.Load())%len(c.tokens)], nil
+	position := c.cur.Load()
+	return c.tokens[int(position)%len(c.tokens)], position, nil
 }
 
-// handle403 decides whether a 403 is retryable. Quota exhausted (remaining: 0)
-// rotates the token pool and retries until every token has been tried once,
-// then fails permanently with errQuotaExhausted (legacy commit.py:944-973).
-// Other 403s are transient rate limiting; the backoff loop absorbs them.
-func (c *GitHubClient) handle403(resp *http.Response, rotations *int) (bool, error) {
-	if resp.Header.Get("x-ratelimit-remaining") != "0" {
-		return true, errors.New("github 403 (rate limited, quota remaining)")
+// rotate moves the pool off the token read at position and reports whether the
+// request may try again. A request gives up after more rotations than the pool
+// has tokens. When another request already moved the pool, it stays where it
+// is, so concurrent failures of one token do not skip the next one.
+func (c *GitHubClient) rotate(position int64, rotations *int) bool {
+	if len(c.tokens) < 2 {
+		return false
 	}
-	if len(c.tokens) > 1 {
-		c.cur.Add(1)
-		*rotations++
-		if *rotations <= len(c.tokens) {
-			slog.Info("github: quota exhausted, rotated auth token")
-			return true, errors.New("github 403 (quota exhausted, token rotated)")
-		}
+	c.cur.CompareAndSwap(position, position+1)
+	*rotations++
+	return *rotations <= len(c.tokens)
+}
+
+// handleRateLimit decides whether a 403 or 429 is retryable; GitHub sends
+// either for a rate limit. An exhausted quota (remaining: 0) rotates the token
+// pool and fails permanently with errQuotaExhausted once the pool is spent
+// (legacy commit.py:944-973). Others are transient rate limiting; the backoff
+// loop absorbs them.
+func (c *GitHubClient) handleRateLimit(resp *http.Response, position int64, rotations *int) (bool, error) {
+	if resp.Header.Get("x-ratelimit-remaining") != "0" {
+		return true, fmt.Errorf("github %d (rate limited, quota remaining)", resp.StatusCode)
+	}
+	if c.rotate(position, rotations) {
+		slog.Info("github: quota exhausted, rotated auth token")
+		return true, fmt.Errorf("github %d (quota exhausted, token rotated)", resp.StatusCode)
 	}
 	return false, errQuotaExhausted
 }
