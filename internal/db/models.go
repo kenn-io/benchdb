@@ -416,6 +416,9 @@ type CiRunReport struct {
 	Report      []byte
 	Summary     []byte
 	Evaluation  int32
+	Repository  *string
+	CommitSha   *string
+	RunReasons  []byte
 }
 
 type CliLoginCode struct {
