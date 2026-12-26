@@ -27,12 +27,12 @@ var (
 )
 
 // BackfillJob asks the ancestry backfiller to catch up the default branch of a
-// repo through Until (the enriched commit's author timestamp).
+// repo through From: that commit and those of its ancestors that are missing.
 type BackfillJob struct {
 	RepoURL       string // normalized https URL (commit.repository column value)
 	Spec          string // "org/repo" for API calls
 	DefaultBranch string // "org:branch" form (commit.branch column value)
-	Until         time.Time
+	From          string // full sha of a default-branch commit
 }
 
 // BackfillEnqueuer accepts backfill jobs; *Backfiller implements it, and tests
@@ -48,7 +48,8 @@ type BackfillEnqueuer interface {
 // including a parent request context with little time remaining, degrades the
 // same way, and the unknown row persists permanently (resubmission
 // short-circuits on it; only the Phase 6 repair job re-enriches). Successful
-// enrichment of a default-branch commit enqueues an async ancestry backfill.
+// enrichment enqueues an async backfill of the default-branch history the commit
+// builds on.
 type GitHubProvider struct {
 	client   *GitHubClient
 	budget   time.Duration
@@ -99,7 +100,9 @@ func (p *GitHubProvider) Resolve(ctx context.Context, req Request) (*Info, error
 }
 
 // Enrich resolves commit metadata from GitHub and returns any default-branch
-// backfill job the caller may choose to enqueue.
+// backfill job the caller may choose to enqueue. The job starts at the parent of
+// a default-branch commit, or at the fork point of any other commit, so that a
+// pull request finds its baseline before the default branch is measured again.
 func (p *GitHubProvider) Enrich(ctx context.Context, req Request) (*Info, *BackfillJob, error) {
 	if req.Commit == "" {
 		return nil, nil, nil
@@ -116,10 +119,14 @@ func (p *GitHubProvider) Enrich(ctx context.Context, req Request) (*Info, *Backf
 
 	info := enr.info
 	var job *BackfillJob
-	if info.Timestamp != nil && info.ForkPointSha != nil && *info.ForkPointSha == info.Sha {
+	from := info.ForkPointSha
+	if from != nil && *from == info.Sha {
+		from = info.Parent
+	}
+	if from != nil && *from != "" {
 		job = &BackfillJob{
 			RepoURL: repoURL, Spec: enr.spec,
-			DefaultBranch: enr.defaultBranch, Until: *info.Timestamp,
+			DefaultBranch: enr.defaultBranch, From: *from,
 		}
 	}
 	return info, job, nil

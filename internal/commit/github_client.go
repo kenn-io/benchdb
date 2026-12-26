@@ -162,7 +162,8 @@ type commitJSON struct {
 // parseCommit converts a GitHub commit object to the column subset: first
 // parent, author date (the authored-at time, not the commit date), first
 // message line truncated to 240 characters, and the author identity (login and
-// avatar are null when GitHub cannot associate a user account).
+// avatar are null when GitHub cannot associate a user account). The name is cut
+// to the column's 100 characters, because Git does not limit it.
 func parseCommit(cj commitJSON) (parsedCommit, error) {
 	ts, err := time.Parse(time.RFC3339, cj.Commit.Author.Date)
 	if err != nil {
@@ -171,7 +172,7 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 	p := parsedCommit{
 		Timestamp:  ts.UTC(),
 		Message:    firstLine240(cj.Commit.Message),
-		AuthorName: cj.Commit.Author.Name,
+		AuthorName: truncateRunes(cj.Commit.Author.Name, 100),
 	}
 	if len(cj.Parents) > 0 {
 		p.Parent = &cj.Parents[0].Sha
@@ -187,9 +188,13 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 // (runes, matching Python's [:240] slice; the column is varchar(250)).
 func firstLine240(msg string) string {
 	line, _, _ := strings.Cut(msg, "\n")
-	r := []rune(line)
-	if len(r) > 240 {
-		r = r[:240]
+	return truncateRunes(line, 240)
+}
+
+func truncateRunes(s string, limit int) string {
+	r := []rune(s)
+	if len(r) > limit {
+		r = r[:limit]
 	}
 	return string(r)
 }
@@ -260,49 +265,17 @@ func (c *GitHubClient) mergeBase(ctx context.Context, spec, base, sha string) (s
 	return cmp.MergeBaseCommit.Sha, nil
 }
 
-// commitsOnBranch pages GET /repos/{spec}/commits for the branch between since
-// and until (both inclusive, per the GitHub API; the backfill trims the bounds).
-// The branch's "org:" prefix is stripped for the query (legacy commit.py:707).
-func (c *GitHubClient) commitsOnBranch(ctx context.Context, spec, branch string, since, until time.Time) ([]commitJSON, error) {
-	if _, b, found := strings.Cut(branch, ":"); found {
-		branch = b
-	}
-	base := fmt.Sprintf("%s/repos/%s/commits?per_page=100&sha=%s&since=%s&until=%s",
-		c.baseURL, spec, url.QueryEscape(branch), isoZ(since), isoZ(until))
-	// A deadline-bearing ctx (the provider's per-resolve budget) stays
-	// authoritative. A deadline-less ctx (the backfiller's root context) would
-	// let getJSON's retry loop spin on a persistently failing page forever, so
-	// bound each page fetch.
-	_, hasDeadline := ctx.Deadline()
-	var all []commitJSON
-	for page := 1; ; page++ {
-		var batch []commitJSON
-		err := c.fetchPage(ctx, fmt.Sprintf("%s&page=%d", base, page), hasDeadline, &batch)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, batch...)
-		if len(batch) < 100 {
-			return all, nil
-		}
-	}
-}
-
-// fetchPage fetches one commits-list page, applying a per-page timeout only
-// when the caller's context carries no deadline of its own.
-func (c *GitHubClient) fetchPage(ctx context.Context, u string, hasDeadline bool, out *[]commitJSON) error {
-	if hasDeadline {
-		return c.getJSON(ctx, u, out)
-	}
-	pageCtx, cancel := context.WithTimeout(ctx, backfillCallTimeout)
+// commitsFrom fetches one page of GET /repos/{spec}/commits: the commit sha and
+// its ancestors, newest first. Pages start at 1. The page gets its own timeout,
+// because the backfiller's root context has none and the retry loop would spin on
+// a persistently failing page forever.
+func (c *GitHubClient) commitsFrom(ctx context.Context, spec, sha string, page, perPage int) ([]commitJSON, error) {
+	ctx, cancel := context.WithTimeout(ctx, backfillCallTimeout)
 	defer cancel()
-	return c.getJSON(pageCtx, u, out)
-}
-
-// isoZ formats a timestamp the way the GitHub list API expects (legacy
-// commit.py:709-710: tz-naive ISO 8601 plus "Z").
-func isoZ(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05Z")
+	var commits []commitJSON
+	err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s/commits?per_page=%d&sha=%s&page=%d",
+		c.baseURL, spec, perPage, url.QueryEscape(sha), page), &commits)
+	return commits, err
 }
 
 // getJSON fetches url, retrying retryable failures (network errors, 5xx,

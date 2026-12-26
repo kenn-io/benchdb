@@ -65,7 +65,7 @@ func TestGitHubProviderEnrichesDefaultBranchCommit(t *testing.T) {
 	assert.Equal(t, "https://github.com/org/repo", rec.jobs[0].RepoURL)
 	assert.Equal(t, "org/repo", rec.jobs[0].Spec)
 	assert.Equal(t, "org:main", rec.jobs[0].DefaultBranch)
-	assert.True(t, rec.jobs[0].Until.Equal(*info.Timestamp))
+	assert.Equal(t, "4beb514d071c9beec69b8917b5265e77ade22fb3", rec.jobs[0].From, "the commit itself is stored by the caller")
 }
 
 func TestGitHubProviderEnrichReturnsBackfillJobWithoutCountingUnknown(t *testing.T) {
@@ -140,7 +140,8 @@ func TestGitHubProviderPRNumberResolvesBranch(t *testing.T) {
 	assert.Equal(t, "someuser:feature", *info.Branch)
 	require.NotNil(t, info.ForkPointSha)
 	assert.Equal(t, "otherforkpoint", *info.ForkPointSha)
-	assert.Empty(t, rec.jobs, "non-default-branch commit must not enqueue backfill")
+	require.Len(t, rec.jobs, 1)
+	assert.Equal(t, "otherforkpoint", rec.jobs[0].From, "a pull request needs the default branch up to its fork point")
 }
 
 func TestGitHubProviderKeepsCommitWhenPullRequestLookupFails(t *testing.T) {

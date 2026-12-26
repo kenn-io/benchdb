@@ -1072,7 +1072,7 @@ benchdb admin repair-commits \
 | `--cursor` | none | Resume from a previous run's `next_cursor`. |
 | `--limit` | `100` | Maximum rows to inspect. |
 | `--dry-run` | off | Report repairs without updating rows. |
-| `--backfill` | off | Queue ancestry backfill for earlier commits when repairing default-branch commits. |
+| `--backfill` | off | Queue ancestry backfill for the default-branch commits that a repaired commit builds on. |
 | `--backfill-timeout` | `2m` | How long to wait for queued backfill to drain before returning. |
 | `--github-timeout` | `20s` | GitHub enrichment timeout. |
 | `--format` | `text` | `text` or `json`. |
