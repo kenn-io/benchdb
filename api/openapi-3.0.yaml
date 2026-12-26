@@ -2363,6 +2363,8 @@ components:
         error:
           additionalProperties: true
           type: object
+          x-oapi-codegen-extra-tags:
+            json: error,omitzero
         github:
           $ref: "#/components/schemas/GitHubInfo"
         info:

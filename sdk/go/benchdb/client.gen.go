@@ -7590,7 +7590,7 @@ type SubmitRequest struct {
 	ChangeAnnotations map[string]any `json:"change_annotations,omitempty"`
 	ClusterInfo       *ClusterInfo   `json:"cluster_info,omitempty"`
 	Context           map[string]any `json:"context"`
-	ErrorData         map[string]any `json:"error,omitempty"`
+	ErrorData         map[string]any `json:"error,omitzero"`
 	Github            GitHubInfo     `json:"github"`
 	Info              map[string]any `json:"info,omitempty"`
 	MachineInfo       *MachineInfo   `json:"machine_info,omitempty"`
