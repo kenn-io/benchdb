@@ -906,7 +906,7 @@ func (q *Queries) SelectAlertEventsWithoutDelivery(ctx context.Context, arg Sele
 const selectAlertRunsToScore = `-- name: SelectAlertRunsToScore :many
 SELECT
   cr.run_id,
-  (cr.report->>'commit_sha')::text AS commit_sha,
+  cr.commit_sha::text AS commit_sha,
   cr.evaluated_at,
   coalesce((cr.evaluated_at, cr.run_id COLLATE "C") < (
     SELECT s.finalized_at, s.run_id COLLATE "C" FROM alert_scored_run s
@@ -915,19 +915,16 @@ SELECT
     LIMIT 1
   ), false)::boolean AS late
 FROM alert_rule r
-JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
+JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.repository = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
 WHERE r.id = $1
   AND r.report_start_at IS NOT NULL
   AND cr.evaluated_at >= r.report_start_at
-  AND cr.report->>'commit_sha' IS NOT NULL
-  AND (r.run_reason IS NULL OR EXISTS (
-    SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-    WHERE run->>'run_reason' = r.run_reason
-  ))
+  AND cr.commit_sha IS NOT NULL
+  AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
   AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
     SELECT 1 FROM commit c
-    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+    WHERE c.repository = r.repository AND c.sha = cr.commit_sha
       AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
@@ -988,15 +985,12 @@ UPDATE alert_rule r
 SET report_start_at = (
   SELECT max(cr.evaluated_at)
   FROM ci_run_report cr
-  WHERE cr.evaluation = 1 AND cr.report->>'repository' = r.repository
-    AND cr.report->>'commit_sha' IS NOT NULL
-    AND (r.run_reason IS NULL OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-      WHERE run->>'run_reason' = r.run_reason
-    ))
+  WHERE cr.evaluation = 1 AND cr.repository = r.repository
+    AND cr.commit_sha IS NOT NULL
+    AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
     AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
       SELECT 1 FROM commit c
-      WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+      WHERE c.repository = r.repository AND c.sha = cr.commit_sha
         AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
     ))
 )

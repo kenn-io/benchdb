@@ -66,9 +66,12 @@ A name matches the `name` tag that your results submit. Upper and lower case
 matter. A new benchmark whose name fits a pattern appears without a change to
 the file.
 
-A misspelled field is an error that names the line. One section can show up to
-500 histories for each machine. If a pattern finds more, the section asks for a
-longer name.
+A misspelled field is an error that names the line.
+
+One section can show up to 500 histories for each machine. A benchmark gets
+another history when its context changes, for example with a new compiler.
+Histories without a result at the commits on the page do not count. If a section
+finds more than 500, it asks for a longer name or fewer commits.
 
 ## Several suites on one page
 

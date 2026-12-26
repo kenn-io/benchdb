@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/benchdb/internal/storage"
 )
 
-const latestMigrationVersion = 28
+const latestMigrationVersion = 29
 
 func TestMigrateAddsSavedReportsToExistingDatabase(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
