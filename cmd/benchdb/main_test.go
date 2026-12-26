@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -2199,6 +2201,58 @@ func TestRenderHistoryCSVPreservesFractionalCommitTimestamps(t *testing.T) {
 	assert.Equal(t, "commit_time,result_id,commit_hash,svs,mean,unit,svs_type", csvLines[0])
 	assert.Equal(t, "2024-01-01T12:00:00.123456789Z,early-result,early-commit,1,1.25,s,min", csvLines[1])
 	assert.Equal(t, "2024-01-01T12:00:00.987654321Z,late-result,late-commit,2,1.25,s,min", csvLines[2])
+}
+
+func TestRenderHistoryCSVKeepsCloseValuesApart(t *testing.T) {
+	at := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	unit := "B"
+	sample := func(id string, value float64) benchdb.HistorySample {
+		return benchdb.HistorySample{BenchmarkResultID: id, CommitTimestamp: &at, SingleValueSummary: value, Mean: &value, Unit: &unit}
+	}
+	series := &benchdb.HistorySeries{Samples: []benchdb.HistorySample{sample("a", 1073741824), sample("b", 1073741825)}}
+
+	out, err := renderHistoryCSV("a", series)
+	require.NoError(t, err)
+
+	rows, err := csv.NewReader(strings.NewReader(strings.Join(nonCommentCSVLines(string(out)), "\n"))).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for i, want := range []float64{1073741824, 1073741825} {
+		for _, column := range []int{3, 4} { // svs and mean
+			got, err := strconv.ParseFloat(rows[i+1][column], 64)
+			require.NoError(t, err)
+			assert.Equal(t, want, got) //nolint:testifylint // exact round trip is the contract
+		}
+	}
+}
+
+func TestRenderHistoryCSVWritesNumbersWithoutExponents(t *testing.T) {
+	at := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	unit := "ns"
+	for _, tc := range []struct {
+		value float64
+		want  string
+	}{
+		{1000000, "1000000"},
+		{12345678, "12345678"},
+		{1073741825, "1073741825"},
+		{0.0000125, "0.0000125"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			series := &benchdb.HistorySeries{Samples: []benchdb.HistorySample{{
+				BenchmarkResultID: "a", CommitTimestamp: &at, SingleValueSummary: tc.value, Mean: &tc.value, Unit: &unit,
+			}}}
+
+			out, err := renderHistoryCSV("a", series)
+			require.NoError(t, err)
+
+			lines := nonCommentCSVLines(string(out))
+			require.Len(t, lines, 2)
+			columns := strings.Split(lines[1], ",")
+			assert.Equal(t, tc.want, columns[3], "svs")
+			assert.Equal(t, tc.want, columns[4], "mean")
+		})
+	}
 }
 
 // TestDecodeFixtureRequests pins local payload decoding: one JSON object remains
