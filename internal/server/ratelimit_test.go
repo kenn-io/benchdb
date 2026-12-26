@@ -65,13 +65,20 @@ func TestRateLimitAppliesTighterBucketToHeavyReads(t *testing.T) {
 			return rec.Code
 		}
 
-		// Heavy burst is 10 at default 20/100.
-		for range 10 {
+		// Heavy burst is 10 at default 20/100 and is shared across heavy endpoints
+		// such as /api/history and /api/benchmarks/{benchmark_id}.
+		for range 5 {
 			assert.Equal(t, http.StatusNoContent, do("/api/history"))
 		}
+		for range 5 {
+			assert.Equal(t, http.StatusNoContent, do("/api/benchmarks/bench-1"))
+		}
 		assert.Equal(t, http.StatusTooManyRequests, do("/api/history"))
-		// Normal non-heavy reads still have plenty of general burst left.
+		assert.Equal(t, http.StatusTooManyRequests, do("/api/benchmarks/bench-1"))
+		// Lightweight verdict-backed reads like /api/runs/recent and /api/benchmarks
+		// still have plenty of general burst left.
 		assert.Equal(t, http.StatusNoContent, do("/api/runs/recent"))
+		assert.Equal(t, http.StatusNoContent, do("/api/benchmarks"))
 	})
 }
 
@@ -129,22 +136,71 @@ func TestRateLimitNormalizesIPv6To64AndBoundsMemory(t *testing.T) {
 		require.Len(t, limiter.buckets, 2)
 
 		// Additional distinct IPs beyond maxEntries use the shared overflow bucket
-		// without growing the map or evicting active empty buckets.
+		// without growing the map, evicting active empty buckets, or rescanning on
+		// every request within rateLimitSweepInterval.
 		ip3 := netip.MustParseAddr("198.51.100.3")
 		ip4 := netip.MustParseAddr("198.51.100.4")
+		ip5 := netip.MustParseAddr("198.51.100.5")
 		ok, _ = limiter.allow(ip3, false, now)
 		assert.True(t, ok, "overflow bucket starts with one burst")
-		ok, _ = limiter.allow(ip4, false, now)
+		assert.Equal(t, 1, limiter.sweeps)
+		ok, _ = limiter.allow(ip4, false, now.Add(100*time.Millisecond))
 		assert.False(t, ok, "overflow bucket is shared across excess IPs")
+		ok, _ = limiter.allow(ip5, false, now.Add(200*time.Millisecond))
+		assert.False(t, ok)
+		assert.Equal(t, 1, limiter.sweeps, "repeated untracked requests must not rescan within sweep interval")
 		assert.Len(t, limiter.buckets, 2, "bucket table stays bounded at MaxEntries")
 		// Original active IP's empty bucket was not evicted or reset.
 		ok, _ = limiter.allow(ip2, false, now)
 		assert.False(t, ok)
 
-		// After the idle eviction window passes, stale entries are evicted for new IPs.
-		later := now.Add(limiter.idleEvictAfter + time.Second)
+		// After both full replenishment and the sweep interval pass, stale entries
+		// are evicted for new IPs.
+		later := now.Add(rateLimitSweepInterval + time.Second)
 		ok, _ = limiter.allow(ip3, false, later)
 		assert.True(t, ok)
 		assert.Contains(t, limiter.buckets, ip3)
+	})
+}
+
+func TestRateLimitRetainsEntriesUntilFullReplenishment(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	t.Run("slow rate with large replenishment window is not reset after 15 minutes", func(t *testing.T) {
+		limiter := newIPRateLimiter(RateLimitConfig{RequestsPerSecond: 0.01, Burst: 36, MaxEntries: 1})
+		ip1 := netip.MustParseAddr("198.51.100.1")
+		ip2 := netip.MustParseAddr("198.51.100.2")
+		for range 36 {
+			ok, _ := limiter.allow(ip1, false, now)
+			require.True(t, ok)
+		}
+		// 900s later only 9 tokens have refilled (not full 36), so ip1 stays tracked.
+		ok, _ := limiter.allow(ip2, false, now.Add(900*time.Second))
+		assert.True(t, ok)
+		assert.Contains(t, limiter.buckets, ip1, "partially replenished bucket must not be evicted")
+
+		// After 3600s both buckets are fully replenished, so ip1 can be evicted safely.
+		ok, _ = limiter.allow(ip2, false, now.Add(3600*time.Second))
+		assert.True(t, ok)
+		assert.NotContains(t, limiter.buckets, ip1)
+		assert.Contains(t, limiter.buckets, ip2)
+	})
+
+	t.Run("sub-1-rps bucket is retained past 900 seconds", func(t *testing.T) {
+		limiter := newIPRateLimiter(RateLimitConfig{RequestsPerSecond: 0.0001, Burst: 1, MaxEntries: 1})
+		ip1 := netip.MustParseAddr("198.51.100.1")
+		ip2 := netip.MustParseAddr("198.51.100.2")
+		ok, _ := limiter.allow(ip1, false, now)
+		require.True(t, ok)
+
+		// At 900s ip1 has only 0.09 tokens (< 1), so it must not be evicted or allowed.
+		_, _ = limiter.allow(ip2, false, now.Add(900*time.Second))
+		assert.Contains(t, limiter.buckets, ip1)
+		ok, _ = limiter.allow(ip1, false, now.Add(900*time.Second))
+		assert.False(t, ok)
+
+		// After 10,000s ip1 has fully replenished to 1 token and may be evicted.
+		_, _ = limiter.allow(ip2, false, now.Add(10_000*time.Second))
+		assert.NotContains(t, limiter.buckets, ip1)
 	})
 }

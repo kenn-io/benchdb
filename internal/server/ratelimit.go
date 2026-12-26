@@ -27,6 +27,10 @@ const (
 	// dashboard browsing and CI bursts while stopping a single IP from holding
 	// all heavy read slots indefinitely.
 	minHeavyRateLimitRPS = 2.0
+	// rateLimitSweepInterval bounds how often a full bucket table is scanned
+	// for replenished entries, preventing O(maxEntries) work on every untracked
+	// request during an active high-cardinality flood.
+	rateLimitSweepInterval = 5 * time.Second
 )
 
 // RateLimitConfig configures per-client-IP HTTP rate limiting.
@@ -55,9 +59,16 @@ func newTokenBucket(burst int, now time.Time) tokenBucket {
 	return tokenBucket{tokens: float64(burst), last: now}
 }
 
+func (b *tokenBucket) tokensAt(rps float64, burst int, now time.Time) float64 {
+	if !now.After(b.last) {
+		return b.tokens
+	}
+	return min(float64(burst), b.tokens+now.Sub(b.last).Seconds()*rps)
+}
+
 func (b *tokenBucket) refill(rps float64, burst int, now time.Time) {
 	if now.After(b.last) {
-		b.tokens = min(float64(burst), b.tokens+now.Sub(b.last).Seconds()*rps)
+		b.tokens = b.tokensAt(rps, burst, now)
 		b.last = now
 	}
 }
@@ -90,7 +101,8 @@ type ipRateLimiter struct {
 	heavyBurst     int
 	trustedProxies []netip.Prefix
 	maxEntries     int
-	idleEvictAfter time.Duration
+	lastSweep      time.Time
+	sweeps         int
 	buckets        map[netip.Addr]*clientBuckets
 	overflow       *clientBuckets
 }
@@ -106,12 +118,6 @@ func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
 	if maxEntries <= 0 {
 		maxEntries = defaultRateLimitMaxEntries
 	}
-	const maxIdleEvict = 15 * time.Minute
-	idleSeconds := max(math.Ceil(float64(burst)/cfg.RequestsPerSecond), math.Ceil(float64(heavyBurst)/heavyRPS))
-	idleEvictAfter := maxIdleEvict
-	if idleSeconds < maxIdleEvict.Seconds() {
-		idleEvictAfter = max(time.Duration(idleSeconds)*time.Second, time.Minute)
-	}
 	return &ipRateLimiter{
 		rps:            cfg.RequestsPerSecond,
 		burst:          burst,
@@ -119,7 +125,6 @@ func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
 		heavyBurst:     heavyBurst,
 		trustedProxies: cfg.TrustedProxies,
 		maxEntries:     maxEntries,
-		idleEvictAfter: idleEvictAfter,
 		buckets:        make(map[netip.Addr]*clientBuckets),
 	}
 }
@@ -152,9 +157,12 @@ func (l *ipRateLimiter) entryFor(key netip.Addr, now time.Time) *clientBuckets {
 	if entry, ok := l.buckets[key]; ok {
 		return entry
 	}
-	if len(l.buckets) >= l.maxEntries {
+	if len(l.buckets) >= l.maxEntries && now.Sub(l.lastSweep) >= rateLimitSweepInterval {
+		l.lastSweep = now
+		l.sweeps++
 		for k, e := range l.buckets {
-			if now.Sub(e.lastSeen) >= l.idleEvictAfter {
+			if e.general.tokensAt(l.rps, l.burst, now) >= float64(l.burst) &&
+				e.heavy.tokensAt(l.heavyRPS, l.heavyBurst, now) >= float64(l.heavyBurst) {
 				delete(l.buckets, k)
 			}
 		}
