@@ -418,3 +418,67 @@ func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams
 	}
 	return items, nil
 }
+
+const selectTrendSeries = `-- name: SelectTrendSeries :many
+SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+FROM benchmark_result_local br
+JOIN hardware hw ON hw.id = br.hardware_id
+JOIN "case" cs ON cs.id = br.case_id
+JOIN context ctx ON ctx.id = br.context_id
+JOIN commit c ON c.id = br.commit_id
+WHERE br.commit_repo_url = $1
+  AND hw.name = $2
+  AND br.error IS NULL
+  AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+  AND c.sha = c.fork_point_sha
+  AND c."timestamp" IS NOT NULL
+  AND ($3::timestamp IS NULL OR c."timestamp" >= $3)
+  AND ($4::timestamp IS NULL OR c."timestamp" <= $4)
+ORDER BY br.history_fingerprint
+`
+
+type SelectTrendSeriesParams struct {
+	Repository string
+	Hardware   string
+	Since      *time.Time
+	Until      *time.Time
+}
+
+type SelectTrendSeriesRow struct {
+	HistoryFingerprint string
+	CaseName           string
+	CaseTags           []byte
+	ContextTags        []byte
+}
+
+// The series with a history member on the machine within the time bounds. It
+// reads no measurements.
+func (q *Queries) SelectTrendSeries(ctx context.Context, arg SelectTrendSeriesParams) ([]SelectTrendSeriesRow, error) {
+	rows, err := q.db.Query(ctx, selectTrendSeries,
+		arg.Repository,
+		arg.Hardware,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectTrendSeriesRow{}
+	for rows.Next() {
+		var i SelectTrendSeriesRow
+		if err := rows.Scan(
+			&i.HistoryFingerprint,
+			&i.CaseName,
+			&i.CaseTags,
+			&i.ContextTags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

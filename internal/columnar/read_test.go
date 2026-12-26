@@ -99,6 +99,10 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, series, 1)
 	seriesCursor := series[0].LatestCommitTimestamp
+	trendSeries := storage.TrendSeriesParams{Repository: series[0].CommitRepoUrl, Hardware: series[0].HardwareName}
+	listed, err := pg.SelectTrendSeries(ctx, trendSeries)
+	require.NoError(t, err)
+	require.NotEmpty(t, listed)
 	boundHistory, err := pg.SelectHistoryForFingerprint(ctx, summary.Fingerprint)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(boundHistory), 3, "the bound needs members on both sides")
@@ -123,6 +127,14 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		{"history", func(st storage.Store) (any, error) { return st.SelectHistoryForFingerprint(ctx, summary.Fingerprint) }},
 		{"history-asof", func(st storage.Store) (any, error) {
 			return st.SelectHistoryForFingerprintsAsOf(ctx, []string{summary.Fingerprint}, asOf)
+		}},
+		{"trend-series", func(st storage.Store) (any, error) {
+			return st.SelectTrendSeries(ctx, trendSeries)
+		}},
+		{"trend-series-since", func(st storage.Store) (any, error) {
+			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{
+				Repository: trendSeries.Repository, Hardware: trendSeries.Hardware, Since: &seriesCursor, Until: &asOf,
+			})
 		}},
 		{"trends", func(st storage.Store) (any, error) {
 			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Until: &asOf, Commits: 1000})

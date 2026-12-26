@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -25,7 +24,6 @@ import (
 type Store struct {
 	q                  *Queries
 	recentRunBatchSize int32
-	browseCommitLimit  int32
 }
 
 const (
@@ -962,6 +960,21 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 	return historyAsOfRowsFromRows(rows), nil
 }
 
+// SelectTrendSeries lists the series of one repository on one machine.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
+	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
+		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrendSeriesRow, len(rows))
+	for i, r := range rows {
+		out[i] = storage.TrendSeriesRow(r)
+	}
+	return out, nil
+}
+
 // SelectTrendRows returns the fingerprints' members at their newest commits.
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
 	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
@@ -1071,14 +1084,6 @@ func (s *Store) RecentRunBatchSize() int32 {
 	return RecentRunCandidateBatchSize
 }
 
-// WithBrowseCommitLimit returns a copy of s that browses series in the newest
-// limit commits with results. Zero keeps the default for the page.
-func (s *Store) WithBrowseCommitLimit(limit int32) *Store {
-	out := *s
-	out.browseCommitLimit = limit
-	return &out
-}
-
 // recentRunIDs stops after finding the requested page of distinct runs. Only
 // one set of seen IDs survives between batches, so deep pages use linear space.
 func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams, batchSize int32) ([]string, error) {
@@ -1158,12 +1163,8 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		}
 		return seriesPageRowsFromFingerprintRows(rows), nil
 	}
-	var q string
-	if p.Q != nil {
-		q = *p.Q
-	}
-	if q != "" || p.Complete {
-		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, q)
+	if p.Q != nil && *p.Q != "" {
+		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, *p.Q)
 		if err != nil {
 			return nil, err
 		}
@@ -1208,7 +1209,7 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		ActiveUntil:       p.ActiveUntil,
 		CursorTs:          p.CursorTs,
 		Repository:        p.Repository,
-		SearchCommitLimit: cmp.Or(s.browseCommitLimit, seriesBrowseRecentCommitLimit(p)),
+		SearchCommitLimit: seriesBrowseRecentCommitLimit(p),
 		Hardware:          p.Hardware,
 		CursorFp:          p.CursorFp,
 		PageSize:          p.PageSize,
@@ -1369,7 +1370,7 @@ func benchmarkStatusFromRank(rank int32) (string, error) {
 }
 
 func seriesQNeedsCompleteSearch(p storage.SeriesListParams) bool {
-	return p.Complete || p.Hardware != nil || p.Repository != nil || p.ActiveSince != nil || p.ActiveUntil != nil
+	return p.Hardware != nil || p.Repository != nil || p.ActiveSince != nil || p.ActiveUntil != nil
 }
 
 func seriesQRecentCommitLimit(pageSize int32) int32 {

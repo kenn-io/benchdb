@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/benchdb/internal/api"
-	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/service"
 )
 
@@ -147,19 +145,6 @@ func TestTrendsReadsOnlyTheRequestedCommits(t *testing.T) {
 	mixed := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
 	assert.False(t, mixed.OlderCommits)
 	assert.Empty(t, mixed.Series, "values in two units do not compare")
-}
-
-func TestTrendsFindsSeriesBehindTheCommitsThatBrowsingReads(t *testing.T) {
-	tapi, pool, _ := seedAPI(t)
-	for i, name := range []string{"retired", "current", "current", "current"} {
-		seedResult(t, tapi, seedOpts{name: name, sha: shaN(i), ts: day(i), data: []float64{1}})
-	}
-	_, browsesTwoCommits := humatest.New(t)
-	api.NewReadHandler(service.NewReader(db.NewStore(pool).WithBrowseCommitLimit(2))).Register(browsesTwoCommits)
-	got := getTrends(t, browsesTwoCommits, url.Values{"hardware": {"m1"}, "name": {"*"}})
-	assert.Len(t, got.Commits, 4)
-	require.Len(t, got.Series, 2)
-	assert.Equal(t, "retired", got.Series[1].Name)
 }
 
 func TestTrendsNameTakesEverythingButTheStarLiterally(t *testing.T) {

@@ -72,6 +72,9 @@ type Store interface {
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
 	// fingerprint up to asOf, ordered by fingerprint and then commit time.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
+	// SelectTrendSeries lists every series that can have a history member in
+	// the time bounds. Some may have none, so callers check the rows.
+	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
 	// SelectTrendRows returns the requested fingerprints' history members at
 	// their newest commits, ordered by fingerprint and then commit time. Rows
 	// carry only the measurements and the commit.
@@ -763,9 +766,6 @@ type SeriesListParams struct {
 	CursorTs    *time.Time
 	CursorFp    *string
 	PageSize    int32
-	// Complete lists matching series however old they are. Without it, a store
-	// may look only at recent commits when nothing else narrows the list.
-	Complete bool
 }
 
 // SeriesMembersParams selects a bounded recent tail for each requested
@@ -777,6 +777,22 @@ type SeriesMembersParams struct {
 	// Through keeps members ordered at or before this result, before the tail
 	// limit applies, so an older page row is scored against its own history.
 	Through *SeriesMemberBound
+}
+
+// TrendSeriesParams selects the series of one repository on one machine.
+type TrendSeriesParams struct {
+	Repository string
+	Hardware   string
+	Since      *time.Time
+	Until      *time.Time
+}
+
+// TrendSeriesRow names a series: its benchmark and the context it ran in.
+type TrendSeriesRow struct {
+	HistoryFingerprint string
+	CaseName           string
+	CaseTags           []byte
+	ContextTags        []byte
 }
 
 // TrendRowsParams selects history members on one shared commit axis: the newest
