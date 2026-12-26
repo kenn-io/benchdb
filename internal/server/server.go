@@ -67,6 +67,7 @@ func newHandler(store Store, authn *auth.Authenticator, provider commit.Provider
 	register(huma.NewGroup(humago.New(mux, config), basePath), store, authn, provider, authHandler, artifacts, firstString(publicBaseURL))
 	metrics := newMetricsRecorder(provider)
 	metrics.storage, _ = store.(api.StorageStatusReader)
+	metrics.metricsPath = basePath + "/metrics"
 	mux.HandleFunc(basePath+"/metrics", metrics.serveMetrics)
 	mux.Handle(basePath+"/", http.StripPrefix(basePath, spaHandler(assets, basePath)))
 	limited := limitHeavyReads(mux, basePath, heavyReadSlots, heavyReadWait)
