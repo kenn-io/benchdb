@@ -65,7 +65,7 @@ WHERE br.error IS NULL AND br.commit_id IS NOT NULL AND `+facts, args, "info", "
 JOIN `+rows[0]+` inf ON inf.id=br.info_id
 JOIN `+rows[1]+` hw ON hw.id=br.hardware_id
 JOIN `+rows[2]+` c ON c.id=br.commit_id
-WHERE `+where+` `+order, args, withinBytes(s.historyBytes, scanHistory))
+WHERE `+where+` `+order, args, scanHistory)
 		return err
 	})
 	return
@@ -89,8 +89,9 @@ func referencedRows(ctx context.Context, q queryer, keys string, args []any, tab
 	for i := range values {
 		targets[i] = &values[i]
 	}
+	source := metered(ctx, rows)
 	for rows.Next() {
-		if err := rows.Scan(targets...); err != nil {
+		if err := source.Scan(targets...); err != nil {
 			return nil, err
 		}
 		for i, value := range values {
@@ -147,7 +148,7 @@ c.sha,c.repository,c.message,c."timestamp",br.benchmark_id,br.case_id,cs.name,cs
 ctx.tags,hw.id,hw.type,br.commit_repo_url`+historyJoins+`
 JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
 WHERE `+historyMembership+` AND br.benchmark_id=$1
-ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, withinBytes(s.historyBytes, scanBenchmarkHistory))
+ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, scanBenchmarkHistory)
 		return err
 	})
 	return

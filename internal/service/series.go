@@ -337,6 +337,8 @@ func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, 
 	items := make([]SeriesListItem, 0, pageSize)
 	var last *storage.SeriesPageRow
 	for len(items) < pageSize {
+		// Each batch replaces the one before it, so only one is held at a time.
+		ctx := storage.WithReadBudget(ctx, r.readBytes)
 		rows, err := r.store.SelectSeriesPage(ctx, storage.SeriesListParams{
 			Q:           q.Q,
 			Hardware:    q.Hardware,

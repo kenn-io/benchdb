@@ -106,7 +106,7 @@ func (v *Verdicts) process(ctx context.Context, claim storage.VerdictClaim) erro
 		return v.store.FinishVerdictClaim(ctx, claim)
 	case storage.VerdictKindBenchmark:
 		rows, err := v.store.SelectHistoryForBenchmark(ctx, claim.Key)
-		if errors.Is(err, storage.ErrHistoryTooLarge) {
+		if errors.Is(err, storage.ErrReadTooLarge) {
 			// A retry would load the same history. Keep the stored status.
 			log.Printf("verdicts: benchmark %q keeps its last status: %v", claim.Key, err)
 			return v.store.FinishVerdictClaim(ctx, claim)
@@ -239,10 +239,16 @@ func runAttention(
 	if errors.Is(err, ErrNotFound) {
 		return nil, ciReportBaselineDependency{}, nil
 	}
+	refusal := ""
 	if invalid, ok := errors.AsType[*ValidationError](err); ok {
+		refusal = invalid.Message
+	} else if errors.Is(err, storage.ErrReadTooLarge) {
+		refusal = "the runs and their history are too large to load at once"
+	}
+	if refusal != "" {
 		return &RecentRunAttention{
 			Status:       CIReportStatusActionRequired,
-			StatusReason: "CI report could not be evaluated: " + invalid.Message,
+			StatusReason: "CI report could not be evaluated: " + refusal,
 			ReportURL:    reporter.ciReportURL(q, repository, commitSHA, CIReportBaselineForkPoint, 0, 0),
 		}, ciReportBaselineDependency{}, nil
 	}

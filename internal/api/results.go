@@ -183,6 +183,9 @@ func (h *Handler) setBaselineOverride(ctx context.Context, in *SetBaselineOverri
 		if ve, ok := errors.AsType[*service.ValidationError](err); ok {
 			return nil, huma.Error422UnprocessableEntity(ve.Message)
 		}
+		if tooLarge := tooLargeError(err); tooLarge != nil {
+			return nil, tooLarge
+		}
 		return nil, err
 	}
 	detail, err := h.reader.ResultDetail(ctx, in.ID)

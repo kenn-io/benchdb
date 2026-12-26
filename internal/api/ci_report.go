@@ -125,5 +125,8 @@ func mapCIReportError(err error) error {
 	if errors.Is(err, service.ErrNotFound) {
 		return huma.Error404NotFound("not found")
 	}
+	if tooLarge := tooLargeError(err); tooLarge != nil {
+		return tooLarge
+	}
 	return err
 }

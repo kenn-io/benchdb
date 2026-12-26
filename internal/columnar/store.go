@@ -16,12 +16,12 @@ type Store struct {
 	// snapshot is set on the transaction-scoped Store of report
 	// finalization. Its reads reuse that one analytical snapshot.
 	snapshot *ReadSnapshot
-	// historyBytes bounds one history read; see storage.MaxHistoryBytes.
-	historyBytes int
+	// readBytes bounds a read whose caller set no read budget.
+	readBytes int
 }
 
 func NewStore(postgres *db.Store, engine *Engine) *Store {
-	return &Store{Store: postgres, engine: engine, historyBytes: storage.MaxHistoryBytes}
+	return &Store{Store: postgres, engine: engine, readBytes: storage.MaxReadBytes}
 }
 
 type queryer interface {
@@ -44,6 +44,9 @@ func (s *Store) read(ctx context.Context, scope queryScope, fn func(context.Cont
 // fn selects facts itself before each fact query, so one read can discover
 // keys and then narrow to their files.
 func (s *Store) pinned(ctx context.Context, fn func(context.Context, *ReadSnapshot) error) error {
+	if storage.ReadBudgetFrom(ctx) == nil {
+		ctx = storage.WithReadBudget(ctx, s.readBytes)
+	}
 	if s.snapshot != nil {
 		return fn(ctx, s.snapshot)
 	}

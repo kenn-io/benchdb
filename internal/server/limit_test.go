@@ -43,10 +43,19 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, (<-request(http.MethodHead, "/base/api/history/some-result")).Code,
 			"HEAD runs the same read as GET")
 
-		waiting := get("/base/api/benchmarks/some-benchmark")
+		waiting := map[string]<-chan *httptest.ResponseRecorder{}
+		for _, path := range []string{
+			"/base/api/ci/reports/some-run", "/base/api/history", "/base/api/series",
+			"/base/api/benchmarks/some-benchmark", "/base/api/compare/benchmark-results",
+		} {
+			waiting[path] = get(path)
+			assert.Empty(t, waiting[path], "%s waits for the slot", path)
+		}
 		close(release)
 		assert.Equal(t, http.StatusNoContent, (<-first).Code)
-		assert.Equal(t, http.StatusNoContent, (<-waiting).Code, "a waiting read takes the freed slot")
+		for path, response := range waiting {
+			assert.Equal(t, http.StatusNoContent, (<-response).Code, "%s takes the freed slot", path)
+		}
 	})
 }
 

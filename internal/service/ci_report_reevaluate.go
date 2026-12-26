@@ -10,6 +10,7 @@ import (
 // reevaluate retains the saved run, commit and measurement selections. Only
 // analysis changes; later submissions never replace the recorded comparison.
 func (r *CIReporter) reevaluate(ctx context.Context, report *CIReport, resultIDs []string) error {
+	ctx = storage.WithReadBudget(ctx, r.readBytes)
 	ids := slices.Clone(resultIDs)
 	seen := make(map[string]bool)
 	// Metadata groups share comparison rows; analyze each measurement once.
@@ -53,7 +54,7 @@ func (r *CIReporter) reevaluate(ctx context.Context, report *CIReport, resultIDs
 		comp.Analysis, comp.Reason, comp.HistoryPoints = nil, nil, nil
 		comp.HistoryRequired = 0
 	}
-	history := r.batchedHistory(pending, heldBytes(rows))
+	history := r.batchedHistory(pending)
 	for _, item := range pending {
 		if err := r.analyzeComparison(ctx, &report.Comparisons[item.index], item, report.Threshold, report.ThresholdZ, history); err != nil {
 			return err

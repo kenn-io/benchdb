@@ -67,10 +67,12 @@ until it is `null`.
 A few limits keep one request from using up the server's memory:
 
 - The server runs four large reads at a time: a CI report, a saved report, a
-  history, a comparison, or one benchmark's history. Others wait up to a minute,
-  then get a `503` with `Retry-After`.
-- A history or report that needs more than 512 MiB of stored results is refused
-  with a `422`, and a report over 64 MiB cannot be saved.
+  history, a comparison, one benchmark's history, or a page of series. Others
+  wait up to a minute, then get a `503` with `Retry-After`.
+- A request that has to read more than 512 MiB of stored results is refused with
+  a `422`. A CI report reads its own results twice, once to find the baseline
+  and once to compare, and both count.
+- A report over 64 MiB cannot be saved.
 - `run_ids` and `baseline_run_ids` hold up to 25,600 characters, and the recent
   runs `offset` goes up to 10,000.
 

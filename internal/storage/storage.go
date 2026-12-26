@@ -22,14 +22,6 @@ import (
 // to its own not-found error for the API layer.
 var ErrNotFound = errors.New("storage: entity not found")
 
-// ErrHistoryTooLarge marks a history or report read stopped at MaxHistoryBytes.
-var ErrHistoryTooLarge = errors.New("storage: history is too large to load")
-
-// MaxHistoryBytes bounds the stored results one history or report request holds
-// in memory. The rows carry every raw measurement, and neither the archive nor a
-// submission limits how many a series or run gathers.
-const MaxHistoryBytes = 512 << 20
-
 // ErrConflict marks a unique submission-key race that the service resolves by lookup.
 var ErrConflict = errors.New("storage: entity conflict")
 
@@ -631,11 +623,6 @@ type BenchmarkHistoryRow struct {
 	Repository   string
 }
 
-// Size estimates the memory the row holds, for MaxHistoryBytes.
-func (r BenchmarkHistoryRow) Size() int {
-	return r.HistoryRow.Size() + len(r.CaseTags) + len(r.ContextTags)
-}
-
 // HistoryRow is one member of a fingerprint's history series: a non-errored,
 // default-branch, commit-joined result. The read service computes the plotted
 // single value summary from Unit and Data. Data is dense ([]float64, not the
@@ -662,22 +649,6 @@ type HistoryRow struct {
 	CommitTimestamp       *time.Time
 }
 
-// historyRowOverhead approximates a row's fixed fields and short strings.
-const historyRowOverhead = 512
-
-// Size estimates the memory the row holds, for MaxHistoryBytes.
-func (r HistoryRow) Size() int {
-	return historyRowOverhead + 8*len(r.Data) + len(r.RunTags) + len(r.InfoTags) +
-		len(r.ChangeAnnotations) + len(r.OptionalBenchmarkInfo) + len(r.CommitMessage)
-}
-
-// Size estimates the memory the row holds, for MaxHistoryBytes. Each
-// measurement is a pointer and the number it points to.
-func (r CIReportResultRow) Size() int {
-	return historyRowOverhead + 16*len(r.Data) + len(r.CaseTags) + len(r.ContextTags) + len(r.InfoTags) +
-		len(r.Error) + len(r.ChangeAnnotations) + len(r.OptionalBenchmarkInfo)
-}
-
 // CompareResultRow is the per-result input to the compare endpoint: SVS inputs,
 // the history fingerprint, the run id, and the timestamps used as the baseline
 // execution cutoff. CommitID/CommitTimestamp are nil for a result
@@ -693,11 +664,6 @@ type CompareResultRow struct {
 	Error                 []byte
 	CommitID              *string
 	CommitTimestamp       *time.Time
-}
-
-// Size estimates the memory the row holds, for MaxHistoryBytes.
-func (r CompareResultRow) Size() int {
-	return historyRowOverhead + 16*len(r.Data) + len(r.Error) + len(r.OptionalBenchmarkInfo)
 }
 
 // ListResultsParams is the filter + pagination input for the list endpoint. Nil
@@ -938,15 +904,6 @@ type CIReportRunRow struct {
 	CommitMessage      *string
 }
 
-// Size estimates the memory the row holds, for MaxHistoryBytes.
-func (r CIReportRunRow) Size() int {
-	size := historyRowOverhead + len(r.RunTags)
-	if r.CommitMessage != nil {
-		size += len(*r.CommitMessage)
-	}
-	return size
-}
-
 // CIReportRunKey identifies the selected result rows for a run on one exact
 // commit. run_id alone is not unique across commits in existing BenchDB data.
 type CIReportRunKey struct {
@@ -976,10 +933,6 @@ type CIReportCandidateRow struct {
 	ResultTimestamp    time.Time
 	UsableTimestamp    *time.Time
 }
-
-// Size estimates the memory the row holds, for MaxHistoryBytes. The row has
-// only identities and times.
-func (r CIReportCandidateRow) Size() int { return 256 }
 
 // CIReportResultRow is a report result joined to display identity, hardware,
 // and optional commit metadata. The service compares rows by run_id and

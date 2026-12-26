@@ -85,7 +85,7 @@ func (i *Ingester) SetBaselineOverride(ctx context.Context, id, throughResultID 
 	}
 	rows, err := i.store.SelectHistoryForFingerprint(ctx, result.HistoryFingerprint)
 	if err != nil {
-		return historyReadError("select history for baseline override", err)
+		return fmt.Errorf("select history for baseline override: %w", err)
 	}
 	override, err := baselineOverrideFromHistory(rows, id, throughResultID)
 	if err != nil {

@@ -25,6 +25,9 @@ const defaultSVSMode = stats.SVSModeBest
 // computes the single value summary from persisted data; it holds no state.
 type Reader struct {
 	store storage.Store
+	// readBytes bounds the stored data one comparison, or one batch of series,
+	// reads.
+	readBytes int
 	// A status is computed, not stored, so a status filter reads series until a
 	// page fills. These bound how many it reads at a time and per request.
 	seriesFilterBatch int
@@ -33,7 +36,7 @@ type Reader struct {
 
 // NewReader builds a Reader over the store.
 func NewReader(store storage.Store) *Reader {
-	return &Reader{store: store, seriesFilterBatch: 200, seriesFilterLimit: 2000}
+	return &Reader{store: store, readBytes: storage.MaxReadBytes, seriesFilterBatch: 200, seriesFilterLimit: 2000}
 }
 
 // Hardware is the hardware subset returned with a result.
@@ -358,22 +361,13 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 func (r *Reader) History(ctx context.Context, fingerprint string) (*HistorySeries, error) {
 	rows, err := r.store.SelectHistoryForFingerprint(ctx, fingerprint)
 	if err != nil {
-		return nil, historyReadError("select history", err)
+		return nil, fmt.Errorf("select history: %w", err)
 	}
 	samples, err := historySamples(rows)
 	if err != nil {
 		return nil, err
 	}
 	return &HistorySeries{HistoryFingerprint: fingerprint, Samples: samples}, nil
-}
-
-// historyReadError tells the client when a history is over the size limit,
-// which a retry cannot fix.
-func historyReadError(op string, err error) error {
-	if errors.Is(err, storage.ErrHistoryTooLarge) {
-		return &ValidationError{Message: "the benchmark history is too large to load in one request"}
-	}
-	return fmt.Errorf("%s: %w", op, err)
 }
 
 func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {

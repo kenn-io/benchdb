@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	// Each heavy read can hold storage.MaxHistoryBytes until its response is
+	// Each heavy read can hold storage.MaxReadBytes until its response is
 	// written, so this many bound the memory anonymous readers can take.
 	heavyReadSlots = 4
 	// heavyReadWait covers a burst, such as several CI jobs asking for reports.
@@ -19,14 +19,14 @@ const (
 	heavyWriteTimeout = 2 * time.Minute
 )
 
-// isHeavyRead matches the reads that load whole histories or reports. The mux
-// sends HEAD to the GET handler, which does the same work.
+// isHeavyRead matches the reads that load whole histories, reports, or series.
+// The mux sends HEAD to the GET handler, which does the same work.
 func isHeavyRead(r *http.Request, basePath string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
 	path := strings.TrimPrefix(r.URL.Path, basePath)
-	if path == "/api/ci/report" || path == "/api/history" || path == "/api/compare/benchmark-results" {
+	if path == "/api/ci/report" || path == "/api/history" || path == "/api/series" || path == "/api/compare/benchmark-results" {
 		return true
 	}
 	for _, prefix := range []string{"/api/ci/reports/", "/api/history/", "/api/benchmarks/"} {

@@ -91,6 +91,7 @@ func (r *Reader) Compare(
 	threshold, thresholdZ float64,
 	allowSeriesChange bool,
 ) (*CompareResult, error) {
+	ctx = storage.WithReadBudget(ctx, r.readBytes)
 	baseline, err := r.loadCompareResult(ctx, baselineID)
 	if err != nil {
 		return nil, err
@@ -104,10 +105,7 @@ func (r *Reader) Compare(
 
 func (r *Reader) historyAsOf(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 	rows, err := r.store.SelectHistoryForFingerprintsAsOf(ctx, []string{fingerprint}, *baseline.CommitTimestamp)
-	if err != nil {
-		return nil, historyReadError("select lookback history", err)
-	}
-	return historyThroughBaseline(rows, baseline), nil
+	return historyThroughBaseline(rows, baseline), err
 }
 
 // A commit-time query can include later executions with the same commit time.

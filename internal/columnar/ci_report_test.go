@@ -261,18 +261,17 @@ func TestCIReportIgnoresErroredBaselinesAcrossArchive(t *testing.T) {
 			assert.Equal(t, wantRows, gotRows)
 
 			limited := NewStore(pg, e)
-			limited.historyBytes = gotRows[0].Size()
+			limited.readBytes = 1
 			_, err = limited.SelectCIReportRows(ctx, contKeys, baseKeys)
-			require.ErrorIs(t, err, storage.ErrHistoryTooLarge)
-			limited.historyBytes = 1
+			require.ErrorIs(t, err, storage.ErrReadTooLarge)
 			_, err = limited.SelectCIReportCandidateRows(ctx, baseKeys)
-			require.ErrorIs(t, err, storage.ErrHistoryTooLarge)
+			require.ErrorIs(t, err, storage.ErrReadTooLarge)
 			_, err = limited.SelectCIReportRunsByIDs(ctx, []string{baseline.RunID})
-			require.ErrorIs(t, err, storage.ErrHistoryTooLarge)
-			runs, err := store.SelectCIReportRunsByIDs(ctx, []string{baseline.RunID})
-			require.NoError(t, err)
-			_, err = limited.SelectCIReportRunsByCommits(ctx, *runs[0].CommitRepository, []string{*runs[0].CommitSha})
-			assert.ErrorIs(t, err, storage.ErrHistoryTooLarge)
+			require.ErrorIs(t, err, storage.ErrReadTooLarge)
+			_, err = limited.GetResultForCompare(ctx, gotRows[0].ResultID)
+			require.ErrorIs(t, err, storage.ErrReadTooLarge)
+			_, err = limited.SelectCIReportRows(storage.WithReadBudget(ctx, storage.MaxReadBytes), contKeys, baseKeys)
+			require.NoError(t, err, "the request's own budget replaces the store's")
 		})
 	}
 }

@@ -410,7 +410,7 @@ func laterHistoryRow(a, b storage.HistoryRow) bool {
 func (r *Reader) BenchmarkHistory(ctx context.Context, benchmarkID string) (*BenchmarkHistory, error) {
 	rows, err := r.store.SelectHistoryForBenchmark(ctx, benchmarkID)
 	if err != nil {
-		return nil, historyReadError("select benchmark history", err)
+		return nil, fmt.Errorf("select benchmark history: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil, ErrNotFound

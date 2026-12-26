@@ -246,9 +246,8 @@ type CIReporter struct {
 	store         storage.Store
 	reader        *Reader
 	publicBaseURL string
-	// historyBytes bounds the runs, results, and lookback history one report
-	// holds.
-	historyBytes int
+	// readBytes bounds all the stored data one report reads.
+	readBytes int
 }
 
 func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
@@ -256,10 +255,11 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 	if len(publicBaseURL) > 0 {
 		baseURL = publicBaseURL[0]
 	}
-	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL, historyBytes: storage.MaxHistoryBytes}
+	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL, readBytes: storage.MaxReadBytes}
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
+	ctx = storage.WithReadBudget(ctx, r.readBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err
@@ -330,13 +330,7 @@ func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, er
 
 	contenderRows, err := r.store.SelectCIReportRows(ctx, runKeys, nil)
 	if err != nil {
-		return nil, reportReadError("select ci report contender rows", err)
-	}
-	// The baseline search needs only identities. The read below loads the
-	// payloads again with their baselines, so do not hold two copies.
-	for i := range contenderRows {
-		row := &contenderRows[i]
-		row.Data, row.CaseTags, row.ContextTags, row.InfoTags, row.OptionalBenchmarkInfo = nil, nil, nil, nil, nil
+		return nil, fmt.Errorf("select ci report contender rows: %w", err)
 	}
 	contendersByRun := ciReportRowsByRunID(contenderRows)
 	var selections map[string]ciReportBaselineSelection
@@ -353,13 +347,9 @@ func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, er
 	baselineRunKeys := ciReportBaselineRunKeys(selections)
 	rows, err := r.store.SelectCIReportRows(ctx, runKeys, baselineRunKeys)
 	if err != nil {
-		return nil, reportReadError("select ci report rows", err)
+		return nil, fmt.Errorf("select ci report rows: %w", err)
 	}
-	held := heldBytes(selection.runs) + heldBytes(rows)
-	if held > r.historyBytes {
-		return nil, reportReadError("select ci report rows", storage.ErrHistoryTooLarge)
-	}
-	report.Comparisons, err = r.assembleComparisons(ctx, rows, selections, threshold, thresholdZ, held)
+	report.Comparisons, err = r.assembleComparisons(ctx, rows, selections, threshold, thresholdZ)
 	if err != nil {
 		return nil, err
 	}
@@ -368,15 +358,6 @@ func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, er
 	report.Status = report.deriveStatus()
 	report.StatusReason = report.deriveStatusReason()
 	return report, nil
-}
-
-// reportReadError tells the client when a report's runs or results are over the
-// size limit, which a retry cannot fix.
-func reportReadError(op string, err error) error {
-	if errors.Is(err, storage.ErrHistoryTooLarge) {
-		return &ValidationError{Message: "the report's runs or results are too large to load in one request"}
-	}
-	return fmt.Errorf("%s: %w", op, err)
 }
 
 func validateExplicitBaselineRunIDs(q CIReportQuery) error {
@@ -429,7 +410,7 @@ func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) 
 	}
 	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
 	if err != nil {
-		return ciReportRunSelection{}, reportReadError("select ci report runs by commit", err)
+		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
 	}
 	if len(q.RunIDs) == 0 {
 		out.runs = rows
@@ -444,7 +425,7 @@ func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) 
 func (r *CIReporter) selectRunOnlyRuns(ctx context.Context, runIDs []string) (ciReportRunSelection, error) {
 	rows, err := r.store.SelectCIReportRunsByIDs(ctx, runIDs)
 	if err != nil {
-		return ciReportRunSelection{}, reportReadError("select ci report runs by ids", err)
+		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by ids: %w", err)
 	}
 	if len(rows) == 0 {
 		return ciReportRunSelection{}, ErrNotFound
@@ -744,7 +725,7 @@ func (r *CIReporter) selectExplicitBaselineRuns(
 
 	baselineRows, err := r.store.SelectCIReportRunsByIDs(ctx, baselineRunIDs)
 	if err != nil {
-		return nil, reportReadError("select ci report explicit baseline runs", err)
+		return nil, fmt.Errorf("select ci report explicit baseline runs: %w", err)
 	}
 	baselineRowsByID := map[string][]storage.CIReportRunRow{}
 	for _, row := range baselineRows {
@@ -940,7 +921,7 @@ func (r *CIReporter) findBaselineRun(
 	repository := commit.NormalizeRepoURL(contender.CommitRepoURL)
 	runs, err := r.store.SelectCIReportRunsByCommits(ctx, repository, shas)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, false, reportReadError("select ci report baseline runs", err)
+		return ciReportBaselineCandidate{}, nil, false, fmt.Errorf("select ci report baseline runs: %w", err)
 	}
 	runsByCommit := map[string]map[string]storage.CIReportRunRow{}
 	candidateRunKeys := []storage.CIReportRunKey{}
@@ -963,7 +944,7 @@ func (r *CIReporter) findBaselineRun(
 	}
 	rows, err := r.store.SelectCIReportCandidateRows(ctx, candidateRunKeys)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, false, reportReadError("select ci report baseline candidate rows", err)
+		return ciReportBaselineCandidate{}, nil, false, fmt.Errorf("select ci report baseline candidate rows: %w", err)
 	}
 	latestByRunKey := map[string]time.Time{}
 	latestUsableByRunKey := map[string]time.Time{}
@@ -1108,20 +1089,10 @@ type ciReportPendingComparison struct {
 	baselineRow storage.CompareResultRow
 }
 
-// heldBytes is the memory that loaded rows hold, for storage.MaxHistoryBytes.
-func heldBytes[T interface{ Size() int }](rows []T) int {
-	total := 0
-	for _, row := range rows {
-		total += row.Size()
-	}
-	return total
-}
-
 // batchedHistory loads lookback history in one query per baseline commit time.
 // Each query asks only for the fingerprints compared against a baseline at that
-// time; comparisons without a baseline commit time never read history. held is
-// the size of the results the report already holds, which share its limit.
-func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison, held int) historyLoader {
+// time; comparisons without a baseline commit time never read history.
+func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) historyLoader {
 	requested := map[int64][]string{}
 	for _, comparison := range pending {
 		if at := comparison.baselineRow.CommitTimestamp; at != nil {
@@ -1141,13 +1112,10 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison, held in
 			}
 			rows, err := r.store.SelectHistoryForFingerprintsAsOf(ctx, fingerprints, asOf)
 			if err != nil {
-				return nil, historyReadError("select lookback history", err)
+				return nil, err
 			}
 			byFingerprint = map[string][]storage.HistoryRow{}
 			for _, row := range rows {
-				if held += row.Size(); held > r.historyBytes {
-					return nil, historyReadError("select lookback history", storage.ErrHistoryTooLarge)
-				}
 				byFingerprint[row.HistoryFingerprint] = append(byFingerprint[row.HistoryFingerprint], row)
 			}
 			loaded[key] = byFingerprint
@@ -1162,7 +1130,6 @@ func (r *CIReporter) assembleComparisons(
 	selections map[string]ciReportBaselineSelection,
 	threshold float64,
 	thresholdZ float64,
-	held int,
 ) ([]CIReportComparison, error) {
 	contenderRunKeys := map[string]bool{}
 	baselineRunKeys := map[string]bool{}
@@ -1238,7 +1205,7 @@ func (r *CIReporter) assembleComparisons(
 		comparisons = append(comparisons, comp)
 	}
 
-	history := r.batchedHistory(pending, held)
+	history := r.batchedHistory(pending)
 	for _, item := range pending {
 		if err := r.analyzeComparison(ctx, &comparisons[item.index], item, threshold, thresholdZ, history); err != nil {
 			return nil, err

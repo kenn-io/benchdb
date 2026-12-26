@@ -53,9 +53,9 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, wantAsOf, gotAsOf)
 
-		store.historyBytes = got[0].Size()
+		store.readBytes = 1
 		_, err = store.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
-		assert.ErrorIs(t, err, storage.ErrHistoryTooLarge)
+		assert.ErrorIs(t, err, storage.ErrReadTooLarge)
 	})
 	for _, table := range []string{"info", "commit"} {
 		assert.Positive(t, reads[table], "the history reads %s rows", table)

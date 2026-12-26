@@ -32,7 +32,7 @@ func (s *Store) SelectCIReportRunsByCommits(ctx context.Context, repository stri
 		}
 		out, err = collectRows(ctx, snapshot, `SELECT DISTINCT `+ciRunColumns+`
 FROM benchmark_result br JOIN "commit" c ON c.id=br.commit_id
-WHERE c.repository=$1 AND c.sha IN (SELECT unnest($2::VARCHAR[])) ORDER BY br.run_id,c.id`, []any{repository, shas}, withinBytes(s.historyBytes, scanCIRun))
+WHERE c.repository=$1 AND c.sha IN (SELECT unnest($2::VARCHAR[])) ORDER BY br.run_id,c.id`, []any{repository, shas}, scanCIRun)
 		return err
 	})
 	return
@@ -41,7 +41,7 @@ WHERE c.repository=$1 AND c.sha IN (SELECT unnest($2::VARCHAR[])) ORDER BY br.ru
 func (s *Store) SelectCIReportRunsByIDs(ctx context.Context, runIDs []string) ([]storage.CIReportRunRow, error) {
 	return readRows(ctx, s, queryScope{RunIDs: runIDs}, `SELECT DISTINCT `+ciRunColumns+`
 FROM benchmark_result br LEFT JOIN "commit" c ON c.id=br.commit_id
-WHERE br.run_id IN (SELECT unnest($1::VARCHAR[])) ORDER BY br.run_id`, []any{runIDs}, withinBytes(s.historyBytes, scanCIRun))
+WHERE br.run_id IN (SELECT unnest($1::VARCHAR[])) ORDER BY br.run_id`, []any{runIDs}, scanCIRun)
 }
 
 const ciCommitColumns = `id,sha,repository,parent,fork_point_sha,"timestamp",message`
@@ -110,10 +110,10 @@ SELECT br.run_id,br.commit_id,br.history_fingerprint,max(br."timestamp"),
 max(CASE WHEN br.error IS NULL THEN br."timestamp" END)
 FROM benchmark_result br JOIN selected s ON s.run_id=br.run_id AND s.commit_id=br.commit_id
 GROUP BY br.run_id,br.commit_id,br.history_fingerprint
-ORDER BY br.run_id,br.commit_id,br.history_fingerprint`, []any{ids, commits}, withinBytes(s.historyBytes, func(row rowScanner) (out storage.CIReportCandidateRow, err error) {
+ORDER BY br.run_id,br.commit_id,br.history_fingerprint`, []any{ids, commits}, func(row rowScanner) (out storage.CIReportCandidateRow, err error) {
 		err = row.Scan(&out.RunID, &out.CommitID, &out.HistoryFingerprint, &out.ResultTimestamp, &out.UsableTimestamp)
 		return
-	}))
+	})
 }
 
 func (s *Store) SelectCIReportRows(ctx context.Context, runs, baselineRuns []storage.CIReportRunKey) ([]storage.CIReportResultRow, error) {
@@ -147,14 +147,14 @@ JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
 JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
 LEFT JOIN "commit" c ON c.id=br.commit_id
 ORDER BY br.side_order,br.run_id,br.history_fingerprint,br."timestamp",br.id`,
-		[]any{ids, commits, baselineIDs, baselineCommits}, withinBytes(s.historyBytes, func(row rowScanner) (out storage.CIReportResultRow, err error) {
+		[]any{ids, commits, baselineIDs, baselineCommits}, func(row rowScanner) (out storage.CIReportResultRow, err error) {
 			err = row.Scan(&out.ResultID, &out.RunID, &out.ResultTimestamp, &out.HistoryFingerprint,
 				&out.CaseName, &out.CaseTags, &out.ContextTags, &out.InfoTags, &out.HardwareID, &out.HardwareType,
 				&out.HardwareName, &out.HardwareHash, &out.CommitID, &out.CommitSha, &out.CommitRepository,
 				&out.CommitParent, &out.CommitForkPointSha, &out.CommitTimestamp, &out.Unit,
 				nullableFloats{&out.Data}, &out.Error, &out.ChangeAnnotations, &out.OptionalBenchmarkInfo)
 			return
-		}))
+		})
 }
 
 // SelectRepositoryVerdictRuns discovers the repository's archived runs since
