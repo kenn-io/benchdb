@@ -26,28 +26,39 @@ func (q *Queries) GetCommitByShaRepo(ctx context.Context, arg GetCommitByShaRepo
 	return id, err
 }
 
-const getLatestCommitTimestampOnBranch = `-- name: GetLatestCommitTimestampOnBranch :one
-SELECT timestamp FROM commit
-WHERE repository = $1 AND branch = $2
-  AND timestamp IS NOT NULL AND timestamp < $3
-ORDER BY timestamp DESC
+const getFirstMissingAncestor = `-- name: GetFirstMissingAncestor :one
+WITH RECURSIVE chain AS (
+  SELECT $2::text AS sha, 1::integer AS depth
+
+  UNION ALL
+
+  SELECT c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.repository = $1::text AND c.sha = chain.sha
+  WHERE c.parent <> '' AND chain.depth < $3::integer
+)
+SELECT chain.sha FROM chain
+WHERE NOT EXISTS (
+  SELECT 1 FROM commit c
+  WHERE c.repository = $1::text AND c.sha = chain.sha
+)
 LIMIT 1
 `
 
-type GetLatestCommitTimestampOnBranchParams struct {
+type GetFirstMissingAncestorParams struct {
 	Repository string
-	Branch     *string
-	Timestamp  *time.Time
+	Sha        string
+	DepthLimit int32
 }
 
-// The ancestry backfill's "last tracked commit" lookup: the newest
-// default-branch commit strictly before the submitted commit's timestamp
-// (legacy backfill_default_branch_commits, commit.py:488-497).
-func (q *Queries) GetLatestCommitTimestampOnBranch(ctx context.Context, arg GetLatestCommitTimestampOnBranchParams) (*time.Time, error) {
-	row := q.db.QueryRow(ctx, getLatestCommitTimestampOnBranch, arg.Repository, arg.Branch, arg.Timestamp)
-	var timestamp *time.Time
-	err := row.Scan(&timestamp)
-	return timestamp, err
+// Follows parents from a commit and returns the first one that is not stored,
+// which may be the commit itself. No row means that the chain reaches a commit
+// without a parent, or that depth_limit commits in a row are stored.
+func (q *Queries) GetFirstMissingAncestor(ctx context.Context, arg GetFirstMissingAncestorParams) (string, error) {
+	row := q.db.QueryRow(ctx, getFirstMissingAncestor, arg.Repository, arg.Sha, arg.DepthLimit)
+	var sha string
+	err := row.Scan(&sha)
+	return sha, err
 }
 
 const insertCommit = `-- name: InsertCommit :one

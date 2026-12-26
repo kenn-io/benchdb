@@ -173,7 +173,7 @@ func TestArchiveTransferAndRestart(t *testing.T) {
 	// Hold manifest replacement after its snapshot has baked version 1, then
 	// publish version 2. Compaction must not erase the newer edit.
 	store := NewStore(pg, e)
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"generation":1}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"generation":1}`), nil }))
 	publicationLock, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = publicationLock.Rollback(ctx) }()
@@ -186,7 +186,7 @@ func TestArchiveTransferAndRestart(t *testing.T) {
 		candidates, err := filepath.Glob(filepath.Join(cfg.Dir, "data", "*.parquet"))
 		return err == nil && len(candidates) > len(stored)
 	}, 10*time.Second, 10*time.Millisecond)
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"generation":2}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"generation":2}`), nil }))
 	require.NoError(t, publicationLock.Commit(ctx))
 	require.NoError(t, <-maintenanceDone)
 	result, err := store.GetBenchmarkResultByID(ctx, id)

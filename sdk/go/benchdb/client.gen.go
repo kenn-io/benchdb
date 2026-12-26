@@ -4633,7 +4633,7 @@ func (g GetCiReportQueryBaseline) Validate() error {
 	}
 }
 
-// ListSeriesQueryStatus Only series with this status.
+// ListSeriesQueryStatus Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null.
 type ListSeriesQueryStatus string
 
 const (
@@ -4994,10 +4994,10 @@ type GetCiReportQuery struct {
 	CommitSha *string `json:"commit_sha,omitempty"`
 
 	// RunIds Comma-separated contender run IDs.
-	RunIds *string `json:"run_ids,omitempty"`
+	RunIds *string `json:"run_ids,omitempty" validate:"omitempty,max=25600"`
 
 	// BaselineRunIds Comma-separated explicit baseline run IDs, paired by position with run_ids.
-	BaselineRunIds *string `json:"baseline_run_ids,omitempty"`
+	BaselineRunIds *string `json:"baseline_run_ids,omitempty" validate:"omitempty,max=25600"`
 
 	// Baseline Automatic baseline selector.
 	Baseline *GetCiReportQueryBaseline `json:"baseline,omitempty"`
@@ -5011,6 +5011,16 @@ type GetCiReportQuery struct {
 
 func (g GetCiReportQuery) Validate() error {
 	var errors runtime.ValidationErrors
+	if g.RunIds != nil {
+		if err := typesValidator.Var(g.RunIds, "omitempty,max=25600"); err != nil {
+			errors = errors.Append("RunIds", err)
+		}
+	}
+	if g.BaselineRunIds != nil {
+		if err := typesValidator.Var(g.BaselineRunIds, "omitempty,max=25600"); err != nil {
+			errors = errors.Append("BaselineRunIds", err)
+		}
+	}
 	if g.Baseline != nil {
 		if v, ok := any(g.Baseline).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -5083,7 +5093,7 @@ type ListRecentRunsQuery struct {
 	Q *string `json:"q,omitempty" validate:"omitempty,max=2048"`
 
 	// Offset Number of matching runs to skip.
-	Offset *int32 `json:"offset,omitempty" validate:"omitempty,gte=0"`
+	Offset *int32 `json:"offset,omitempty" validate:"omitempty,gte=0,lte=10000"`
 
 	// PageSize Page size (max 100).
 	PageSize *int64 `json:"page_size,omitempty"`
@@ -5112,7 +5122,7 @@ type ListSeriesQuery struct {
 	// Fingerprint Filter by history fingerprint.
 	Fingerprint *string `json:"fingerprint,omitempty"`
 
-	// Status Only series with this status.
+	// Status Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null.
 	Status *ListSeriesQueryStatus `json:"status,omitempty"`
 
 	// ActiveSince Latest commit at or after this instant, RFC3339.
@@ -7749,7 +7759,7 @@ type SubmitRequest struct {
 	ChangeAnnotations map[string]any `json:"change_annotations,omitempty"`
 	ClusterInfo       *ClusterInfo   `json:"cluster_info,omitempty"`
 	Context           map[string]any `json:"context"`
-	ErrorData         map[string]any `json:"error,omitempty"`
+	ErrorData         map[string]any `json:"error,omitzero"`
 	Github            GitHubInfo     `json:"github"`
 	Info              map[string]any `json:"info,omitempty"`
 	MachineInfo       *MachineInfo   `json:"machine_info,omitempty"`

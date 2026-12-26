@@ -155,8 +155,13 @@ search reached a root commit or its 20-commit limit. If the 20-commit search
 runs out, narrow the report with `--run-ids` or pass `--baseline-run-ids`. The
 code is `incomplete_ancestry` when the search stopped earlier at a commit whose
 parent is not in BenchDB yet, or at a commit known only by its SHA whose
-metadata a commit repair has not filled in. Backfilling or repairing that
-history lets the search continue.
+metadata a commit repair has not filled in.
+
+With GitHub credentials, each result for a new commit makes BenchDB fetch the
+default-branch commits it still lacks, up to that commit or its fork point. This
+runs in the background, and it also fills gaps that a failed fetch left earlier.
+Create the report again once it is done. For a commit known only by its SHA, run
+[`benchdb admin repair-commits`](operations.md#repair-unknown-commits).
 
 ## Report status and exit codes
 

@@ -60,9 +60,11 @@ type Store interface {
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
 	InsertBenchmarkResult(ctx context.Context, p InsertBenchmarkResultParams) (string, error)
 	GetBenchmarkResultBySubmissionKey(ctx context.Context, key string) (SubmissionResult, error)
-	// UpdateBenchmarkResultChangeAnnotations replaces the change_annotations
-	// column with the service-computed merged object. Missing row -> ErrNotFound.
-	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, changeAnnotations []byte) error
+	// UpdateBenchmarkResultChangeAnnotations stores what update returns for the
+	// result's current change_annotations. It reads and writes them under the
+	// run lock, so overlapping updates apply one after the other. Missing row ->
+	// ErrNotFound.
+	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, update func(current []byte) ([]byte, error)) error
 	// DeleteBenchmarkResult hard-deletes one result row. Missing row -> ErrNotFound.
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
@@ -70,7 +72,8 @@ type Store interface {
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
-	// fingerprint up to asOf, ordered by fingerprint and then commit time.
+	// fingerprint up to asOf, ordered by fingerprint and then commit time. It
+	// omits the tags and commit messages, which scoring does not use.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
 	// SelectTrendSeries lists every series that can have a history member in
 	// the time bounds. Some may have none, so callers check the rows.

@@ -338,6 +338,7 @@ for optional in (
     "BENCHDB_ARCHIVE_S3_REGION",
     "BENCHDB_ARCHIVE_S3_URL_STYLE",
     "BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES",
+    "BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES",
 ):
     if os.environ.get(optional):
         keys.append(optional)

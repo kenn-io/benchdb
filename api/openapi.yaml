@@ -2506,6 +2506,8 @@ components:
         error:
           additionalProperties: true
           type: object
+          x-oapi-codegen-extra-tags:
+            json: error,omitzero
         github:
           $ref: "#/components/schemas/GitHubInfo"
         info:
@@ -3635,6 +3637,7 @@ paths:
           name: run_ids
           schema:
             description: Comma-separated contender run IDs.
+            maxLength: 25600
             type: string
         - description: Comma-separated explicit baseline run IDs, paired by position with run_ids.
           explode: false
@@ -3642,6 +3645,7 @@ paths:
           name: baseline_run_ids
           schema:
             description: Comma-separated explicit baseline run IDs, paired by position with run_ids.
+            maxLength: 25600
             type: string
         - description: Automatic baseline selector.
           explode: false
@@ -4042,6 +4046,7 @@ paths:
             default: 0
             description: Number of matching runs to skip.
             format: int32
+            maximum: 10000
             minimum: 0
             type: integer
         - description: Page size (max 100).
@@ -4113,12 +4118,12 @@ paths:
           schema:
             description: Filter by history fingerprint.
             type: string
-        - description: Only series with this status.
+        - description: Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null.
           explode: false
           in: query
           name: status
           schema:
-            description: Only series with this status.
+            description: Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null.
             enum:
               - regressed
               - improved

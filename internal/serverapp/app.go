@@ -33,6 +33,8 @@
 //	BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE Path to the App private-key PEM file.
 //	                          Configure either the static token pool or all three App
 //	                          settings. With neither, commits are synthesized locally.
+//	BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES Comma-separated "org/repo" list of
+//	                          private repositories whose commit details may be shown.
 //	BENCHDB_GITHUB_TIMEOUT   In-request GitHub enrichment budget (Go duration). Default 5s.
 //	BENCHDB_OIDC_ISSUER_URL  OIDC issuer URL. When any OIDC var is set, all three
 //	                          plus BENCHDB_INTENDED_BASE_URL and

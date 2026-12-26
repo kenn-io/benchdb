@@ -37,7 +37,7 @@ func (s *Store) FinalizeRunReport(ctx context.Context, runID string, resultIDs [
 		return storage.RunReport{}, err
 	}
 	err = s.engine.Read(ctx, func(ctx context.Context, analytical *ReadSnapshot) error {
-		transaction := &Store{Store: postgres, engine: s.engine, snapshot: analytical}
+		transaction := &Store{Store: postgres, engine: s.engine, snapshot: analytical, readBytes: s.readBytes}
 		actual, err := transaction.SelectRunResultIDs(ctx, runID)
 		if err != nil {
 			return err
@@ -76,7 +76,7 @@ func (s *Store) ReevaluateRunReport(ctx context.Context, runID string, build fun
 	}()
 	return s.Store.ReevaluateRunReport(ctx, runID, func(ctx context.Context, postgres storage.Store, original storage.RunReport, evaluation int) (saved storage.RunReport, err error) {
 		err = s.engine.Read(ctx, func(ctx context.Context, analytical *ReadSnapshot) error {
-			transaction := &Store{Store: postgres.(*db.Store), engine: s.engine, snapshot: analytical}
+			transaction := &Store{Store: postgres.(*db.Store), engine: s.engine, snapshot: analytical, readBytes: s.readBytes}
 			saved, err = build(ctx, transaction, original, evaluation)
 			return err
 		})

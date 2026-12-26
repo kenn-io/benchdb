@@ -72,10 +72,10 @@ func TestHotLogicalMutationsReleaseReceiptsAndArtifacts(t *testing.T) {
 	id := strings.Repeat("r", 50)
 	_, err := pool.Exec(ctx, `UPDATE benchmark_result SET change_annotations = '{}' WHERE id = $1`, id)
 	require.ErrorContains(t, err, "benchmark facts are immutable")
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"exclude_from_history":true}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }))
 	var firstVersion, nextVersion int64
 	require.NoError(t, pool.QueryRow(ctx, `SELECT version FROM result_mutation WHERE result_id = $1`, id).Scan(&firstVersion))
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"exclude_from_history":false}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":false}`), nil }))
 	require.NoError(t, pool.QueryRow(ctx, `SELECT version FROM result_mutation WHERE result_id = $1`, id).Scan(&nextVersion))
 	assert.Greater(t, nextVersion, firstVersion)
 	result, err := store.GetBenchmarkResultByID(ctx, id)
@@ -122,7 +122,7 @@ func TestArchiveMigrationRollbackKeepsLogicalAnnotations(t *testing.T) {
 	pool, ctx := dbtest.NewPool(t)
 	assertCurrentBaseline(t, ctx, pool)
 	id := strings.Repeat("r", 50)
-	require.NoError(t, db.NewStore(pool).UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"exclude_from_history":true}`)))
+	require.NoError(t, db.NewStore(pool).UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"exclude_from_history":true}`), nil }))
 	// Undo dependent migrations first, as the migration runner would.
 	for _, name := range []string{"000022_archive_transfer", "000014_remote_archive", "000013_managed_parquet_storage"} {
 		down, err := os.ReadFile("migrations/" + name + ".down.sql")
