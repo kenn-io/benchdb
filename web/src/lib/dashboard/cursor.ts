@@ -12,10 +12,13 @@ export interface Reading {
 /** Cursor is a commit in a section, and the benchmark whose chart it was picked in. */
 export interface Cursor {
   section: string;
+  /** Identifies the benchmark in its section. */
+  key: string;
   label: string;
   commits: TrendCommit[];
   at: number;
-  read: (at: number) => Reading[];
+  /** Reads the section as it is now, which can have other commits than those above. */
+  read: (sha: string) => Reading[];
 }
 
 export function cursorCommit(cursor: Cursor | null): TrendCommit | null {

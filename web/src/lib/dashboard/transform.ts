@@ -39,7 +39,10 @@ export interface SectionPiece {
 }
 
 export interface SectionRow {
-  /** The part of the name that the pattern leaves open. */
+  /** Name, tags, and unit. Benchmarks that differ in one of them are never drawn as one. */
+  key: string;
+  /** The part of the name that the pattern leaves open, and what else sets the
+   * benchmark apart from others in its section. */
   label: string;
   name: string;
   unit: string | null;
@@ -66,6 +69,7 @@ export interface SectionMachine {
 }
 
 export interface SectionEventChange {
+  key: string;
   label: string;
   changePercent: number;
   status: ChangeStatus;
@@ -87,6 +91,8 @@ export interface SectionEvent {
 export interface SectionData {
   commits: TrendCommit[];
   machines: SectionMachine[];
+  /** The chosen baseline, or null without one or when it is not among the commits. */
+  baseAt: number | null;
 }
 
 function matches(name: string, pattern: string): boolean {
@@ -116,6 +122,32 @@ export function changeStatus(changePercent: number, lessIsBetter: boolean | null
   return changePercent < 0 === lessIsBetter ? "improved" : "regressed";
 }
 
+function keyOf({ name, tags, unit }: TrendSeries): string {
+  return JSON.stringify([name, Object.entries(tags).sort(([a], [b]) => (a < b ? -1 : 1)), unit]);
+}
+
+/** labelsOf gives each benchmark of a section a label of its own. */
+function labelsOf(series: readonly TrendSeries[], patterns: readonly string[]): Map<string, string> {
+  const byKey = new Map(series.map((one) => [keyOf(one), one]));
+  const names = new Map<string, Set<string>>();
+  const sameName = new Map<string, TrendSeries[]>();
+  for (const one of byKey.values()) {
+    const short = labelOf(one.name, patterns);
+    names.set(short, (names.get(short) ?? new Set()).add(one.name));
+    sameName.set(one.name, [...(sameName.get(one.name) ?? []), one]);
+  }
+  return new Map([...byKey].map(([key, one]) => {
+    const short = labelOf(one.name, patterns);
+    const others = sameName.get(one.name)!;
+    const differs = (read: (other: TrendSeries) => unknown) => new Set(others.map((other) => JSON.stringify(read(other)))).size > 1;
+    const tags = [...new Set(others.flatMap((other) => Object.keys(other.tags)))].sort()
+      .filter((tag) => one.tags[tag] !== undefined && differs((other) => other.tags[tag]))
+      .map((tag) => `${tag}=${typeof one.tags[tag] === "string" ? one.tags[tag] : JSON.stringify(one.tags[tag])}`);
+    const unit = one.unit !== null && differs((other) => other.unit) ? [`in ${one.unit}`] : [];
+    return [key, [names.get(short)!.size > 1 ? one.name : short, ...tags, ...unit].join(" ")];
+  }));
+}
+
 /** SectionBenchmarks says what a section shows. The total has its own chart. */
 export interface SectionBenchmarks {
   benchmarks: readonly string[];
@@ -123,19 +155,21 @@ export interface SectionBenchmarks {
 }
 
 /** buildSection puts the trends of one or more machines on one list of commits.
- * Changes count from the baseline commit, or from the first one shown.
+ * Changes count from the baseline commit, or without one from the first one
+ * shown. A baseline that is not among the commits gives no changes.
  * Benchmarks that no longer run are left out unless withEnded is set. */
 export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[], baseSha = "", withEnded = false): SectionData {
   const kept = trends.map((machine) => {
     const lastResult = new Map<string, number>();
-    for (const { name, points } of machine.series) {
-      lastResult.set(name, Math.max(lastResult.get(name) ?? -1, points.at(-1)?.commit ?? -1));
+    for (const series of machine.series) {
+      const key = keyOf(series);
+      lastResult.set(key, Math.max(lastResult.get(key) ?? -1, series.points.at(-1)?.commit ?? -1));
     }
-    const runs = (name: string) => lastResult.get(name)! >= machine.commits.length - RECENT_COMMITS;
+    const runs = (key: string) => lastResult.get(key)! >= machine.commits.length - RECENT_COMMITS;
     return {
       machine,
-      series: withEnded ? machine.series : machine.series.filter((series) => runs(series.name)),
-      ended: [...lastResult.keys()].filter((name) => !runs(name)).length,
+      series: withEnded ? machine.series : machine.series.filter((series) => runs(keyOf(series))),
+      ended: [...lastResult.keys()].filter((key) => !runs(key)).length,
     };
   });
   const bySha = new Map<string, TrendCommit>();
@@ -148,13 +182,16 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
     (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) || (a.sha < b.sha ? -1 : 1),
   );
   const position = new Map(commits.map((commit, at) => [commit.sha, at]));
-  const base = baseSha === "" ? 0 : Math.max(0, commits.findIndex((commit) => commit.sha.startsWith(baseSha)));
+  const found = baseSha === "" ? -1 : commits.findIndex((commit) => commit.sha.startsWith(baseSha));
+  const baseAt = found < 0 ? null : found;
+  const base = baseSha === "" ? 0 : baseAt;
+  const labels = labelsOf(kept.flatMap(({ series }) => series), shown.benchmarks);
 
   const machines = kept.map(({ machine, series, ended }): SectionMachine => {
     const at = machine.commits.map((commit) => position.get(commit.sha) ?? -1);
-    const byName = new Map<string, TrendSeries[]>();
-    for (const one of series) byName.set(one.name, [...(byName.get(one.name) ?? []), one]);
-    const all = [...byName].map(([name, group]) => buildRow(labelOf(name, shown.benchmarks), name, group, at, base));
+    const byKey = new Map<string, TrendSeries[]>();
+    for (const one of series) byKey.set(keyOf(one), [...(byKey.get(keyOf(one)) ?? []), one]);
+    const all = [...byKey].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, group]) => buildRow(key, labels.get(key)!, group, at, base));
     const total = all.find((row) => (shown.total ? row.name === shown.total : row.label.toLowerCase() === TOTAL_LABEL)) ?? null;
     const measured = at.filter((index) => index >= 0);
     return {
@@ -167,10 +204,10 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
       measuredCommits: measured.length,
     };
   });
-  return { commits, machines };
+  return { commits, machines, baseAt };
 }
 
-function buildRow(label: string, name: string, series: TrendSeries[], at: number[], base: number): SectionRow {
+function buildRow(key: string, label: string, series: TrendSeries[], at: number[], base: number | null): SectionRow {
   const pieces = series.map((one): SectionPiece => ({
     fingerprint: one.history_fingerprint,
     context: one.context,
@@ -184,15 +221,15 @@ function buildRow(label: string, name: string, series: TrendSeries[], at: number
   }));
   // The piece with the newest result is the current one, even if an older one ran beside it for a while.
   pieces.sort((a, b) => (a.points.at(-1)?.at ?? -1) - (b.points.at(-1)?.at ?? -1));
-  const current = series.find((one) => one.history_fingerprint === pieces.at(-1)?.fingerprint);
+  const current = series.find((one) => one.history_fingerprint === pieces.at(-1)!.fingerprint)!;
   const row: SectionRow = {
-    label, name, unit: current?.unit ?? null, lessIsBetter: current?.less_is_better ?? null, pieces,
+    key, label, name: current.name, unit: current.unit, lessIsBetter: current.less_is_better, pieces,
     now: null, changePercent: null, changeStatus: "",
   };
   const points = pieces.at(-1)?.points ?? [];
   if (points.length === 0) return row;
   row.now = median(points.slice(-LEVEL_RESULTS).map((point) => point.value));
-  const since = points.filter((point) => point.at >= base);
+  const since = base === null ? [] : points.filter((point) => point.at >= base);
   if (since.length < 2) return row;
   const before = median(since.slice(0, LEVEL_RESULTS).map((point) => point.value));
   if (before !== 0) {
@@ -200,6 +237,16 @@ function buildRow(label: string, name: string, series: TrendSeries[], at: number
     row.changeStatus = changeStatus(row.changePercent, row.lessIsBetter);
   }
   return row;
+}
+
+/** resultAt finds a row's result at a commit, and the one before it in the same
+ * piece. Where two pieces have one, the current piece counts. */
+export function resultAt(row: SectionRow, at: number): { point: SectionPoint; previous: SectionPoint | null } | null {
+  for (const { points } of [...row.pieces].reverse()) {
+    const i = points.findIndex((point) => point.at === at);
+    if (i >= 0) return { point: points[i]!, previous: points[i - 1] ?? null };
+  }
+  return null;
 }
 
 /** ratioSpan is the largest range of any row, as the logarithm of high over low.
@@ -228,14 +275,15 @@ export function sectionEvents(machine: SectionMachine): SectionEvent[] {
     return event;
   };
   for (const row of machine.total === null ? machine.rows : [machine.total, ...machine.rows]) {
-    row.pieces.forEach((piece, i) => {
+    const byStart = [...row.pieces].sort((a, b) => (a.points[0]?.at ?? -1) - (b.points[0]?.at ?? -1));
+    byStart.forEach((piece, i) => {
       for (const step of piece.steps) {
-        const change = { label: row.label, changePercent: step.changePercent, status: step.status };
+        const change = { key: row.key, label: row.label, changePercent: step.changePercent, status: step.status };
         const event = eventAt(step.at, step.previousAt);
         if (row === machine.total) event.total = change;
         else event.changes.push(change);
       }
-      const previous = row.pieces[i - 1];
+      const previous = byStart[i - 1];
       const start = piece.points[0]?.at;
       if (previous === undefined || start === undefined) return;
       const event = eventAt(start, previous.points.filter((point) => point.at < start).at(-1)?.at ?? start);

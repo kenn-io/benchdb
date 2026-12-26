@@ -124,6 +124,36 @@ describe("DashboardPage", () => {
     expect(current()).toMatchObject({ dashboard: "db", view: { base: "1".repeat(40) } });
   });
 
+  it("shows the change only beside the newest value", async () => {
+    render(DashboardPage, { props: { route: saved() } });
+    const queries = await screen.findByRole("region", { name: "Queries" });
+    await fireEvent.click(await within(queries).findByRole("button", { name: "Show" }));
+    const q1 = within(queries).getByRole("article", { name: "q1" });
+    expect(text(q1)).not.toContain("−50%");
+    await fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    expect(text(q1)).toContain("1 s −50%");
+  });
+
+  it("keeps the loaded results and the held commit when only the view changes", async () => {
+    const page = render(DashboardPage, { props: { route: saved() } });
+    const queries = await screen.findByRole("region", { name: "Queries" });
+    await fireEvent.click(await within(queries).findByRole("button", { name: "Show" }));
+    const requests = GET.mock.calls.length;
+    await page.rerender({ route: saved({ sort: "change", range: "same", base: "2".repeat(40) }) });
+    expect(screen.getByRole("slider", { name: "Commit" })).toHaveAttribute("aria-valuenow", "6");
+    expect(GET.mock.calls).toHaveLength(requests);
+    await page.rerender({ route: saved({ machines: ["bench-02"] }) });
+    await within(queries).findByRole("region", { name: "Changes on bench-02" });
+    expect(GET.mock.calls.length).toBeGreaterThan(requests);
+  });
+
+  it("says when the baseline is not among the commits", async () => {
+    render(DashboardPage, { props: { route: saved({ base: "f".repeat(40) }) } });
+    const queries = await screen.findByRole("region", { name: "Queries" });
+    expect(await within(queries).findByText("Baseline is not in this range")).toBeInTheDocument();
+    expect(text(within(queries).getByRole("article", { name: "q1" }))).not.toContain("%");
+  });
+
   it("keeps the view in the address", async () => {
     render(DashboardPage, { props: { route: saved({ machines: ["bench-02"] }) } });
     await fireEvent.click(await screen.findByRole("button", { name: "Largest change" }));
@@ -135,6 +165,15 @@ describe("DashboardPage", () => {
     render(DashboardPage, { props: { route: { ...saved(), dashboard: null, group } } });
     expect(await screen.findByRole("article", { name: "q1" })).toHaveTextContent("1 s");
     expect(screen.getByRole("region", { name: "Changes on bench-01" })).toBeInTheDocument();
+  });
+
+  it("opens on a machine that has results only in a later section", async () => {
+    withResults = ["bench-02"];
+    GET.mockResolvedValueOnce({
+      status: 200, data: { ...definition, machines: [], sections: [{ title: "None", benchmarks: ["other"] }, definition.sections[0]] },
+    });
+    render(DashboardPage, { props: { route: saved() } });
+    expect(await screen.findByRole("region", { name: "Changes on bench-02" })).toBeInTheDocument();
   });
 
   it("says that a dashboard does not exist", async () => {

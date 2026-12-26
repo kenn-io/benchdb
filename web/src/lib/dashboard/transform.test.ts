@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BenchmarkListItem, Trends, TrendSeries } from "../api/benchdb";
-import { buildSection, findGroups, githubLink, labelOf, ratioSpan, sectionEvents, sortByChange, splitTitle } from "./transform";
+import { buildSection, findGroups, githubLink, labelOf, ratioSpan, resultAt, sectionEvents, sortByChange, splitTitle } from "./transform";
 
 const sha = (i: number) => `c${String(i).padStart(3, "0")}`;
 const commit = (i: number) => ({
@@ -64,6 +64,29 @@ describe("buildSection", () => {
     expect(row(sha(6)).changeStatus).toBe("regressed");
   });
 
+  it("measures no change from a baseline that is not among the commits", () => {
+    const data = [trends("bench-01", first(8), [series("suite-q1", { ...range(0, 4, 4), ...range(4, 8, 2) })])];
+    const section = buildSection(SUITE, data, sha(50));
+    expect(section.baseAt).toBeNull();
+    expect(section.machines[0]!.rows[0]).toMatchObject({ now: 2, changePercent: null, changeStatus: "" });
+    expect(buildSection(SUITE, data, sha(4)).baseAt).toBe(4);
+  });
+
+  it("keeps benchmarks apart that share a short name, a name, or everything but the unit", () => {
+    const rows = buildSection({ benchmarks: ["read-*", "write-*"] }, [trends("bench-01", first(4), [
+      series("read-q1", range(0, 4, 1)),
+      series("write-q1", range(0, 4, 2)),
+      series("read-q2", range(0, 4, 3), { history_fingerprint: "few", tags: { name: "read-q2", rows: 10, mode: "fast" } }),
+      series("read-q2", range(0, 4, 4), { history_fingerprint: "many", tags: { name: "read-q2", rows: 1000, mode: "fast" } }),
+      series("read-q3", range(0, 2, 5), { history_fingerprint: "seconds" }),
+      series("read-q3", range(2, 4, 6), { history_fingerprint: "nanoseconds", unit: "ns" }),
+    ])]).machines[0]!.rows;
+    expect(rows.map((row) => [row.label, row.now, row.unit])).toEqual([
+      ["q2 rows=10", 3, "s"], ["q2 rows=1000", 4, "s"], ["q3 in ns", 6, "ns"], ["q3 in s", 5, "s"], ["read-q1", 1, "s"], ["write-q1", 2, "s"],
+    ]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(6);
+  });
+
   it("calls a higher throughput an improvement, and a change below 3% nothing", () => {
     const rate = { unit: "B/s", less_is_better: false };
     const machine = buildSection(SUITE, [trends("bench-01", first(8), [
@@ -98,6 +121,28 @@ describe("buildSection", () => {
   });
 });
 
+describe("histories that ran side by side", () => {
+  // The older history also has the newest result, so it is the current one.
+  const older = series("suite-q1", range(0, 12, 1), { history_fingerprint: "older" });
+  const newer = series("suite-q1", range(4, 8, 9), { history_fingerprint: "newer", context: { compiler: "b" } });
+  const machine = buildSection(SUITE, [trends("bench-01", first(12), [older, newer])]).machines[0]!;
+
+  it("reads the current history first, and another one only where it has no result", () => {
+    expect(resultAt(machine.rows[0]!, 5)?.point.value).toBe(1);
+    const gap = series("suite-q1", { ...range(0, 5, 1), ...range(6, 12, 1) }, { history_fingerprint: "older" });
+    const row = buildSection(SUITE, [trends("bench-01", first(12), [gap, newer])]).machines[0]!.rows[0]!;
+    expect(resultAt(row, 5)?.point.value).toBe(9);
+    expect(resultAt(row, 5)?.previous?.at).toBe(4);
+    expect(resultAt(row, 40)).toBeNull();
+  });
+
+  it("puts the new history at the commit where it starts", () => {
+    expect(sectionEvents(machine)).toEqual([
+      { at: 4, previousAt: 3, total: null, changes: [], newSeries: 1, changedContext: ["compiler"] },
+    ]);
+  });
+});
+
 describe("sectionEvents", () => {
   it("gathers the changes of a commit, the largest first, and the widest range of causes", () => {
     const step = (previous: number, change: number) => ({
@@ -109,7 +154,7 @@ describe("sectionEvents", () => {
       series("suite-q2", range(0, 10, 1), step(2, 30)),
       series("suite-total", range(0, 10, 1), step(4, 4)),
     ])]).machines[0]!;
-    expect(sectionEvents(machine)).toEqual([{
+    expect(sectionEvents(machine)).toMatchObject([{
       at: 5, previousAt: 2, newSeries: 0, changedContext: [],
       total: { label: "total", changePercent: 4, status: "regressed" },
       changes: [{ label: "q2", changePercent: 30, status: "regressed" }, { label: "q1", changePercent: -5, status: "improved" }],

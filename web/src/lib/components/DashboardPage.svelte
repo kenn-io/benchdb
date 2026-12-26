@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { PageHeader, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
 
   import type { Dashboard } from "../api/benchdb";
@@ -31,7 +31,8 @@
   $effect(() => {
     void subject;
     void attempt;
-    void load(route);
+    // The rest of the route only changes how loaded sections look.
+    untrack(() => void load(route));
   });
 
   async function load({ dashboard: name, group }: DashboardRoute) {
@@ -55,8 +56,8 @@
   async function withResults(loaded: Dashboard): Promise<string[]> {
     const machines = await loadMachines(client, loaded.repository);
     for (const machine of view.machines.length > 0 ? [] : machines) {
-      const [trends] = await loadSection(client, loaded.repository, loaded.sections[0]!, [machine], 1);
-      if (trends!.series.length > 0) return [machine, ...machines.filter((other) => other !== machine)];
+      const sections = await Promise.all(loaded.sections.map((section) => loadSection(client, loaded.repository, section, [machine], 1)));
+      if (sections.some(([trends]) => trends!.series.length > 0)) return [machine, ...machines.filter((other) => other !== machine)];
     }
     return machines;
   }
@@ -69,13 +70,13 @@
   let held = $state(false);
   let slider = $state<HTMLElement>();
   const commit = $derived(cursorCommit(cursor));
-  const readings = $derived(cursor?.read(cursor.at) ?? []);
+  const readings = $derived(commit === null ? [] : cursor!.read(commit.sha));
 
   function point(next: Cursor) {
     if (!held) cursor = next;
   }
   function pick(next: Cursor) {
-    held = !(held && cursor?.section === next.section && cursor.label === next.label && cursor.at === next.at);
+    held = !(held && cursor?.section === next.section && cursor.key === next.key && cursor.at === next.at);
     cursor = next;
     // The arrow keys go on from the commit that a click holds.
     if (held) void tick().then(() => slider?.focus({ preventScroll: true }));

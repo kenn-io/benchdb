@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatMeasurement } from "../format";
   import type { TrendCommit } from "../api/benchdb";
-  import type { SectionPiece, SectionRow } from "../dashboard/transform";
+  import { resultAt, type SectionPiece, type SectionRow } from "../dashboard/transform";
 
   let {
     row,
@@ -79,7 +79,10 @@
 
   // Older pieces stay visible behind the current one, but their values do not compare with it.
   const current = $derived(row.pieces.at(-1));
-  const breakAt = $derived(row.pieces.length > 1 ? (current?.points[0]?.at ?? null) : null);
+  const breakAt = $derived.by(() => {
+    const start = current?.points[0]?.at ?? 0;
+    return row.pieces.some((piece) => piece.points[0]!.at < start) ? start : null;
+  });
   const marks = $derived(
     (current?.steps ?? []).map((change) => {
       const value = current!.points.find((point) => point.at === change.at)!.value;
@@ -119,7 +122,7 @@
     });
     return out;
   });
-  const point = $derived(cursor === null ? undefined : row.pieces.flatMap((piece) => piece.points).find((one) => one.at === cursor));
+  const point = $derived(cursor === null ? undefined : resultAt(row, cursor)?.point);
 
   function commitAt(event: MouseEvent): number {
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();

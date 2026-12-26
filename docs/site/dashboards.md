@@ -66,6 +66,9 @@ A name matches the `name` tag that your results submit. Upper and lower case
 matter. A new benchmark whose name fits a pattern appears without a change to
 the file.
 
+Benchmarks with the same name but other tags or another unit get a chart each.
+Their headings show the tags that differ.
+
 A misspelled field is an error that names the line.
 
 One section can show up to 500 histories for each machine. A benchmark gets
@@ -125,7 +128,8 @@ share the same commits from left to right.
 
 - **The number in a chart** is the median of the newest four results. The
   percentage compares it with the start of the history shown. Changes smaller
-  than 3% have no color.
+  than 3% have no color. While you look at an older commit, the chart shows that
+  commit's value and no percentage.
 - **A triangle** marks a [lasting change](regression-analysis.md#lasting-changes):
   green for better, red for worse.
 - **Changes** lists the commits with lasting changes, newest first, with links
@@ -135,7 +139,8 @@ share the same commits from left to right.
   that commit. The arrow keys then move to the next one, and links open the
   result or compare it with the one before.
 - **Measure change from here** compares with the commit you clicked instead of
-  the first one.
+  the first one. If that commit is not in the range shown, the page says so and
+  shows no percentages. Choose a longer range to see them again.
 - **Second machine** shows two machines side by side, each with its own values
   and changes. The page never joins two machines in one line.
 - **Largest change** puts the benchmarks that moved most at the top.

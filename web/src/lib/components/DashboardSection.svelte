@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+
   import type { DashboardSection, Trends } from "../api/benchdb";
   import { appURL } from "../base-path";
   import { cursorCommit, percent, plural, type Cursor, type Reading } from "../dashboard/cursor";
@@ -7,6 +9,7 @@
     buildSection,
     githubLink,
     ratioSpan,
+    resultAt,
     sectionEvents,
     sortByChange,
     type ChangeStatus,
@@ -55,7 +58,7 @@
   $effect(() => {
     void wanted;
     void attempt;
-    void load();
+    untrack(() => void load());
   });
   async function load() {
     const mine = ++token;
@@ -76,10 +79,6 @@
   const without = $derived(data.machines.filter((machine) => machine.newestAt === null).map((machine) => machine.name));
   const ended = $derived(Math.max(0, ...data.machines.map((machine) => machine.ended)));
   const colors = $derived(machineColors(machines, resolvedTheme()));
-  const baseAt = $derived.by(() => {
-    const at = view.base === "" ? -1 : data.commits.findIndex((commit) => commit.sha.startsWith(view.base));
-    return at < 0 ? null : at;
-  });
   const span = $derived(view.range === "same" ? ratioSpan(shown.flatMap((machine) => machine.rows)) : null);
   const at = $derived.by(() => {
     const sha = cursorCommit(cursor)?.sha;
@@ -87,38 +86,33 @@
     return found < 0 ? null : found;
   });
 
-  const rowsByLabel = $derived(shown.map((machine) => new Map(machine.rows.map((row) => [row.label, row]))));
+  const rowsByKey = $derived(shown.map((machine) => new Map(machine.rows.map((row) => [row.key, row]))));
   // Both machines keep the first one's order, so equal benchmarks share a card.
-  const labels = $derived.by(() => {
+  const cards = $derived.by(() => {
     const first = shown[0]?.rows ?? [];
-    const ordered = (view.sort === "change" ? sortByChange(first) : first).map((row) => row.label);
-    return [...new Set([...ordered, ...shown.slice(1).flatMap((machine) => machine.rows.map((row) => row.label))])];
+    const ordered = [...(view.sort === "change" ? sortByChange(first) : first), ...shown.slice(1).flatMap((machine) => machine.rows)];
+    return [...new Map(ordered.map((row) => [row.key, row.label]))];
   });
   const hasTotal = $derived(shown.some((machine) => machine.total !== null));
 
-  function rowOf(machine: SectionMachine, label: string): SectionRow | undefined {
-    return machine.total?.label === label ? machine.total : machine.rows.find((row) => row.label === label);
-  }
-  function cursorAt(where: number, label: string): Cursor {
-    const read = (position: number): Reading[] =>
-      shown.flatMap((machine) => {
-        const row = rowOf(machine, label);
-        for (const piece of row?.pieces ?? []) {
-          const i = piece.points.findIndex((one) => one.at === position);
-          if (i < 0) continue;
-          const { value, resultId } = piece.points[i]!;
-          return [{ machine: machine.name, value, unit: row!.unit, resultId, previousId: piece.points[i - 1]?.resultId ?? null }];
-        }
-        return [];
+  function cursorAt(where: number, { key, label }: { key: string; label: string }): Cursor {
+    const read = (sha: string): Reading[] => {
+      const position = data.commits.findIndex((commit) => commit.sha === sha);
+      return shown.flatMap((machine) => {
+        const row = machine.total?.key === key ? machine.total : machine.rows.find((one) => one.key === key);
+        const found = row && resultAt(row, position);
+        if (!found) return [];
+        const { point: { value, resultId }, previous } = found;
+        return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null }];
       });
-    return { section: section.title, label, commits: data.commits, at: where, read };
+    };
+    return { section: section.title, key, label, commits: data.commits, at: where, read };
   }
 
   /** The value at the cursor, or without one the newest level. */
   function valueOf(row: SectionRow): string {
     if (at === null) return formatMeasurement(row.now, row.unit);
-    const point = row.pieces.flatMap((piece) => piece.points).find((one) => one.at === at);
-    return formatMeasurement(point?.value ?? null, row.unit);
+    return formatMeasurement(resultAt(row, at)?.point.value ?? null, row.unit);
   }
   function count(changes: SectionEventChange[], status: ChangeStatus): number {
     return changes.filter((one) => one.status === status).length;
@@ -137,12 +131,12 @@
   <div class="reading">
     {#if shown.length > 1}<span class="machine"><span class="swatch" style:background={colors.get(machine.name)}></span>{machine.name}</span>{/if}
     <span class="value numeric" class:at-cursor={at !== null}>{valueOf(row)}</span>
-    {#if row.changePercent !== null}
+    {#if at === null && row.changePercent !== null}
       <span class="change numeric {row.changeStatus}">{percent(row.changePercent)}{#if row.changeStatus !== ""}<span class="sr-only"> {row.changeStatus}</span>{/if}</span>
     {/if}
   </div>
   <DashboardChart {row} commits={data.commits} color={colors.get(machine.name)!} {height} span={row === machine.total ? null : span}
-    cursor={at} {baseAt} onpoint={(where) => onpoint(cursorAt(where, row.label))} onpick={(where) => onpick(cursorAt(where, row.label))} />
+    cursor={at} baseAt={data.baseAt} onpoint={(where) => onpoint(cursorAt(where, row))} onpick={(where) => onpick(cursorAt(where, row))} />
 {/snippet}
 
 {#snippet link(row: SectionRow, label: string)}
@@ -163,6 +157,7 @@
         {#if moved(machine, "improved") > 0}· <span class="improved">{moved(machine, "improved")} improved</span>{/if}
       </p>
     {/each}
+    {#if shown.length > 0 && view.base !== "" && data.baseAt === null}<p class="summary">Baseline is not in this range</p>{/if}
     {#if shown.length > 0 && without.length > 0}<p class="summary">No results on {without.join(", ")}</p>{/if}
   </header>
 
@@ -199,7 +194,7 @@
               {@const commit = data.commits[event.at]!}
               {@const before = data.commits[event.previousAt]!}
               {@const between = event.previousAt < event.at ? githubLink(repository, "compare", `${before.sha}...${commit.sha}`) : null}
-              {@const label = event.total !== null || event.changes.length === 0 ? (machine.total?.label ?? labels[0]!) : event.changes[0]!.label}
+              {@const about = event.total !== null || event.changes.length === 0 ? (machine.total ?? machine.rows[0]!) : event.changes[0]!}
               <li>
                 <p class="title"><CommitTitle {repository} title={commit.title} /></p>
                 <p>
@@ -210,7 +205,7 @@
                 </p>
                 {#if event.newSeries > 0}<p class="new-series">New history: {event.changedContext.join(", ")}</p>{/if}
                 <p class="links">
-                  <button type="button" class="link" onclick={() => onpick(cursorAt(event.at, label))}>Show</button>
+                  <button type="button" class="link" onclick={() => onpick(cursorAt(event.at, about))}>Show</button>
                   {#if between !== null}<a href={between} target="_blank" rel="noreferrer">Commits since the last result</a>{/if}
                 </p>
               </li>
@@ -221,8 +216,8 @@
     </div>
 
     <div class="cards" class:two={shown.length > 1}>
-      {#each labels as label (label)}
-        {@const rows = rowsByLabel.map((byLabel) => byLabel.get(label))}
+      {#each cards as [key, label] (key)}
+        {@const rows = rowsByKey.map((byKey) => byKey.get(key))}
         <article class="panel card" aria-label={label}>
           <h3>{@render link(rows.find((row) => row !== undefined)!, label)}</h3>
           <div class="charts">
