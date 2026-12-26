@@ -22,7 +22,8 @@ JSON results with the `benchdb` CLI. One Go binary serves the Huma API and the
 embedded Svelte dashboard. PostgreSQL holds metadata and recent results; older
 measurements move to managed Parquet files in the archive directory
 (`BENCHDB_DATA_DIR`), which DuckDB reads. Operators deploy it themselves. The
-repository is public and accepts pull requests from forks.
+repository is public. Only collaborators can open new pull requests, but older
+pull requests from forks may still be open.
 
 ## Access model
 

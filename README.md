@@ -103,15 +103,18 @@ Back up the archive together with PostgreSQL. See the
 [operations guide](docs/site/operations.md) for deployment and recovery
 instructions.
 
-## Contributing
+## Development
 
-Contributions are welcome, including pull requests from forks. Push a feature
-branch to your fork and open a pull request against the `main` branch of
-`kenn-io/benchdb`. You do not need write access to this repository.
-
-The [contributing guide](docs/site/contributing.md) covers the fork workflow,
+The [development guide](docs/site/contributing.md) covers the branch workflow,
 local checks, and documentation builds. Coding agents should also read
 [AGENTS.md](AGENTS.md).
+
+## Contributing
+
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.
 
 ## Project status
 

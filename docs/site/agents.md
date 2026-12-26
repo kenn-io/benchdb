@@ -9,11 +9,11 @@ documentation page.
 ## Contributing to BenchDB
 
 Read the repository's `AGENTS.md` and the
-[contributing guide](contributing.md#submit-a-pull-request-from-a-fork) before
-you change BenchDB itself. Push a feature branch to your fork and open a pull
-request against the `main` branch of `kenn-io/benchdb`. You do not need write
-access to the upstream repository. Check `git remote -v` before you push. File
-BenchDB issues and pull requests in `kenn-io/benchdb`.
+[contributing guide](contributing.md#submit-a-pull-request) before you change
+BenchDB itself. Only collaborators can open pull requests. If you have write
+access, push a feature branch to `kenn-io/benchdb` and open a pull request
+against `main`. Check `git remote -v` before you push. Anyone can file issues
+in `kenn-io/benchdb`.
 
 ## How BenchDB works
 
