@@ -1,0 +1,159 @@
+# Dashboards
+
+A dashboard shows the history of many related benchmarks on one page, such as
+every query of a query suite. You define it in a YAML file and apply the file
+with the `benchdb` command. No change to the server or its configuration is
+needed.
+
+![A dashboard with a total and one chart for each query](assets/screenshots/dashboard-dashboard-desktop.png)
+
+## Create a dashboard
+
+1. Write a file, such as `queries.yaml`:
+
+    ```yaml
+    name: queries
+    title: Query suite
+    repository: https://github.com/org/repo
+    machines:
+      - bench-01
+      - bench-02
+    sections:
+      - title: Queries
+        benchmarks:
+          - queries-q*
+        total: queries-total
+    ```
+
+1. Check it. This needs no server:
+
+    ```bash
+    benchdb dashboards validate queries.yaml
+    ```
+
+1. Apply it. This needs a [token that can submit results](auth-and-tokens.md):
+
+    ```bash
+    benchdb dashboards apply queries.yaml --server https://bench.example.com
+    ```
+
+The command prints the address of the page: `/dashboards/` and the name of the
+dashboard. The **Dashboards** page lists all of them.
+
+To change a dashboard, edit the file and apply it again.
+
+## Fields
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | Part of the page's address. Lowercase letters, digits, and hyphens, at most 64. Applying a file replaces the dashboard with the same name. |
+| `title` | no | Heading of the page. Without one, the page shows the name. |
+| `description` | no | One or two sentences below the heading. |
+| `repository` | yes | URL of the repository whose results the dashboard shows, as in the submitted results. |
+| `machines` | no | Machine names in the order in which the page offers them, at most 20. The page opens with the first one. Without this field, the page offers every machine that has results. |
+| `commits` | no | How many of the newest commits the page shows at first: 1 to 1000, or 500 without this field. |
+| `sections` | yes | Groups of benchmarks from top to bottom, 1 to 50. |
+
+Each section has these fields:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `title` | yes | Heading of the section. Each section needs a different one. |
+| `benchmarks` | yes | 1 to 50 benchmark names. `*` stands for any text, so `queries-q*` finds `queries-q1` and `queries-q22`. Each benchmark gets a chart. |
+| `total` | no | Full name of the benchmark that sums up the section. It gets a large chart above the others. Without this field, `queries-*` uses `queries-total` if it exists. |
+
+A name matches the `name` tag that your results submit. Upper and lower case
+matter. A new benchmark whose name fits a pattern appears without a change to
+the file.
+
+A misspelled field is an error that names the line. One section can show up to
+500 histories for each machine. If a pattern finds more, the section asks for a
+longer name.
+
+## Several suites on one page
+
+Give each suite, or each size of its data, a section of its own:
+
+```yaml
+name: engine
+title: Query engine
+description: Both suites on the nightly machines.
+repository: https://github.com/org/repo
+machines: [bench-01, bench-02]
+commits: 200
+sections:
+  - title: Analytics, 10 GB
+    benchmarks: [analytics-10gb-q*]
+    total: analytics-10gb-total
+  - title: Analytics, 100 GB
+    benchmarks: [analytics-100gb-q*]
+    total: analytics-100gb-total
+  - title: Loading
+    benchmarks: [load-csv, load-parquet]
+```
+
+## Keep the file next to the benchmarks
+
+Commit the file to the repository that runs the benchmarks, and apply it from CI
+after a change to `main`. For example, with GitHub Actions:
+
+```yaml
+- name: Apply the dashboards
+  run: benchdb dashboards apply benchmarks/dashboards/*.yaml --server "$BENCHDB_SERVER"
+  env:
+    BENCHDB_SERVER: https://bench.example.com
+    BENCHDB_TOKEN: ${{ secrets.BENCHDB_TOKEN }}
+```
+
+- `apply` checks every file before it changes the first dashboard.
+- Applying an unchanged file changes nothing.
+- A dashboard stays when its file goes away. Remove it with
+  `benchdb dashboards delete NAME`. Its benchmark results stay.
+- `benchdb dashboards get NAME` prints a dashboard as YAML. Use it to start a
+  file from a dashboard that already exists.
+
+[`benchdb dashboards`](cli-reference.md#benchdb-dashboards) lists every command.
+
+## Read the page
+
+Each chart shows one benchmark. Its y axis runs from the lowest to the highest
+value in the chart, so that small changes stay visible. All charts of a section
+share the same commits from left to right.
+
+- **The number in a chart** is the median of the newest four results. The
+  percentage compares it with the start of the history shown. Changes smaller
+  than 3% have no color.
+- **A triangle** marks a [lasting change](regression-analysis.md#lasting-changes):
+  green for better, red for worse.
+- **Changes** lists the commits with lasting changes, newest first, with links
+  to GitHub. **Commits since the last result** shows every commit that can be
+  the cause when some of them were not measured.
+- **Point at a chart** to read every chart at the same commit. Click to keep
+  that commit. The arrow keys then move to the next one, and links open the
+  result or compare it with the one before.
+- **Measure change from here** compares with the commit you clicked instead of
+  the first one.
+- **Second machine** shows two machines side by side, each with its own values
+  and changes. The page never joins two machines in one line.
+- **Largest change** puts the benchmarks that moved most at the top.
+- **Same range** gives every chart of a section the same y range in percent.
+  Use it to see which benchmarks moved more than others.
+
+A new context or machine setup starts a new line, because its values are not
+comparable with the old ones. The old line stays in a pale color. Benchmarks
+without a recent result are hidden until you select **Show … without recent
+results**.
+
+The address holds everything you choose, so a link shows what you see.
+
+## Look at a group without a file
+
+The **Dashboards** page also lists benchmarks with similar names: five or more
+in a project whose names are the same up to the last `-`, `_`, `/`, `.`, or `:`.
+Select one to see it as a dashboard.
+
+You can also write the address yourself. Repeat `benchmarks` for more names:
+
+```text
+/dashboards?repository=https://github.com/org/repo&benchmarks=queries-q*&benchmarks=queries-total
+```

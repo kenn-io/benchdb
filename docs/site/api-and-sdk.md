@@ -55,7 +55,11 @@ lists the exact checks and failure codes.
 | `GET /api/machines` | Names of machines with benchmark history, sorted by name. `repository` limits the list to one repository. |
 | `GET /api/repositories` | Repositories that have results. |
 | `GET /api/series` | List series. Filters: `q`, `hardware`, `repository`, `fingerprint`, `status`, `active_since`, `active_until`. Pages with `cursor` and `page_size` (default 100, max 1000). |
-| `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Optional: `since`, `until`, `commits` (default 500, max 1000). |
+| `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Repeat `name` for more names. Optional: `since`, `until`, `commits` (default 500, max 1000). |
+| `GET /api/dashboards` | List [dashboards](dashboards.md) by name. |
+| `GET /api/dashboards/{name}` | One dashboard's definition. |
+| `PUT /api/dashboards/{name}` | Create a dashboard, or replace the one with this name. The body has the fields of the [YAML file](dashboards.md#fields). Write. |
+| `DELETE /api/dashboards/{name}` | Delete a dashboard. Benchmark results stay. Write. |
 | `GET /api/history/{benchmark_result_id}` | The history series that contains a result. |
 | `GET /api/history?fingerprint=` | A history series by fingerprint. |
 | `GET /api/compare/benchmark-results` | Compare `baseline_result_id` with `contender_result_id`. `threshold` defaults to 5 and `threshold_z` to 2. Results from different series are refused unless `allow_series_change=true`; the lookback z-score then uses the baseline's series. |

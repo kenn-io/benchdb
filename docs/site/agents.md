@@ -103,6 +103,7 @@ new run with a new `run_id` and finalize it. See
 | Finalize or read a saved CI report | `POST /api/ci/reports/{run_id}`, `GET /api/ci/reports/{run_id}` (add `?evaluation=0` for the latest evaluation) |
 | List series | `benchdb series list` |
 | Find what moved in a group of benchmarks on one machine, by how much, and at which commit | `benchdb trends`, field `steps` |
+| Show a group of benchmarks to people on one page | A YAML file and `benchdb dashboards apply`. See [Dashboards](dashboards.md) |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |
 | Find regressed benchmarks and the machine and size of each change | `GET /api/benchmarks?status=regressed`, fields `change_machine` and `change_percent` |

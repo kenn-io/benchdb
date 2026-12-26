@@ -36,7 +36,7 @@
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
     }
   }
-  const GUIDE = "https://benchdb.io/dashboards/";
+  const GUIDE = "https://benchdb.io/docs/dashboards/";
 
   function go(event: MouseEvent, href: string) {
     if (!interceptNavClick(event)) return;

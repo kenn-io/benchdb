@@ -22,6 +22,7 @@ nav = [
   ] },
   { "Investigate results" = [
     "browsing-and-comparing.md",
+    "dashboards.md",
     "regression-analysis.md",
     "dashboard-screenshots.md",
   ] },

@@ -47,7 +47,8 @@ macOS it is `~/Library/Application Support/benchdb/credentials.json`. It maps ea
 `--server` value to a token, so the server URL must match the one used at login.
 The CLI writes the file with mode `0600`.
 
-`results get`, `compare`, `series list`, and `trends` do not send a token.
+`results get`, `compare`, `series list`, `trends`, `dashboards list`, and
+`dashboards get` do not send a token.
 
 ### Database access
 
@@ -151,7 +152,7 @@ Show how a group of benchmarks changed on one machine, as JSON:
 
 ```bash
 benchdb trends --server URL --repository https://github.com/org/repo \
-  --hardware bench-01 --name 'suite-*'
+  --hardware bench-01 --name 'suite-q*' --name suite-total
 ```
 
 | Flag | Default | Description |
@@ -159,7 +160,7 @@ benchdb trends --server URL --repository https://github.com/org/repo \
 | `--server` | none, required | BenchDB server base URL. |
 | `--repository` | none, required | Repository URL. |
 | `--hardware` | none, required | Hardware name. |
-| `--name` | none, required | Benchmark name. `*` stands for any text. |
+| `--name` | none, required | Benchmark name. `*` stands for any text. Repeat it for more names. |
 | `--since` | none | Only commits at or after this RFC3339 instant. |
 | `--until` | none | Only commits at or before this RFC3339 instant. |
 | `--commits` | server default, `500` | Keep this many of the newest commits, at most 1000. |
@@ -167,6 +168,28 @@ benchdb trends --server URL --repository https://github.com/org/repo \
 Each series lists its `steps`: the lasting changes, with their size and the
 commits that can be the cause. See
 [Lasting changes](regression-analysis.md#lasting-changes).
+
+### `benchdb dashboards`
+
+Define pages of related benchmarks in YAML files.
+[Dashboards](dashboards.md) describes the file.
+
+```bash
+benchdb dashboards apply queries.yaml --server URL
+```
+
+| Command | Description |
+| --- | --- |
+| `validate FILE...` | Check files. Needs no server. |
+| `apply FILE...` | Check all files, then create each dashboard, or replace the one with the same name. |
+| `list` | Print all dashboards as JSON. |
+| `get NAME` | Print one dashboard as YAML, ready to edit and apply. |
+| `delete NAME` | Delete one dashboard. The benchmark results stay. |
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. Not for `validate`. |
+| `--token` | none | API token for `apply` and `delete`. |
 
 ### `benchdb history export`
 
