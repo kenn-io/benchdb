@@ -83,9 +83,9 @@ func TestDashboardsApplyNothingWhenOneFileIsWrong(t *testing.T) {
 		bad := writeDashboard(t, "bad.yaml", tt.content)
 		_, err := runDashboards(t, "apply", good, bad, "--server", server.URL)
 		require.ErrorContains(t, err, tt.want, name)
-		assert.ErrorContains(t, err, "bad.yaml", name)
+		require.ErrorContains(t, err, "bad.yaml", name)
 		_, err = runDashboards(t, "validate", good, bad)
-		assert.ErrorContains(t, err, tt.want, name)
+		require.ErrorContains(t, err, tt.want, name)
 	}
 	out, err := runDashboards(t, "validate", good)
 	require.NoError(t, err)
