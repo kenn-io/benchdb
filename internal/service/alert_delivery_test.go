@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +147,45 @@ func TestWebhookAlertDeliverySenderPostsEventSummaryAsJSON(t *testing.T) {
 	summary, ok := event["summary"].(map[string]any)
 	require.True(t, ok, "summary must be a JSON object, not base64 text")
 	assert.InDelta(t, 1.0, summary["regressions"], 1e-9)
+}
+
+func TestAlertDeliveryFailsWhenARedirectWouldDropTheAlert(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		delivered bool
+	}{
+		{http.StatusMovedPermanently, false},
+		{http.StatusFound, false},
+		{http.StatusSeeOther, false},
+		{http.StatusTemporaryRedirect, true},
+		{http.StatusPermanentRedirect, true},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			var received []string
+			mux := http.NewServeMux()
+			mux.Handle("/old", http.RedirectHandler("/new", tc.status))
+			mux.HandleFunc("/new", func(_ http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				received = append(received, r.Method+" "+string(body))
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			sender := service.NewWebhookAlertDeliverySender(service.NewAlertDeliveryHTTPClient(time.Minute))
+
+			err := sender.SendAlertDelivery(t.Context(), service.AlertDeliveryPayload{DeliveryID: "delivery-1", Target: server.URL + "/old"})
+
+			if !tc.delivered {
+				require.ErrorContains(t, err, strconv.Itoa(tc.status))
+				assert.Empty(t, received)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, received, 1)
+			assert.Contains(t, received[0], "POST ")
+			assert.Contains(t, received[0], "delivery-1")
+		})
+	}
 }
 
 func TestSlackAlertDeliverySenderPostsSlackMessage(t *testing.T) {

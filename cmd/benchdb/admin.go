@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/mail"
 	"net/url"
 	"os"
@@ -499,7 +498,7 @@ func runAdminAlertsDeliverReal(
 	}
 
 	store := db.NewStore(pool)
-	client := &http.Client{Timeout: cfg.Timeout}
+	client := service.NewAlertDeliveryHTTPClient(cfg.Timeout)
 	var sender service.AlertDeliverySender
 	switch cfg.Channel {
 	case service.AlertDeliveryChannelSlack:
