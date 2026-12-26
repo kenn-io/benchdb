@@ -88,7 +88,7 @@ func (s *Store) recentRunPage(ctx context.Context, p storage.RecentRunsParams) (
 		if cold != "" {
 			source += ` UNION ALL SELECT ` + recentColumns + ` FROM (` + cold + `) WHERE ` + where
 		}
-		out, err = collectRows(ctx, q, "WITH "+fmt.Sprintf(recentSummarySQL, source), nil, scanRecentRun)
+		out, err = summarizeRuns(ctx, q, source)
 		return err
 	})
 	return

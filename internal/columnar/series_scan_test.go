@@ -86,14 +86,16 @@ func TestBenchmarkHistorySkipsArchiveStaleness(t *testing.T) {
 }
 
 // addUnrelatedDimensions models a long-lived database where one request
-// references a small fraction of all commits and info rows.
+// references a small fraction of all commits and info rows. Each commit has a
+// repository of its own: a trigger updates one row per repository, and updating
+// the same row thousands of times in one transaction takes most of a minute.
 func addUnrelatedDimensions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(ctx, `INSERT INTO info (id,tags)
 SELECT 'unrelated-info-'||i, jsonb_build_object('name','unrelated-'||i) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO "commit" (id,sha,repository,message,author_name,"timestamp",fork_point_sha)
-SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, 'https://example.com/unrelated', 'unrelated', 'someone',
+SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, 'https://example.com/unrelated-'||i, 'unrelated', 'someone',
 TIMESTAMP '2020-01-01'+i*INTERVAL '1 minute', 'unrelated-sha-'||i FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `ANALYZE info; ANALYZE "commit"`)

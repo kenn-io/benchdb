@@ -31,17 +31,17 @@ func (s *Store) SelectCIReportRunsByCommits(ctx context.Context, repository stri
 			return err
 		}
 		out, err = collectRows(ctx, snapshot, `SELECT DISTINCT `+ciRunColumns+`
-FROM benchmark_result br JOIN "commit" c ON c.id=br.commit_id
-WHERE c.repository=$1 AND c.sha IN (SELECT unnest($2::VARCHAR[])) ORDER BY br.run_id,c.id`, []any{repository, shas}, scanCIRun)
+FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
+ORDER BY br.run_id,c.id`, nil, scanCIRun)
 		return err
 	})
 	return
 }
 
 func (s *Store) SelectCIReportRunsByIDs(ctx context.Context, runIDs []string) ([]storage.CIReportRunRow, error) {
-	return readRows(ctx, s, queryScope{RunIDs: runIDs}, `SELECT DISTINCT `+ciRunColumns+`
-FROM benchmark_result br LEFT JOIN "commit" c ON c.id=br.commit_id
-WHERE br.run_id IN (SELECT unnest($1::VARCHAR[])) ORDER BY br.run_id`, []any{runIDs}, scanCIRun)
+	return readReferenced(ctx, s, queryScope{RunIDs: runIDs}, `SELECT * FROM benchmark_result WHERE run_id IN (SELECT unnest($1::VARCHAR[]))`,
+		`SELECT DISTINCT `+ciRunColumns+`
+FROM @results br LEFT JOIN @commit c ON c.id=br.commit_id ORDER BY br.run_id`, []any{runIDs}, scanCIRun)
 }
 
 const ciCommitColumns = `id,sha,repository,parent,fork_point_sha,"timestamp",message`
@@ -124,7 +124,9 @@ func (s *Store) SelectCIReportRows(ctx context.Context, runs, baselineRuns []sto
 	// Carry only selected runs' payloads into the dimension joins. Joining
 	// selected IDs back to the archive lets remote cardinality estimates turn
 	// a small report into a payload hash build over every archived result.
-	return readRows(ctx, s, queryScope{RunIDs: append(slices.Clone(ids), baselineIDs...)}, `WITH contenders AS (
+	const facts = `SELECT * FROM benchmark_result WHERE (run_id,commit_id) IN (
+SELECT (unnest($1::VARCHAR[]),unnest($2::VARCHAR[])) UNION ALL SELECT (unnest($3::VARCHAR[]),unnest($4::VARCHAR[])))`
+	return readReferenced(ctx, s, queryScope{RunIDs: append(slices.Clone(ids), baselineIDs...)}, facts, `WITH contenders AS (
 SELECT unnest($1::VARCHAR[]) AS run_id,unnest($2::VARCHAR[]) AS commit_id),
 baselines AS (SELECT unnest($3::VARCHAR[]) AS run_id,unnest($4::VARCHAR[]) AS commit_id),
 contender_results AS MATERIALIZED (
@@ -145,9 +147,9 @@ SELECT br.id,br.run_id,br."timestamp",br.history_fingerprint,cs.name,cs.tags,ctx
 hw.id,hw.type,hw.name,hw.hash,c.id,c.sha,c.repository,c.parent,c.fork_point_sha,c."timestamp",
 br.unit,br.data,br.error,br.change_annotations,br.optional_benchmark_info
 FROM selected br
-JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
-JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
-LEFT JOIN "commit" c ON c.id=br.commit_id
+JOIN @case cs ON cs.id=br.case_id JOIN @context ctx ON ctx.id=br.context_id
+JOIN @info inf ON inf.id=br.info_id JOIN @hardware hw ON hw.id=br.hardware_id
+LEFT JOIN @commit c ON c.id=br.commit_id
 ORDER BY br.side_order,br.run_id,br.history_fingerprint,br."timestamp",br.id`,
 		[]any{ids, commits, baselineIDs, baselineCommits}, func(row rowScanner) (out storage.CIReportResultRow, err error) {
 			err = row.Scan(&out.ResultID, &out.RunID, &out.ResultTimestamp, &out.HistoryFingerprint,
@@ -176,26 +178,33 @@ WHERE commit_repo_url=$1 AND last_result_at>=$2`, []any{repository, since}, scan
 		if err := snapshot.selectFacts(ctx, queryScope{RunIDs: runs}); err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, snapshot, `SELECT DISTINCT br.run_id FROM benchmark_result br
-LEFT JOIN "commit" c ON c.id=br.commit_id
-LEFT JOIN run_verdict v ON v.run_id=br.run_id AND v.repository=br.commit_repo_url
-WHERE br.commit_repo_url=$1 AND br."timestamp">=$2
-AND (c.id IS NULL OR c.sha IS DISTINCT FROM c.fork_point_sha)
-AND ($3::TIMESTAMP IS NULL OR v.run_id IS NULL OR v.baseline_commit_ids IS NULL
-     OR v.history_until>=$3::TIMESTAMP)`, []any{repository, since, historySince}, scanString)
+		query, err := referencedQuery(ctx, snapshot, `SELECT DISTINCT br.run_id FROM @results br LEFT JOIN @commit c ON c.id=br.commit_id
+WHERE (c.id IS NULL OR c.sha IS DISTINCT FROM c.fork_point_sha)`,
+			`SELECT * FROM benchmark_result WHERE commit_repo_url=$1 AND "timestamp">=$2`, repository, since)
+		if err != nil {
+			return err
+		}
+		if historySince != nil {
+			unaffected := `SELECT run_id FROM run_verdict WHERE repository=` + literal(repository) + `
+AND baseline_commit_ids IS NOT NULL
+AND (history_until>=` + literal(historySince.UTC().Format("2006-01-02 15:04:05.999999")) + `::timestamp) IS NOT TRUE`
+			query += ` AND br.run_id NOT IN (SELECT run_id FROM postgres_query('pg',` + literal(unaffected) + `))`
+		}
+		out, err = collectRows(ctx, snapshot, query, []any{repository, since}, scanString)
 		return err
 	})
 	return
 }
 
 func (s *Store) SelectRunVerdictSubjects(ctx context.Context, runID string) ([]storage.RunVerdictSubject, error) {
-	return readRows(ctx, s, queryScope{RunIDs: []string{runID}}, `SELECT br.commit_repo_url,c.sha,coalesce(c.sha=c.fork_point_sha,false),br."timestamp",br.id
-FROM benchmark_result br LEFT JOIN "commit" c ON c.id=br.commit_id WHERE br.run_id=$1
-QUALIFY row_number() OVER (PARTITION BY br.commit_repo_url ORDER BY br."timestamp" DESC,br.id DESC)=1
-ORDER BY br.commit_repo_url`, []any{runID}, func(row rowScanner) (out storage.RunVerdictSubject, err error) {
-		err = row.Scan(&out.Repository, &out.CommitSHA, &out.DefaultBranch, &out.LastResultAt, &out.LastResultID)
-		return
-	})
+	// The newest result of each repository comes first, so only its commit is read.
+	return readReferenced(ctx, s, queryScope{RunIDs: []string{runID}}, `SELECT * FROM benchmark_result WHERE run_id=$1
+QUALIFY row_number() OVER (PARTITION BY commit_repo_url ORDER BY "timestamp" DESC,id DESC)=1`,
+		`SELECT br.commit_repo_url,c.sha,coalesce(c.sha=c.fork_point_sha,false),br."timestamp",br.id
+FROM @results br LEFT JOIN @commit c ON c.id=br.commit_id ORDER BY br.commit_repo_url`, []any{runID}, func(row rowScanner) (out storage.RunVerdictSubject, err error) {
+			err = row.Scan(&out.Repository, &out.CommitSHA, &out.DefaultBranch, &out.LastResultAt, &out.LastResultID)
+			return
+		})
 }
 
 func (s *Store) SelectCommitVerdictSubjects(ctx context.Context, commitID string) ([]storage.CommitVerdictSubject, error) {
