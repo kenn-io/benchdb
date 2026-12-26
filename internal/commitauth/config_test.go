@@ -53,6 +53,14 @@ func TestLoadRejectsInvalidCommitAuthentication(t *testing.T) {
 			want: "partially configured",
 		},
 		{
+			name: "private repository that is not org/repo",
+			setup: func(t *testing.T) {
+				t.Setenv("GITHUB_API_TOKEN", "abcde")
+				t.Setenv("BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES", "org/repo,org")
+			},
+			want: `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES: "org" is not a repository`,
+		},
+		{
 			name: "conflicting modes",
 			setup: func(t *testing.T) {
 				t.Setenv("GITHUB_API_TOKEN", "abcde")
@@ -133,6 +141,7 @@ func isolateEnvironment(t *testing.T) {
 		"BENCHDB_COMMIT_GITHUB_APP_ID",
 		"BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID",
 		"BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE",
+		"BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES",
 		"BENCHDB_GITHUB_APP_ID",
 		"BENCHDB_GITHUB_APP_PRIVATE_KEY",
 		"BENCHDB_CI_GITHUB_APP_ID",

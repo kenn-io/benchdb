@@ -821,18 +821,17 @@ func (s *Store) UpdateUnknownCommit(ctx context.Context, p storage.UpdateUnknown
 	})
 }
 
-// LatestCommitTimestampOnBranch returns the newest commit timestamp on the
-// given branch of the repository strictly before `before`, or nil when the
-// branch has no tracked commits yet. The ancestry backfiller uses it as the
-// `since` bound.
-func (s *Store) LatestCommitTimestampOnBranch(ctx context.Context, repository, branch string, before time.Time) (*time.Time, error) {
-	ts, err := s.q.GetLatestCommitTimestampOnBranch(ctx, GetLatestCommitTimestampOnBranchParams{
-		Repository: repository, Branch: &branch, Timestamp: &before,
+// FirstMissingAncestor follows parents from sha and returns the first commit
+// that is not stored, sha itself included. It returns "" when the chain reaches
+// a commit without a parent or limit commits in a row are stored.
+func (s *Store) FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error) {
+	missing, err := s.q.GetFirstMissingAncestor(ctx, GetFirstMissingAncestorParams{
+		Repository: repository, Sha: sha, DepthLimit: limit,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	return ts, err
+	return missing, err
 }
 
 // InsertBenchmarkResult inserts a result with a freshly generated id and returns

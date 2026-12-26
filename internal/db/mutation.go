@@ -29,9 +29,14 @@ func (s *Store) withResultRun(ctx context.Context, id string, change func(pgx.Tx
 	return tx.Commit(ctx)
 }
 
-// UpdateBenchmarkResultChangeAnnotations replaces the logical annotation value.
-func (s *Store) UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, annotations []byte) error {
+// UpdateBenchmarkResultChangeAnnotations updates the logical annotation value
+// under the run lock.
+func (s *Store) UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, update func(current []byte) ([]byte, error)) error {
 	return s.withResultRun(ctx, id, func(tx pgx.Tx, result storage.BenchmarkResult) error {
+		annotations, err := update(result.ChangeAnnotations)
+		if err != nil {
+			return err
+		}
 		return ApplyResultMutation(ctx, tx, result, annotations, false)
 	})
 }

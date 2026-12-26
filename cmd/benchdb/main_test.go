@@ -1900,6 +1900,45 @@ func TestGitHubOutputReportsMissingBaselineCoverage(t *testing.T) {
 	assert.Contains(t, githubCheckDetails(report), "## Missing baselines")
 }
 
+func TestGitHubPRCommentSaysWhyAReportIsIncomplete(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "explicit run IDs were not found",
+		Summary:      benchdb.CIReportSummary{Runs: 1, MissingRuns: 1, ContenderResults: 1, Compared: 1, Analyzed: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID:       "run-1",
+			Comparisons: []benchdb.CIReportComparison{{Status: benchdb.CIReportComparisonStatusStable, Name: "parse"}},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "Action required: explicit run IDs were not found.")
+	assert.NotContains(t, comment, "There were no benchmark performance regressions")
+}
+
+func TestGitHubPRCommentListsErrorsAndRegressions(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "benchmark errors require inspection",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 2, Compared: 1, Analyzed: 1, BenchmarkErrors: 1, Regressions: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "run-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{Status: benchdb.Errored, Name: "load"},
+				{Status: benchdb.CIReportComparisonStatusRegressed, Name: "parse"},
+			},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "There was 1 benchmark result with an error:")
+	assert.Contains(t, comment, "`load`")
+	assert.Contains(t, comment, "There was 1 benchmark result indicating a performance regression:")
+	assert.Contains(t, comment, "`parse`")
+}
+
 func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
 	report := &benchdb.CIReport{
@@ -2405,6 +2444,38 @@ func TestSubmitArrayFileSubmitsEachResult(t *testing.T) {
 		require.NotNil(t, got.Index)
 		assert.Equal(t, idx, *got.Index)
 	}
+}
+
+func TestSubmitArrayFilePrintsReceiptsBeforeAnInvalidEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.json")
+	raw, err := os.ReadFile(filepath.Join("testdata", "result.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("["+string(raw)+","+string(raw)+`,{"stat":1}]`), 0o600))
+
+	var requestCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requestCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, err := fmt.Fprintf(w, `{"id":"result-%d","history_fingerprint":"fp-%d"}`, n, n)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(srv.Close)
+
+	var stdout bytes.Buffer
+	err = runSubmitConfig(t.Context(), submitConfig{fixtures: []string{path}, server: srv.URL, jobs: 1}, &stdout)
+
+	require.ErrorIs(t, err, submitPartialFailure{})
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.Len(t, lines, 3)
+	var got [3]submitResultLine
+	for idx, rawLine := range lines {
+		require.NoError(t, json.Unmarshal([]byte(rawLine), &got[idx]))
+	}
+	assert.Equal(t, "result-1", got[0].ID)
+	assert.Equal(t, "result-2", got[1].ID)
+	assert.False(t, got[2].OK)
+	assert.Contains(t, got[2].Error, path+"[2]")
 }
 
 func TestSubmitPreservesExplicitNullError(t *testing.T) {

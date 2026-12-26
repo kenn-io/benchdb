@@ -23,7 +23,7 @@ rule:
 | `threshold` | no | `5` | Pairwise percent-change threshold. Must be greater than zero. |
 | `threshold_z` | no | `2` | Lookback z-score threshold. Must be greater than zero. |
 | `confirm_runs` | no | `2` | Consecutive scored runs a benchmark must regress in before the rule opens. 1 to 10. |
-| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter. |
+| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter by reason; see [Which runs a rule scores](#which-runs-a-rule-scores). |
 | `enabled` | no | `true` | The evaluator skips disabled rules. |
 
 BenchDB also returns `id`, `user_id`, `state` (`inactive` or `open`),
@@ -36,6 +36,22 @@ clears `last_evaluated_at`. Changing only `name` or `enabled` keeps the state.
 
 Signed-in users can create rules, see their state, delete rules, and view
 recent events on the `/account` page.
+
+### Which runs a rule scores
+
+A rule with a `run_reason` scores every run that has it. Without one, the
+baseline decides:
+
+- `fork_point` rules score pull request runs. A run on the default branch has no
+  fork point, so it is skipped.
+- `parent` and `latest_default` rules follow the default branch. They leave out a
+  run whose commit is known to be on another branch. A fast pull request that
+  lacks a slow commit therefore neither ends its streak nor resolves the rule.
+
+BenchDB decides which branch a commit is on when it first gets a result for it.
+If you benchmark a commit in a merge queue and `main` then moves to that same
+commit, it stays a branch commit. Set a `run_reason` on such a repository's
+rules.
 
 ## Rules from a file
 
@@ -191,7 +207,9 @@ clean run resolves it, with an event for each. The rule records each run it
 scores, with its finalize time, in the same transaction as the state change,
 so a run is scored once. A report can become visible after a newer run was
 already scored. Its outcome is out of date, so the evaluator records it as
-`late` without changing the rule. If building a report fails, the run stays
+`late` without changing the rule. A run whose report needs more stored results than
+[one request may read](api-and-sdk.md#benchmarks-series-and-history) is recorded
+as skipped, because a retry would fail the same way. If building a report fails for another reason, the run stays
 unscored and is retried on the next pass. So does a run whose report is
 `action_required` only because its commit metadata or ancestry has not
 arrived yet (`unknown_parent`, `unknown_fork_point`, `unknown_latest_default`,

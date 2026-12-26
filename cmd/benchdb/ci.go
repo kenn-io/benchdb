@@ -401,23 +401,34 @@ func githubPRComment(report *benchdb.CIReport, checkURL string, serverURL string
 	regressions := ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed)
 	missingBaselines := ciReportRowsWithStatus(report, benchdb.MissingBaseline)
 	notComparable := ciReportRowsWithStatus(report, benchdb.NotComparable)
-	switch {
-	case len(errors) > 0:
+	actionRequired := report.Status == benchdb.ActionRequired
+	if actionRequired && report.StatusReason != "" {
+		fmt.Fprintf(&b, "Action required: %s.\n\n", report.StatusReason)
+	}
+	if len(errors) > 0 {
 		fmt.Fprintf(&b, "There %s %d benchmark result%s with an error:", were(len(errors)), len(errors), pluralS(len(errors)))
 		writeGitHubRows(&b, "", errors, 2, report.ReportURL, serverURL)
-	case report.Summary.ContenderResults == 0:
-		b.WriteString("None of the specified runs had any associated benchmark results.\n\n")
-	case len(regressions) > 0:
+	}
+	if len(regressions) > 0 {
 		fmt.Fprintf(&b, "There %s %d benchmark result%s indicating a performance regression:", were(len(regressions)), len(regressions), pluralS(len(regressions)))
 		writeGitHubRows(&b, "", regressions, 2, report.ReportURL, serverURL)
-	case len(missingBaselines) > 0:
+	}
+	if len(missingBaselines) > 0 {
 		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s because matching baseline results were unavailable:", len(missingBaselines), pluralS(len(missingBaselines)))
 		writeGitHubRows(&b, "", missingBaselines, 2, report.ReportURL, serverURL)
-	case len(notComparable) > 0:
+	}
+	if len(notComparable) > 0 {
 		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s against the selected baseline:", len(notComparable), pluralS(len(notComparable)))
 		writeGitHubRows(&b, "", notComparable, 2, report.ReportURL, serverURL)
+	}
+	switch {
+	case len(errors)+len(regressions)+len(missingBaselines)+len(notComparable) > 0:
+	case report.Summary.ContenderResults == 0:
+		b.WriteString("None of the specified runs had any associated benchmark results.\n\n")
 	case report.Summary.Analyzed == 0:
 		b.WriteString("There were not enough matching historic benchmark results to make a call on whether there were regressions.\n\n")
+	case actionRequired:
+		b.WriteString("The results that BenchDB could compare show no performance regressions.\n\n")
 	default:
 		b.WriteString("There were no benchmark performance regressions.\n\n")
 	}

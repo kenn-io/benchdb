@@ -15,6 +15,10 @@ import (
 
 const runReportAnalysisVersion = 1
 
+// maxRunReportBytes bounds a saved report, which every reader loads whole and
+// which stays after its results are deleted.
+const maxRunReportBytes = 64 << 20
+
 var ErrRunReportBaselineUnavailable = errors.New("requested baseline run is unavailable")
 
 // RunReportSummary is the saved verdict needed by run lists, without comparisons.
@@ -35,10 +39,11 @@ type RunReportSummary struct {
 type RunReports struct {
 	store         storage.Store
 	publicBaseURL string
+	maxBytes      int
 }
 
 func NewRunReports(store storage.Store, publicBaseURL string) *RunReports {
-	return &RunReports{store: store, publicBaseURL: publicBaseURL}
+	return &RunReports{store: store, publicBaseURL: publicBaseURL, maxBytes: maxRunReportBytes}
 }
 
 func (r *RunReports) Finalize(ctx context.Context, runID string, resultIDs []string, baseline CIReportBaseline, baselineRunID string) (*RunReportSummary, error) {
@@ -154,6 +159,9 @@ func (r *RunReports) encodeEvaluation(runID string, report *CIReport, evaluation
 	full, err := json.Marshal(report)
 	if err != nil {
 		return storage.RunReport{}, err
+	}
+	if len(full) > r.maxBytes {
+		return storage.RunReport{}, &ValidationError{Message: "the report is too large to save; finalize fewer results or store less info with each one"}
 	}
 	summary, err := json.Marshal(RunReportSummary{Evaluation: evaluation, RunID: runID, Baseline: report.Baseline, BaselineRunID: report.BaselineRunID, Status: report.Status, StatusReason: report.StatusReason, Summary: report.Summary, ReportURL: report.ReportURL, EvaluatedAt: now, AnalysisVersion: runReportAnalysisVersion})
 	return storage.RunReport{Evaluation: evaluation, EvaluatedAt: now, Report: full, Summary: summary}, err

@@ -70,7 +70,8 @@ func newHandler(store Store, authn *auth.Authenticator, provider commit.Provider
 	metrics.storage, _ = store.(api.StorageStatusReader)
 	mux.HandleFunc(basePath+"/metrics", metrics.serveMetrics)
 	mux.Handle(basePath+"/", http.StripPrefix(basePath, spaHandler(assets, basePath)))
-	return instrumentHTTP(mux, metrics, basePath)
+	limited := limitHeavyReads(mux, basePath, heavyReadSlots, heavyReadWait)
+	return budgetReads(instrumentHTTP(limited, metrics, basePath), storage.MaxReadBytes)
 }
 
 // specAPI builds the throwaway huma API used for spec emission: the same

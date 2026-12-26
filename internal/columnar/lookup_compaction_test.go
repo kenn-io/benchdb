@@ -102,7 +102,7 @@ func TestLookupMergeKeepsSegments(t *testing.T) {
 
 	// An annotation rewrites the merged file; both of its aliases follow.
 	store := NewStore(db.NewStore(pool), e)
-	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, uuid7(1, 0), []byte(`{"lookup":true}`)))
+	require.NoError(t, store.UpdateBenchmarkResultChangeAnnotations(ctx, uuid7(1, 0), func([]byte) ([]byte, error) { return []byte(`{"lookup":true}`), nil }))
 	compacted, err := e.compactNow(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, compacted)
