@@ -59,7 +59,9 @@ Startup also enforces these rules:
   `BENCHDB_SESSION_SECRET`.
 - GitHub commit metadata uses either `GITHUB_API_TOKEN` or all three
   `BENCHDB_COMMIT_GITHUB_APP_*` settings, never both. With neither, BenchDB
-  builds commit rows from the result payload without calling GitHub. Those rows
+  builds commit rows from the result payload without calling GitHub. A commit
+  counts as on the default branch unless its result sets `github.branch` or
+  `github.pr_number`. Those rows
   have no message or author, and the result timestamp stands in for the commit
   time.
 - Anyone who can open BenchDB can read the commit subjects, authors, and dates
