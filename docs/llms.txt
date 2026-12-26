@@ -21,6 +21,7 @@ served as raw Markdown at `/docs/<page>.md`.
 - [Submitting results](https://benchdb.io/docs/submitting-results.md): Result JSON fields, file layout, retries, and attachments
 - [CI reporting](https://benchdb.io/docs/ci-reporting.md): Run selection, baseline modes, statuses, exit codes, and GitHub publishing
 - [Browsing and comparing](https://benchdb.io/docs/browsing-and-comparing.md): Dashboard pages, URL parameters, trends, exports, and comparisons
+- [Dashboards](https://benchdb.io/docs/dashboards.md): Define a page for a group of benchmarks, such as a query suite, in a YAML file
 - [Regression analysis](https://benchdb.io/docs/regression-analysis.md): How BenchDB decides a benchmark regressed, for CI reports and for the Benchmarks page
 - [Dashboard screenshots](https://benchdb.io/docs/dashboard-screenshots.md): Captioned screenshots of each dashboard page
 
