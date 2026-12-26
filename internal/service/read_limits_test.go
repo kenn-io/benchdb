@@ -59,13 +59,6 @@ func (s *limitsStore) SelectCIReportRows(ctx context.Context, runs, baselines []
 	return out, s.spend(ctx)
 }
 
-func (s *limitsStore) GetResultForCompare(ctx context.Context, id string) (storage.CompareResultRow, error) {
-	return storage.CompareResultRow{
-		ID: id, HistoryFingerprint: "fp", Unit: new("s"), Data: []*float64{new(1.0)},
-		CommitID: &id, CommitTimestamp: new(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)),
-	}, s.spend(ctx)
-}
-
 func (s *limitsStore) SelectHistoryForFingerprintsAsOf(ctx context.Context, _ []string, _ time.Time) ([]storage.HistoryRow, error) {
 	return nil, s.spend(ctx)
 }
@@ -127,47 +120,32 @@ func TestAReportsReadsShareOneBudget(t *testing.T) {
 
 	// The contender's run and results, the baseline's run, both sides'
 	// results, and the lookback history.
-	reporter.readBytes = 50
-	_, err := reporter.Report(t.Context(), query)
+	_, err := reporter.Report(storage.WithReadBudget(t.Context(), 50), query)
 	require.NoError(t, err)
 
-	reporter.readBytes = 49
-	_, err = reporter.Report(t.Context(), query)
+	_, err = reporter.Report(storage.WithReadBudget(t.Context(), 49), query)
 	require.ErrorIs(t, err, storage.ErrReadTooLarge)
 }
 
-func TestAComparisonsReadsShareOneBudget(t *testing.T) {
-	reader := NewReader(&limitsStore{readSize: 10})
-
-	// Two results and the lookback history.
-	reader.readBytes = 30
-	_, err := reader.Compare(t.Context(), "baseline", "contender", 5, 2, false)
-	require.NoError(t, err)
-
-	reader.readBytes = 29
-	_, err = reader.Compare(t.Context(), "baseline", "contender", 5, 2, false)
-	require.ErrorIs(t, err, storage.ErrReadTooLarge)
-}
-
-func TestEachSeriesBatchHasItsOwnBudget(t *testing.T) {
+func TestAFilteredSeriesPageEndsWhenTheBudgetDoes(t *testing.T) {
 	reader := NewReader(&limitsStore{series: 5, readSize: 10})
 	reader.seriesFilterBatch = 2
 	query := SeriesQuery{PageSize: 1, Status: new("regressed")}
 
-	reader.readBytes = 10
-	_, err := reader.ListSeries(t.Context(), query)
-	require.NoError(t, err, "three batches of 10 bytes, held one at a time")
+	page, err := reader.ListSeries(storage.WithReadBudget(t.Context(), 10), query)
+	require.NoError(t, err)
+	assert.Empty(t, page.Series)
+	require.NotNil(t, page.NextCursor, "the client can continue after the first batch")
+	assert.Equal(t, "fp-1", page.NextCursor.Fp)
 
-	reader.readBytes = 9
-	_, err = reader.ListSeries(t.Context(), query)
-	require.ErrorIs(t, err, storage.ErrReadTooLarge)
+	_, err = reader.ListSeries(storage.WithReadBudget(t.Context(), 9), query)
+	require.ErrorIs(t, err, storage.ErrReadTooLarge, "no batch fits, so there is nowhere to continue from")
 }
 
 func TestARunTooLargeToEvaluateNeedsAttention(t *testing.T) {
 	reporter := NewCIReporter(&limitsStore{readSize: 10})
-	reporter.readBytes = 9
 
-	attention, _, err := runAttention(t.Context(), reporter, "run", "", nil)
+	attention, _, err := runAttention(storage.WithReadBudget(t.Context(), 9), reporter, "run", "", nil)
 
 	require.NoError(t, err, "a retry would fail the same way")
 	require.NotNil(t, attention)

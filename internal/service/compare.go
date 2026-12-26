@@ -91,7 +91,6 @@ func (r *Reader) Compare(
 	threshold, thresholdZ float64,
 	allowSeriesChange bool,
 ) (*CompareResult, error) {
-	ctx = storage.WithReadBudget(ctx, r.readBytes)
 	baseline, err := r.loadCompareResult(ctx, baselineID)
 	if err != nil {
 		return nil, err

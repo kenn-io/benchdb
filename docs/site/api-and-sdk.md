@@ -71,7 +71,8 @@ A few limits keep one request from using up the server's memory:
   wait up to a minute, then get a `503` with `Retry-After`.
 - A request that has to read more than 512 MiB of stored results is refused with
   a `422`. A CI report reads its own results twice, once to find the baseline
-  and once to compare, and both count.
+  and once to compare, and both count. `GET /api/series` with a `status` filter
+  ends the page early instead, when it has read at least one batch of series.
 - A report over 64 MiB cannot be saved.
 - `run_ids` and `baseline_run_ids` hold up to 25,600 characters, and the recent
   runs `offset` goes up to 10,000.

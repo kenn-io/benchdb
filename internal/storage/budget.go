@@ -30,6 +30,15 @@ func WithReadBudget(ctx context.Context, limit int) context.Context {
 	return context.WithValue(ctx, readBudgetKey{}, budget)
 }
 
+// EnsureReadBudget gives ctx a budget of limit bytes unless it already has one,
+// such as the budget of the HTTP request being served.
+func EnsureReadBudget(ctx context.Context, limit int) context.Context {
+	if ReadBudgetFrom(ctx) != nil {
+		return ctx
+	}
+	return WithReadBudget(ctx, limit)
+}
+
 // ReadBudgetFrom returns the budget of ctx, or nil when its reads have no limit.
 func ReadBudgetFrom(ctx context.Context) *ReadBudget {
 	budget, _ := ctx.Value(readBudgetKey{}).(*ReadBudget)

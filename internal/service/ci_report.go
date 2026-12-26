@@ -246,8 +246,6 @@ type CIReporter struct {
 	store         storage.Store
 	reader        *Reader
 	publicBaseURL string
-	// readBytes bounds all the stored data one report reads.
-	readBytes int
 }
 
 func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
@@ -255,11 +253,11 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 	if len(publicBaseURL) > 0 {
 		baseURL = publicBaseURL[0]
 	}
-	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL, readBytes: storage.MaxReadBytes}
+	return &CIReporter{store: store, reader: NewReader(store), publicBaseURL: baseURL}
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
-	ctx = storage.WithReadBudget(ctx, r.readBytes)
+	ctx = storage.EnsureReadBudget(ctx, storage.MaxReadBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -313,12 +314,64 @@ func seriesSparkline(members []storage.HistoryRow) []float64 {
 	return out
 }
 
+// seriesBatch is one read of consecutive series with what scoring needs.
+type seriesBatch struct {
+	rows         []storage.SeriesPageRow
+	members      map[string][]storage.HistoryRow
+	incompatible map[string]bool
+}
+
+func (r *Reader) loadSeriesBatch(ctx context.Context, q SeriesQuery, cursorTs *time.Time, cursorFp *string, size int) (seriesBatch, error) {
+	rows, err := r.store.SelectSeriesPage(ctx, storage.SeriesListParams{
+		Q:           q.Q,
+		Hardware:    q.Hardware,
+		Repository:  q.Repository,
+		Fingerprint: q.Fingerprint,
+		ActiveSince: q.ActiveSince,
+		ActiveUntil: q.ActiveUntil,
+		CursorTs:    cursorTs,
+		CursorFp:    cursorFp,
+		PageSize:    int32(size),
+	})
+	if err != nil {
+		return seriesBatch{}, fmt.Errorf("list series: %w", err)
+	}
+
+	fingerprints := make([]string, len(rows))
+	for i, row := range rows {
+		fingerprints[i] = row.HistoryFingerprint
+	}
+	membersParams := storage.SeriesMembersParams{
+		Fingerprints: fingerprints,
+		ActiveSince:  q.ActiveSince,
+		ActiveUntil:  q.ActiveUntil,
+	}
+	// A fingerprint cursor shows the series as of an earlier result, so
+	// score that row against the history up to that result.
+	if q.Fingerprint != nil && len(rows) == 1 {
+		membersParams.Through = &storage.SeriesMemberBound{
+			CommitTimestamp: rows[0].LatestCommitTimestamp, ResultID: rows[0].LatestResultID,
+		}
+	}
+	members, err := r.store.SelectSeriesMembers(ctx, membersParams)
+	if err != nil {
+		return seriesBatch{}, fmt.Errorf("list series members: %w", err)
+	}
+	byFingerprint := groupMembersByFingerprint(members)
+	incompatible, err := r.carryPriorBaselines(ctx, byFingerprint)
+	if err != nil {
+		return seriesBatch{}, err
+	}
+	return seriesBatch{rows: rows, members: byFingerprint, incompatible: incompatible}, nil
+}
+
 // ListSeries returns one filtered, cursor-paginated page of series. For each page
 // row it derives the unit/orientation/status from the row's recent member tail,
 // the latest single value summary from the row's latest measurement, and the
 // sparkline from the trailing members. The next cursor is set only when the page
-// is full or a status filter stopped at seriesFilterLimit; the service performs
-// no cursor string encoding (the API layer owns that).
+// is full, or when a status filter stopped at seriesFilterLimit or used up the
+// read budget; the service performs no cursor string encoding (the API layer
+// owns that).
 func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, error) {
 	pageSize := q.PageSize
 	if pageSize <= 0 {
@@ -337,55 +390,22 @@ func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, 
 	items := make([]SeriesListItem, 0, pageSize)
 	var last *storage.SeriesPageRow
 	for len(items) < pageSize {
-		// Each batch replaces the one before it, so only one is held at a time.
-		ctx := storage.WithReadBudget(ctx, r.readBytes)
-		rows, err := r.store.SelectSeriesPage(ctx, storage.SeriesListParams{
-			Q:           q.Q,
-			Hardware:    q.Hardware,
-			Repository:  q.Repository,
-			Fingerprint: q.Fingerprint,
-			ActiveSince: q.ActiveSince,
-			ActiveUntil: q.ActiveUntil,
-			CursorTs:    cursorTs,
-			CursorFp:    cursorFp,
-			PageSize:    int32(batch),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("list series: %w", err)
+		loaded, err := r.loadSeriesBatch(ctx, q, cursorTs, cursorFp, batch)
+		if errors.Is(err, storage.ErrReadTooLarge) && scanned > 0 {
+			// The next request resumes here with a new budget.
+			return &SeriesResult{Series: items, NextCursor: &SeriesCursor{Ts: *cursorTs, Fp: *cursorFp}}, nil
 		}
-
-		fingerprints := make([]string, len(rows))
-		for i, row := range rows {
-			fingerprints[i] = row.HistoryFingerprint
-		}
-		membersParams := storage.SeriesMembersParams{
-			Fingerprints: fingerprints,
-			ActiveSince:  q.ActiveSince,
-			ActiveUntil:  q.ActiveUntil,
-		}
-		// A fingerprint cursor shows the series as of an earlier result, so
-		// score that row against the history up to that result.
-		if q.Fingerprint != nil && len(rows) == 1 {
-			membersParams.Through = &storage.SeriesMemberBound{
-				CommitTimestamp: rows[0].LatestCommitTimestamp, ResultID: rows[0].LatestResultID,
-			}
-		}
-		members, err := r.store.SelectSeriesMembers(ctx, membersParams)
-		if err != nil {
-			return nil, fmt.Errorf("list series members: %w", err)
-		}
-		byFingerprint := groupMembersByFingerprint(members)
-		incompatible, err := r.carryPriorBaselines(ctx, byFingerprint)
 		if err != nil {
 			return nil, err
 		}
+		rows := loaded.rows
 
 		for i := range rows {
-			item, err := seriesListItem(rows[i], byFingerprint[rows[i].HistoryFingerprint])
+			item, err := seriesListItem(rows[i], loaded.members[rows[i].HistoryFingerprint])
 			if err != nil {
 				return nil, err
 			}
-			if incompatible[rows[i].HistoryFingerprint] {
+			if loaded.incompatible[rows[i].HistoryFingerprint] {
 				item.Status = statusInsufficient
 				item.WindowMean = nil
 				item.ChangePercent = nil

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 const (
@@ -18,6 +20,13 @@ const (
 	// heavyWriteTimeout frees the slot of a client that stops reading.
 	heavyWriteTimeout = 2 * time.Minute
 )
+
+// budgetReads makes all the archive reads of one request share limit bytes.
+func budgetReads(next http.Handler, limit int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(storage.WithReadBudget(r.Context(), limit)))
+	})
+}
 
 // isHeavyRead matches the reads that load whole histories, reports, or series.
 // The mux sends HEAD to the GET handler, which does the same work.

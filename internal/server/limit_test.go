@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/benchdb/internal/api"
+	"go.kenn.io/benchdb/internal/auth"
+	"go.kenn.io/benchdb/internal/commit"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
@@ -57,6 +63,30 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, (<-response).Code, "%s takes the freed slot", path)
 		}
 	})
+}
+
+// budgetStore spends the whole limit on a result and one byte on its history.
+type budgetStore struct{ Store }
+
+func (budgetStore) GetBenchmarkResultByID(ctx context.Context, id string) (storage.BenchmarkResult, error) {
+	return storage.BenchmarkResult{ID: id, HistoryFingerprint: "fp"}, storage.ReadBudgetFrom(ctx).Spend(storage.MaxReadBytes)
+}
+
+func (budgetStore) SelectHistoryForFingerprint(ctx context.Context, _ string) ([]storage.HistoryRow, error) {
+	return nil, storage.ReadBudgetFrom(ctx).Spend(1)
+}
+
+func TestARequestsReadsShareOneBudget(t *testing.T) {
+	authHandler := api.NewAuthHandler(nil, nil, auth.NewSessionSigner(""), auth.NewSigner(""), false, "", api.NewCodeStore(), false)
+	handler := newHandler(budgetStore{}, auth.New("", true, nil, nil), commit.LocalProvider{}, authHandler, testAssets(), nil)
+
+	for range 2 { // Each request starts with a full budget.
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/history/some-result", nil))
+
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+		assert.Contains(t, rec.Body.String(), "too large to load")
+	}
 }
 
 // deadlineRecorder records the write deadline in force at each step.

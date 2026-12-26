@@ -44,9 +44,7 @@ func (s *Store) read(ctx context.Context, scope queryScope, fn func(context.Cont
 // fn selects facts itself before each fact query, so one read can discover
 // keys and then narrow to their files.
 func (s *Store) pinned(ctx context.Context, fn func(context.Context, *ReadSnapshot) error) error {
-	if storage.ReadBudgetFrom(ctx) == nil {
-		ctx = storage.WithReadBudget(ctx, s.readBytes)
-	}
+	ctx = storage.EnsureReadBudget(ctx, s.readBytes)
 	if s.snapshot != nil {
 		return fn(ctx, s.snapshot)
 	}
