@@ -5,7 +5,7 @@
   import type { Dashboard } from "../api/benchdb";
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
-  import { cursorCommit, type Cursor } from "../dashboard/cursor";
+  import type { Cursor } from "../dashboard/cursor";
   import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadSection, MAX_MACHINES } from "../dashboard/loader";
   import { githubLink } from "../dashboard/transform";
   import { formatMeasurement } from "../format";
@@ -69,14 +69,19 @@
   let cursor = $state.raw<Cursor | null>(null);
   let held = $state(false);
   let slider = $state<HTMLElement>();
-  const commit = $derived(cursorCommit(cursor));
+  const sectionCommits = $derived(cursor?.commits() ?? []);
+  const at = $derived(sectionCommits.findIndex((one) => one.sha === cursor!.sha));
+  // Null too when the section no longer shows the held commit.
+  const commit = $derived(sectionCommits[at] ?? null);
   const readings = $derived(commit === null ? [] : cursor!.read(commit.sha));
 
   function point(next: Cursor) {
-    if (!held) cursor = next;
+    if (held && commit !== null) return;
+    held = false;
+    cursor = next;
   }
   function pick(next: Cursor) {
-    held = !(held && cursor?.section === next.section && cursor.key === next.key && cursor.at === next.at);
+    held = !(held && cursor?.section === next.section && cursor.key === next.key && cursor.sha === next.sha);
     cursor = next;
     // The arrow keys go on from the commit that a click holds.
     if (held) void tick().then(() => slider?.focus({ preventScroll: true }));
@@ -87,14 +92,12 @@
   }
   function moveCursor(event: KeyboardEvent) {
     if (cursor === null) return;
-    const last = cursor.commits.length - 1;
-    const to = {
-      ArrowLeft: cursor.at - 1, ArrowRight: cursor.at + 1, PageDown: cursor.at - 10, PageUp: cursor.at + 10, Home: 0, End: last,
-    }[event.key];
+    const last = sectionCommits.length - 1;
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, PageDown: at - 10, PageUp: at + 10, Home: 0, End: last }[event.key];
     if (event.key === "Escape") release();
     if (to === undefined) return;
     event.preventDefault();
-    cursor = { ...cursor, at: Math.max(0, Math.min(last, to)) };
+    cursor = { ...cursor, sha: sectionCommits[Math.max(0, Math.min(last, to))]!.sha };
   }
 
   function change(patch: Partial<DashboardView>) {
@@ -172,15 +175,15 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
-        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {commits} {view} {cursor} onpoint={point} onpick={pick} />
+        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
       {/each}
     </div>
 
     {#if commit !== null && cursor !== null}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="panel commit" class:held role="region" aria-label="Commit">
-        <div class="slider" bind:this={slider} role="slider" tabindex="0" aria-label="Commit" aria-valuemin={1} aria-valuemax={cursor.commits.length}
-          aria-valuenow={cursor.at + 1} aria-valuetext="{commit.title}, {commit.sha.slice(0, 8)}" onkeydown={moveCursor}>
+        <div class="slider" bind:this={slider} role="slider" tabindex="0" aria-label="Commit" aria-valuemin={1} aria-valuemax={sectionCommits.length}
+          aria-valuenow={at + 1} aria-valuetext="{commit.title}, {commit.sha.slice(0, 8)}" onkeydown={moveCursor}>
           <strong class="title"><CommitTitle repository={dashboard.repository} title={commit.title} /></strong>
           <span class="quiet">
             {#if githubLink(dashboard.repository, "commit", commit.sha) !== null}

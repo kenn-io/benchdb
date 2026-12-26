@@ -72,6 +72,14 @@ describe("buildSection", () => {
     expect(buildSection(SUITE, data, sha(4)).baseAt).toBe(4);
   });
 
+  it("measures no change before the newest level leaves the baseline's behind", () => {
+    const row = (base: number) =>
+      buildSection(SUITE, [trends("bench-01", first(9), [series("suite-q1", { ...range(0, 4, 100), ...range(4, 9, 50) })])], sha(base)).machines[0]!.rows[0]!;
+    expect(row(4)).toMatchObject({ now: 50, changePercent: 0 });
+    expect(row(5)).toMatchObject({ now: 50, changePercent: null });
+    expect(row(8)).toMatchObject({ now: 50, changePercent: null });
+  });
+
   it("keeps benchmarks apart that share a short name, a name, or everything but the unit", () => {
     const rows = buildSection({ benchmarks: ["read-*", "write-*"] }, [trends("bench-01", first(4), [
       series("read-q1", range(0, 4, 1)),

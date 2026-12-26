@@ -2,7 +2,7 @@ import type { AxiosInstance } from "axios";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getBenchDB } from "../api/benchdb";
+import { getBenchDB, type DashboardSection, type TrendSeries } from "../api/benchdb";
 import { DEFAULT_DASHBOARD_VIEW, matchRoute, type DashboardRoute, type DashboardView } from "../router";
 import DashboardList from "./DashboardList.svelte";
 import DashboardPage from "./DashboardPage.svelte";
@@ -51,6 +51,30 @@ beforeEach(() => {
   });
   window.history.replaceState(null, "", "/dashboards/db");
 });
+
+/** Serves a definition, and for each request the series and the number of commits that answer gives. */
+function serve(sections: DashboardSection[], answer: (params: { name: string[]; commits: number }) => { count: number; series: Partial<TrendSeries>[] }) {
+  GET.mockImplementation(async (path: string, config: { params: { name: string[]; commits: number } }) => {
+    if (path !== "/api/trends") return { status: 200, data: { ...definition, sections } };
+    const { count, series } = answer(config.params);
+    const commits = Array.from({ length: count }, (_, i) => {
+      const age = count - 1 - i;
+      return { sha: `age${age}`, timestamp: new Date(Date.UTC(2026, 0, 9, -age)).toISOString(), title: `Change ${age}` };
+    });
+    return {
+      status: 200,
+      data: {
+        repository, hardware: "bench-01", older_commits: false, commits,
+        series: series.map((one) => ({
+          history_fingerprint: JSON.stringify([one.name, one.tags]), tags: {}, context: {}, unit: "s", less_is_better: true, steps: [],
+          points: commits.map((commit, i) => ({ commit: i, value: 100 - i, result_id: `${one.name}@${commit.sha}` })), ...one,
+        })),
+      },
+    };
+  });
+}
+const step = (commit: number) =>
+  [{ commit, previous_commit: commit - 1, before: 2, after: 1, change_percent: -50, status: "improved" as const }];
 
 const saved = (view: Partial<DashboardView> = {}): DashboardRoute =>
   ({ name: "dashboard", dashboard: "db", group: null, view: { ...DEFAULT_DASHBOARD_VIEW, ...view } });
@@ -145,6 +169,62 @@ describe("DashboardPage", () => {
     await page.rerender({ route: saved({ machines: ["bench-02"] }) });
     await within(queries).findByRole("region", { name: "Changes on bench-02" });
     expect(GET.mock.calls.length).toBeGreaterThan(requests);
+  });
+
+  it("walks through the commits of a longer range from the held commit", async () => {
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], ({ commits }) => ({ count: commits, series: [{ name: "suite-q1", steps: step(commits - 5) }] }));
+    const page = render(DashboardPage, { props: { route: saved({ commits: 50 }) } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    const slider = screen.getByRole("slider", { name: "Commit" });
+    expect(slider).toHaveAttribute("aria-valuenow", "46");
+    await page.rerender({ route: saved({ commits: 100 }) });
+    await vi.waitFor(() => expect(slider).toHaveAttribute("aria-valuemax", "100"));
+    expect(slider).toHaveAttribute("aria-valuenow", "96");
+    await fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider).toHaveAttribute("aria-valuetext", "Change 99, age99");
+    // The shorter range no longer has this commit, so the page goes back to the newest values.
+    await page.rerender({ route: saved({ commits: 50 }) });
+    await vi.waitFor(() => expect(screen.queryByRole("slider")).toBeNull());
+    expect(text(screen.getByRole("article", { name: "q1" }))).toContain("%");
+  });
+
+  it("keeps the held commit's results when benchmarks without recent results appear", async () => {
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], () => ({
+      count: 40,
+      series: [
+        { name: "suite-q1", steps: step(30), points: Array.from({ length: 30 }, (_, i) => ({ commit: i + 10, value: i, result_id: `q1-at-${i + 10}` })) },
+        { name: "suite-old", points: Array.from({ length: 15 }, (_, i) => ({ commit: i, value: i, result_id: `old-at-${i}` })) },
+      ],
+    }));
+    render(DashboardPage, { props: { route: saved() } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    const result = () => within(screen.getByRole("region", { name: "Commit" })).getByRole("link", { name: "Result" });
+    expect(result()).toHaveAttribute("href", expect.stringContaining("q1-at-30"));
+    await fireEvent.click(screen.getByRole("button", { name: "Show 1 benchmark without recent results" }));
+    expect(screen.getByRole("article", { name: "old" })).toBeInTheDocument();
+    expect(result()).toHaveAttribute("href", expect.stringContaining("q1-at-30"));
+  });
+
+  it("shows no value in a section without the held commit", async () => {
+    serve([{ title: "Long", benchmarks: ["long-*"] }, { title: "Short", benchmarks: ["short-*"] }], ({ name }) =>
+      name[0] === "long-*" ? { count: 30, series: [{ name: "long-q1", steps: step(5) }] } : { count: 10, series: [{ name: "short-q2" }] });
+    render(DashboardPage, { props: { route: saved() } });
+    const other = await screen.findByRole("article", { name: "q2" });
+    expect(text(other)).toMatch(/s −\d/);
+    await fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    expect(text(other.querySelector(".reading")).trim()).toBe("—");
+    await fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    expect(text(other)).toMatch(/s −\d/);
+  });
+
+  it("names the tags that set a total apart from others with its name", async () => {
+    serve([{ title: "Queries", benchmarks: ["suite-q*"], total: "suite-total" }], () => ({
+      count: 10, series: [{ name: "suite-total", tags: { rows: 10 } }, { name: "suite-total", tags: { rows: 1000 } }],
+    }));
+    render(DashboardPage, { props: { route: saved() } });
+    const other = await screen.findByRole("article", { name: "suite-total rows=10" });
+    const total = other.closest("section")!.querySelector<HTMLElement>(".total")!;
+    expect(within(total).getByRole("heading")).toHaveTextContent("suite-total rows=1000");
   });
 
   it("says when the baseline is not among the commits", async () => {

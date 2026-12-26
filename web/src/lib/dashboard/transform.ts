@@ -230,7 +230,8 @@ function buildRow(key: string, label: string, series: TrendSeries[], at: number[
   if (points.length === 0) return row;
   row.now = median(points.slice(-LEVEL_RESULTS).map((point) => point.value));
   const since = base === null ? [] : points.filter((point) => point.at >= base);
-  if (since.length < 2) return row;
+  // With fewer results, the first and the newest level are the same ones, or the newest reaches behind the baseline.
+  if (since.length <= LEVEL_RESULTS) return row;
   const before = median(since.slice(0, LEVEL_RESULTS).map((point) => point.value));
   if (before !== 0) {
     row.changePercent = ((row.now - before) / Math.abs(before)) * 100;

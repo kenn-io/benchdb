@@ -3,7 +3,7 @@
 
   import type { DashboardSection, Trends } from "../api/benchdb";
   import { appURL } from "../base-path";
-  import { cursorCommit, percent, plural, type Cursor, type Reading } from "../dashboard/cursor";
+  import { percent, plural, type Cursor, type Reading } from "../dashboard/cursor";
   import { loadSection, type Client } from "../dashboard/loader";
   import {
     buildSection,
@@ -81,8 +81,7 @@
   const colors = $derived(machineColors(machines, resolvedTheme()));
   const span = $derived(view.range === "same" ? ratioSpan(shown.flatMap((machine) => machine.rows)) : null);
   const at = $derived.by(() => {
-    const sha = cursorCommit(cursor)?.sha;
-    const found = sha === undefined ? -1 : data.commits.findIndex((commit) => commit.sha === sha);
+    const found = cursor === null ? -1 : data.commits.findIndex((commit) => commit.sha === cursor.sha);
     return found < 0 ? null : found;
   });
 
@@ -106,13 +105,13 @@
         return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null }];
       });
     };
-    return { section: section.title, key, label, commits: data.commits, at: where, read };
+    return { section: section.title, key, label, sha: data.commits[where]!.sha, commits: () => data.commits, read };
   }
 
-  /** The value at the cursor, or without one the newest level. */
+  /** The value at the cursor, or without one the newest level. This section can lack the cursor's commit. */
   function valueOf(row: SectionRow): string {
-    if (at === null) return formatMeasurement(row.now, row.unit);
-    return formatMeasurement(resultAt(row, at)?.point.value ?? null, row.unit);
+    if (cursor === null) return formatMeasurement(row.now, row.unit);
+    return formatMeasurement((at === null ? null : resultAt(row, at)?.point.value) ?? null, row.unit);
   }
   function count(changes: SectionEventChange[], status: ChangeStatus): number {
     return changes.filter((one) => one.status === status).length;
@@ -130,8 +129,8 @@
 {#snippet chart(row: SectionRow, machine: SectionMachine, height: number)}
   <div class="reading">
     {#if shown.length > 1}<span class="machine"><span class="swatch" style:background={colors.get(machine.name)}></span>{machine.name}</span>{/if}
-    <span class="value numeric" class:at-cursor={at !== null}>{valueOf(row)}</span>
-    {#if at === null && row.changePercent !== null}
+    <span class="value numeric" class:at-cursor={cursor !== null}>{valueOf(row)}</span>
+    {#if cursor === null && row.changePercent !== null}
       <span class="change numeric {row.changeStatus}">{percent(row.changePercent)}{#if row.changeStatus !== ""}<span class="sr-only"> {row.changeStatus}</span>{/if}</span>
     {/if}
   </div>
@@ -177,7 +176,7 @@
           {#each shown as machine (machine.name)}
             {#if machine.total !== null}
               <div>
-                <h3>{@render link(machine.total, section.total ?? machine.total.label)}</h3>
+                <h3>{@render link(machine.total, machine.total.label)}</h3>
                 {@render chart(machine.total, machine, 240)}
               </div>
             {/if}

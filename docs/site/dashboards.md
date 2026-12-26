@@ -128,8 +128,9 @@ share the same commits from left to right.
 
 - **The number in a chart** is the median of the newest four results. The
   percentage compares it with the start of the history shown. Changes smaller
-  than 3% have no color. While you look at an older commit, the chart shows that
-  commit's value and no percentage.
+  than 3% have no color. With fewer than five results there is no percentage.
+  While you look at an older commit, the chart shows that commit's value and no
+  percentage.
 - **A triangle** marks a [lasting change](regression-analysis.md#lasting-changes):
   green for better, red for worse.
 - **Changes** lists the commits with lasting changes, newest first, with links
@@ -139,8 +140,9 @@ share the same commits from left to right.
   that commit. The arrow keys then move to the next one, and links open the
   result or compare it with the one before.
 - **Measure change from here** compares with the commit you clicked instead of
-  the first one. If that commit is not in the range shown, the page says so and
-  shows no percentages. Choose a longer range to see them again.
+  the first one. Percentages appear once there are five results from that commit
+  on. If the commit is not in the range shown, the page says so and shows no
+  percentages. Choose a longer range to see them again.
 - **Second machine** shows two machines side by side, each with its own values
   and changes. The page never joins two machines in one line.
 - **Largest change** puts the benchmarks that moved most at the top.

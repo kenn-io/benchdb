@@ -15,14 +15,11 @@ export interface Cursor {
   /** Identifies the benchmark in its section. */
   key: string;
   label: string;
-  commits: TrendCommit[];
-  at: number;
-  /** Reads the section as it is now, which can have other commits than those above. */
+  sha: string;
+  /** The section's commits and readings as they are now. Another range, machine,
+   * or set of benchmarks changes them while a commit is held. */
+  commits: () => TrendCommit[];
   read: (sha: string) => Reading[];
-}
-
-export function cursorCommit(cursor: Cursor | null): TrendCommit | null {
-  return cursor?.commits[cursor.at] ?? null;
 }
 
 export function percent(value: number): string {
