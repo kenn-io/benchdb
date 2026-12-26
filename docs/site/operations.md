@@ -547,6 +547,8 @@ redirect browsers to the internal HTTP listener. With Caddy terminating HTTPS:
 ```caddyfile
 example.com {
     handle /tools/bench* {
+        @metrics path /tools/bench/metrics /tools/bench/metrics/*
+        respond @metrics 404
         reverse_proxy 127.0.0.1:8080
     }
 }
