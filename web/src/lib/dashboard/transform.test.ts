@@ -196,6 +196,8 @@ describe("ratioSpan", () => {
     const { rows } = buildSection(SUITE, [trends("bench-01", first(2), [series("suite-q1", { 0: 1, 1: 2 }), series("suite-q2", { 0: 100, 1: 110 })])]).machines[0]!;
     expect(ratioSpan(rows)).toBeCloseTo(Math.log(2));
     expect(ratioSpan([])).toBe(0);
+    const extreme = buildSection(SUITE, [trends("bench-01", first(2), [series("suite-q1", { 0: 1e-300, 1: 1e10 })])]).machines[0]!;
+    expect(ratioSpan(extreme.rows)).toBeCloseTo(310 * Math.log(10));
   });
 });
 

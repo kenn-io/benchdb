@@ -255,7 +255,7 @@ export function resultAt(row: SectionRow, at: number): { point: SectionPoint; pr
 export function ratioSpan(rows: readonly SectionRow[]): number {
   return Math.max(0, ...rows.map((row) => {
     const values = row.pieces.flatMap((piece) => piece.points.map((point) => point.value));
-    return values.length > 0 && values.every((value) => value > 0) ? Math.log(Math.max(...values) / Math.min(...values)) : 0;
+    return values.length > 0 && values.every((value) => value > 0) ? Math.log(Math.max(...values)) - Math.log(Math.min(...values)) : 0;
   }));
 }
 

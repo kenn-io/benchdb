@@ -55,6 +55,7 @@ func TestDashboardsAreAppliedReadAndDeleted(t *testing.T) {
 	assert.Equal(t, created, unchanged, "applying the same file again changes nothing")
 	definition.Title = "Database on main"
 	changed, _ := put("db", definition, token)
+	assert.Equal(t, definition, changed.Dashboard)
 	assert.True(t, changed.UpdatedAt.After(created.UpdatedAt))
 
 	_, status = put("other", definition, token)

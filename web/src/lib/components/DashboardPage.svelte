@@ -56,8 +56,9 @@
   async function withResults(loaded: Dashboard): Promise<string[]> {
     const machines = await loadMachines(client, loaded.repository);
     for (const machine of view.machines.length > 0 ? [] : machines) {
-      const sections = await Promise.all(loaded.sections.map((section) => loadSection(client, loaded.repository, section, [machine], 1)));
-      if (sections.some(([trends]) => trends!.series.length > 0)) return [machine, ...machines.filter((other) => other !== machine)];
+      // A section that fails here shows its error and a way to try again on the page.
+      const sections = await Promise.allSettled(loaded.sections.map((section) => loadSection(client, loaded.repository, section, [machine], 1)));
+      if (sections.some((one) => one.status === "rejected" || one.value[0]!.series.length > 0)) return [machine, ...machines.filter((other) => other !== machine)];
     }
     return machines;
   }

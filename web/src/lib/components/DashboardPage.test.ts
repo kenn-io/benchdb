@@ -247,6 +247,41 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("region", { name: "Changes on bench-01" })).toBeInTheDocument();
   });
 
+  it("shows the other sections when one fails while it looks for a machine", async () => {
+    const answer = GET.getMockImplementation()!;
+    GET.mockImplementation(async (path: string, config: { params: { name: string[] } }) => {
+      if (path === "/api/dashboards/db") return { status: 200, data: { ...definition, machines: [] } };
+      if (path === "/api/trends" && config.params.name.includes("suite-total")) return { status: 422, data: { detail: "too many series match" } };
+      return answer(path, config);
+    });
+    render(DashboardPage, { props: { route: saved({ machines: [] }) } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("too many series match");
+    expect(screen.getByRole("region", { name: "First query" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /^Machine/ })).toBeInTheDocument();
+  });
+
+  it("lets the keyboard choose a commit in a suite without changes", async () => {
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], () => ({ count: 10, series: [{ name: "suite-q1" }] }));
+    render(DashboardPage, { props: { route: saved() } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose a commit of q1" }));
+    const slider = await screen.findByRole("slider", { name: "Commit" });
+    await vi.waitFor(() => expect(slider).toHaveFocus());
+    await fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(screen.getByRole("link", { name: "Result" })).toHaveAttribute("href", expect.stringContaining("suite-q1@age1"));
+  });
+
+  it("says which charts keep their own range beside others in the same one", async () => {
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], () => ({
+      count: 10, series: [{ name: "suite-q1" }, { name: "suite-saved", points: [{ commit: 0, value: -1, result_id: "a" }, { commit: 9, value: 2, result_id: "b" }] }],
+    }));
+    const page = render(DashboardPage, { props: { route: saved({ range: "same" }) } });
+    const own = await screen.findByRole("article", { name: "saved" });
+    expect(within(own).getByText("Own range")).toBeInTheDocument();
+    expect(screen.getAllByText("Own range")).toHaveLength(1);
+    await page.rerender({ route: saved() });
+    expect(screen.queryByText("Own range")).toBeNull();
+  });
+
   it("opens on a machine that has results only in a later section", async () => {
     withResults = ["bench-02"];
     GET.mockResolvedValueOnce({
@@ -284,9 +319,11 @@ describe("DashboardList", () => {
   });
 
   it("lists the project's dashboards, and groups of benchmarks over all pages", async () => {
-    GET.mockReset();
-    GET.mockResolvedValueOnce({ status: 200, data: { dashboards: [definition, { ...definition, name: "other", title: "Other", repository: "https://github.com/org/other" }] } });
-    GET.mockResolvedValueOnce(page(["q1", "q2", "q3"], "more")).mockResolvedValueOnce(page(["q4", "q5"], null));
+    const other = { ...definition, name: "other", title: "Other", repository: "https://github.com/org/other" };
+    GET.mockImplementation(async (path: string, config?: { params: { cursor?: string } }) => {
+      if (path === "/api/dashboards") return { status: 200, data: { dashboards: [definition, other] } };
+      return config!.params.cursor === "more" ? page(["q4", "q5"], null) : page(["q1", "q2", "q3"], "more");
+    });
     render(DashboardList, { props: { repository } });
     expect(await screen.findByRole("link", { name: /Database/ })).toHaveAttribute("href", "/dashboards/db");
     expect(screen.queryByRole("link", { name: /Other/ })).toBeNull();

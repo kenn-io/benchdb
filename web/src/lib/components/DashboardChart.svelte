@@ -132,7 +132,8 @@
 </script>
 
 <div class="chart" bind:clientWidth={width}>
-  <!-- The page offers the same commits to the keyboard in its commit bar. -->
+  <!-- The keyboard starts with this button and goes on in the page's commit bar. -->
+  <button type="button" class="button-pill pick" onclick={() => onpick(current!.points.at(-1)!.at)}>Choose a commit of {row.label}</button>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <svg
     {height}
@@ -147,6 +148,7 @@
       <line class="grid" x1={LEFT} x2={width} y1={y(value)} y2={y(value)} />
       <text class="axis numeric" x={LEFT - 6} y={y(value) + 3.5} text-anchor="end">{formatMeasurement(value, row.unit)}</text>
     {/each}
+    {#if span !== null && span > 0 && !ratio}<text class="axis" x={width} y={TOP} text-anchor="end">Own range</text>{/if}
     {#each dates as date (date.left)}<text class="axis" x={date.left} y={height - 5}>{date.label}</text>{/each}
     {#if baseAt !== null}<line class="base" x1={x(baseAt)} x2={x(baseAt)} y1="0" y2={height - BOTTOM} />{/if}
     {#if breakAt !== null}<line class="break" x1={x(breakAt) - step / 2} x2={x(breakAt) - step / 2} y1="0" y2={height - BOTTOM} />{/if}
@@ -164,7 +166,9 @@
 </div>
 
 <style>
-  .chart { min-width: 0; }
+  .chart { position: relative; min-width: 0; }
+  .pick { position: absolute; top: 0; right: 0; z-index: 1; }
+  .pick:not(:focus-visible) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   svg { display: block; width: 100%; cursor: crosshair; overflow: visible; }
   .grid { stroke: var(--c-border-muted); }
   .axis { fill: var(--c-text-faint); font-size: 10.5px; pointer-events: none; }

@@ -138,7 +138,8 @@ share the same commits from left to right.
   the cause when some of them were not measured.
 - **Point at a chart** to read every chart at the same commit. Click to keep
   that commit. The arrow keys then move to the next one, and links open the
-  result or compare it with the one before.
+  result or compare it with the one before. With the keyboard, use **Choose a
+  commit** in a chart, which appears when it has the focus.
 - **Measure change from here** compares with the commit you clicked instead of
   the first one. Percentages appear once there are five results from that commit
   on. If the commit is not in the range shown, the page says so and shows no
@@ -147,7 +148,8 @@ share the same commits from left to right.
   and changes. The page never joins two machines in one line.
 - **Largest change** puts the benchmarks that moved most at the top.
 - **Same range** gives every chart of a section the same y range in percent.
-  Use it to see which benchmarks moved more than others.
+  Use it to see which benchmarks moved more than others. A chart with zero or
+  negative values has no such range. It keeps its own and says so.
 
 A new context or machine setup starts a new line, because its values are not
 comparable with the old ones. The old line stays in a pale color. Benchmarks
