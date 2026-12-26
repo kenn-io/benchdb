@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const dashboardYAML = `name: db
+const dashboardFile = `name: db
 title: Database
 repository: https://github.com/org/repo
 machines:
@@ -58,12 +58,12 @@ func TestDashboardsApplyAndGetKeepTheFile(t *testing.T) {
 	}))
 	defer server.Close()
 
-	out, err := runDashboards(t, "apply", writeDashboard(t, "db.yaml", dashboardYAML), "--server", server.URL, "--token", "secret")
+	out, err := runDashboards(t, "apply", writeDashboard(t, "db.yaml", dashboardFile), "--server", server.URL, "--token", "secret")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"name":"db","url":"`+server.URL+`/dashboards/db","updated_at":"2026-01-01T00:00:00Z"}`, out)
 	out, err = runDashboards(t, "get", "db", "--server", server.URL)
 	require.NoError(t, err)
-	assert.Equal(t, dashboardYAML, out)
+	assert.Equal(t, dashboardFile, out, "the same text, so that a file stays readable")
 }
 
 func TestDashboardsApplyNothingWhenOneFileIsWrong(t *testing.T) {
@@ -71,14 +71,14 @@ func TestDashboardsApplyNothingWhenOneFileIsWrong(t *testing.T) {
 		assert.Fail(t, "a request was sent")
 	}))
 	defer server.Close()
-	good := writeDashboard(t, "good.yaml", dashboardYAML)
+	good := writeDashboard(t, "good.yaml", dashboardFile)
 	for name, tt := range map[string]struct{ content, want string }{
-		"misspelled field":   {strings.Replace(dashboardYAML, "machines:", "machine:", 1), "line 4: field machine not found"},
-		"misspelled section": {strings.Replace(dashboardYAML, "total:", "sum:", 1), "line 10: field sum not found in a section"},
-		"invalid value":      {strings.Replace(dashboardYAML, "https://github.com/org/repo", "org/repo", 1), "repository must be a URL"},
-		"two dashboards":     {dashboardYAML + "---\n" + dashboardYAML, "a file defines one dashboard"},
+		"misspelled field":   {strings.Replace(dashboardFile, "machines:", "machine:", 1), "line 4: field machine not found"},
+		"misspelled section": {strings.Replace(dashboardFile, "total:", "sum:", 1), "line 10: field sum not found in a section"},
+		"invalid value":      {strings.Replace(dashboardFile, "https://github.com/org/repo", "org/repo", 1), "repository must be a URL"},
+		"two dashboards":     {dashboardFile + "---\n" + dashboardFile, "a file defines one dashboard"},
 		"empty":              {"", "the file is empty"},
-		"name used twice":    {dashboardYAML, `defines the dashboard "db" too`},
+		"name used twice":    {dashboardFile, `defines the dashboard "db" too`},
 	} {
 		bad := writeDashboard(t, "bad.yaml", tt.content)
 		_, err := runDashboards(t, "apply", good, bad, "--server", server.URL)
