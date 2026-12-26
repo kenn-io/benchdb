@@ -35,6 +35,7 @@ type metricsRecorder struct {
 	requests           map[metricKey]requestMetric
 	unknownCommitCount func() int64
 	storage            api.StorageStatusReader
+	metricsPath        string
 }
 
 func newMetricsRecorder(provider any) *metricsRecorder {
@@ -45,6 +46,7 @@ func newMetricsRecorder(provider any) *metricsRecorder {
 	return &metricsRecorder{
 		requests:           make(map[metricKey]requestMetric),
 		unknownCommitCount: unknownCommitCount,
+		metricsPath:        "/metrics",
 	}
 }
 
@@ -69,6 +71,14 @@ func (m *metricsRecorder) observe(method, route string, status int, durationSeco
 }
 
 func (m *metricsRecorder) serveMetrics(w http.ResponseWriter, r *http.Request) {
+	wantPath := m.metricsPath
+	if wantPath == "" {
+		wantPath = "/metrics"
+	}
+	if r.URL.EscapedPath() != wantPath {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", http.MethodGet+", "+http.MethodHead)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -39,8 +39,8 @@ or password login.
 - name: Collect current-attempt run IDs
   id: run_ids
   run: |
-    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | sort -u | paste -sd, -)"
-    echo "run_ids=$RUN_IDS" >> "$GITHUB_OUTPUT"
+    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | tr -d '\r' | sort -u | paste -sd, -)"
+    printf 'run_ids=%s\n' "$RUN_IDS" >> "$GITHUB_OUTPUT"
 
 - name: Submit benchmark results
   run: |
@@ -48,8 +48,9 @@ or password login.
       --server "$BENCHDB_SERVER_URL" | tee benchdb-submit.jsonl
 
 - name: Render BenchDB CI report
+  env:
+    RUN_IDS: ${{ steps.run_ids.outputs.run_ids }}
   run: |
-    RUN_IDS="${{ steps.run_ids.outputs.run_ids }}"
     set +e
     benchdb ci report \
       --server "$BENCHDB_SERVER_URL" \
