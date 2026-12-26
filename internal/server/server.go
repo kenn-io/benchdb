@@ -40,7 +40,12 @@ type Store interface {
 // ingestion (GitHub-backed in production when GITHUB_API_TOKEN is set,
 // LocalProvider otherwise).
 func New(store Store, authn *auth.Authenticator, provider commit.Provider, authHandler *api.AuthHandler, artifacts *service.Artifacts, publicBaseURL ...string) http.Handler {
-	return newHandler(store, authn, provider, authHandler, web.DistFS(), artifacts, publicBaseURL...)
+	return newHandlerWithRateLimit(store, authn, provider, authHandler, web.DistFS(), artifacts, RateLimitConfig{}, publicBaseURL...)
+}
+
+// NewWithRateLimit builds the HTTP handler with per-client-IP rate limiting.
+func NewWithRateLimit(store Store, authn *auth.Authenticator, provider commit.Provider, authHandler *api.AuthHandler, artifacts *service.Artifacts, rateLimit RateLimitConfig, publicBaseURL ...string) http.Handler {
+	return newHandlerWithRateLimit(store, authn, provider, authHandler, web.DistFS(), artifacts, rateLimit, publicBaseURL...)
 }
 
 // newHandler builds the mux with the huma API plus the SPA catch-all at "/".
@@ -54,6 +59,10 @@ func New(store Store, authn *auth.Authenticator, provider commit.Provider, authH
 // 405 would mean nested muxes that hard-code huma's doc routes; the single mux
 // is the deliberate trade-off. The catch-all never serves HTML for /api paths.
 func newHandler(store Store, authn *auth.Authenticator, provider commit.Provider, authHandler *api.AuthHandler, assets fs.FS, artifacts *service.Artifacts, publicBaseURL ...string) http.Handler {
+	return newHandlerWithRateLimit(store, authn, provider, authHandler, assets, artifacts, RateLimitConfig{}, publicBaseURL...)
+}
+
+func newHandlerWithRateLimit(store Store, authn *auth.Authenticator, provider commit.Provider, authHandler *api.AuthHandler, assets fs.FS, artifacts *service.Artifacts, rateLimit RateLimitConfig, publicBaseURL ...string) http.Handler {
 	publicURL, err := url.Parse(firstString(publicBaseURL))
 	if err != nil {
 		panic(fmt.Errorf("invalid public base URL: %w", err)) // Validated by serverapp before startup.
@@ -71,7 +80,8 @@ func newHandler(store Store, authn *auth.Authenticator, provider commit.Provider
 	mux.HandleFunc(basePath+"/metrics", metrics.serveMetrics)
 	mux.Handle(basePath+"/", http.StripPrefix(basePath, spaHandler(assets, basePath)))
 	limited := limitHeavyReads(mux, basePath, heavyReadSlots, heavyReadWait)
-	return budgetReads(instrumentHTTP(limited, metrics, basePath), storage.MaxReadBytes)
+	rateLimited := limitRequestRate(limited, basePath, rateLimit)
+	return budgetReads(instrumentHTTP(rateLimited, metrics, basePath), storage.MaxReadBytes)
 }
 
 // specAPI builds the throwaway huma API used for spec emission: the same
