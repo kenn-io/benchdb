@@ -120,30 +120,40 @@ export interface BrowseRoute {
   query: BrowseQuery;
 }
 
-export type SuiteSort = "name" | "change";
-export type SuiteScale = "own" | "same";
+export type ChartSort = "name" | "change";
+export type ChartRange = "own" | "same";
 
-/** SuiteQuery selects a group of benchmarks by name, where * stands for any
- * text, on one or two machines. Without a name the page lists the suites. */
-export interface SuiteQuery {
-  repository: string;
-  name: string;
+/** DashboardView is what a reader can change on a dashboard's page. Empty
+ * machines and null commits leave the choice to the definition. */
+export interface DashboardView {
+  /** One or two. */
   machines: string[];
-  commits: number;
+  commits: number | null;
   /** Changes count from this commit, or from the first one shown. */
   base: string;
-  sort: SuiteSort;
-  scale: SuiteScale;
+  sort: ChartSort;
+  range: ChartRange;
 }
 
-export interface SuiteRoute {
-  name: "suite";
-  query: SuiteQuery;
+/** DashboardsRoute lists the dashboards of one project, or of all. */
+export interface DashboardsRoute {
+  name: "dashboards";
+  repository: string;
+}
+
+/** DashboardRoute shows a saved dashboard, or a group of benchmarks that the
+ * address names itself. */
+export interface DashboardRoute {
+  name: "dashboard";
+  dashboard: string | null;
+  group: { repository: string; benchmarks: string[] } | null;
+  view: DashboardView;
 }
 
 export type Route =
   | HomeRoute
-  | SuiteRoute
+  | DashboardsRoute
+  | DashboardRoute
   | AccountRoute
   | StorageRoute
   | BrowseRoute
@@ -405,39 +415,41 @@ export function formatBrowseQuery(query: BrowseQuery): string {
   return s === "" ? "" : `?${s}`;
 }
 
-export const SUITE_COMMITS: readonly number[] = [100, 200, 500, 1000];
+export const DASHBOARD_COMMITS: readonly number[] = [50, 100, 200, 500, 1000];
 
-export const DEFAULT_SUITE_QUERY: SuiteQuery = {
-  repository: "", name: "", machines: [], commits: 500, base: "", sort: "name", scale: "own",
-};
+export const DEFAULT_DASHBOARD_VIEW: DashboardView = { machines: [], commits: null, base: "", sort: "name", range: "own" };
 
-/** parseSuiteQuery is total: unknown values fall back to the defaults. */
-export function parseSuiteQuery(search: string): SuiteQuery {
+/** parseDashboardView is total: unknown values fall back to the defaults. */
+export function parseDashboardView(search: string): DashboardView {
   const params = new URLSearchParams(search);
   const commits = Number(params.get("commits"));
   return {
-    repository: params.get("repository") ?? "",
-    name: (params.get("name") ?? "").trim(),
     machines: [...new Set(params.getAll("hardware").filter((name) => name !== ""))],
-    commits: SUITE_COMMITS.includes(commits) ? commits : DEFAULT_SUITE_QUERY.commits,
+    commits: Number.isInteger(commits) && commits >= 1 && commits <= 1000 ? commits : null,
     base: params.get("base") ?? "",
     sort: params.get("sort") === "change" ? "change" : "name",
-    scale: params.get("scale") === "same" ? "same" : "own",
+    range: params.get("range") === "same" ? "same" : "own",
   };
 }
 
-/** formatSuiteQuery renders the canonical search string without defaults. */
-export function formatSuiteQuery(query: Partial<SuiteQuery>): string {
+/** dashboardHref renders the canonical address without defaults. */
+export function dashboardHref(target: Pick<DashboardRoute, "dashboard" | "group">, view: Partial<DashboardView> = {}): string {
   const params = new URLSearchParams();
-  if (query.repository) params.set("repository", query.repository);
-  if (query.name) params.set("name", query.name);
-  for (const machine of query.machines ?? []) params.append("hardware", machine);
-  if (query.commits && query.commits !== DEFAULT_SUITE_QUERY.commits) params.set("commits", String(query.commits));
-  if (query.base) params.set("base", query.base);
-  if (query.sort === "change") params.set("sort", "change");
-  if (query.scale === "same") params.set("scale", "same");
-  const s = params.toString();
-  return s === "" ? "" : `?${s}`;
+  if (target.group !== null) {
+    params.set("repository", target.group.repository);
+    for (const name of target.group.benchmarks) params.append("benchmarks", name);
+  }
+  for (const machine of view.machines ?? []) params.append("hardware", machine);
+  if (view.commits) params.set("commits", String(view.commits));
+  if (view.base) params.set("base", view.base);
+  if (view.sort === "change") params.set("sort", "change");
+  if (view.range === "same") params.set("range", "same");
+  const search = params.size === 0 ? "" : `?${params}`;
+  return `/dashboards${target.dashboard === null ? "" : `/${encodeURIComponent(target.dashboard)}`}${search}`;
+}
+
+export function dashboardsHref(repository: string): string {
+  return `/dashboards${repository === "" ? "" : `?${new URLSearchParams({ repository })}`}`;
 }
 
 export function parseResultListQuery(search: string): ResultListQuery {
@@ -490,6 +502,7 @@ const LEAF_PATTERNS: RegExp[] = [
 const TREND_PATTERN = /^\/series\/([^/]+)\/?$/;
 const BENCHMARK_TREND_PATTERN = /^\/benchmarks\/([^/]+)\/?$/;
 const RUN_PATTERN = /^\/runs\/([^/]+)\/?$/;
+const DASHBOARD_PATTERN = /^\/dashboards\/([^/]+)\/?$/;
 const BATCH_PATTERN = /^\/batches\/([^/]+)\/?$/;
 const RESULT_PATTERN = /^\/results\/([^/]+)\/?$/;
 const RESULT_ALIAS_PATTERN = /^\/benchmark-results\/([^/]+)\/?$/;
@@ -517,8 +530,17 @@ export function matchRoute(pathname: string, search = ""): Route {
   if (pathname === "/series" || pathname === "/series/") {
     return { name: "browse", query: parseBrowseQuery(search) };
   }
-  if (pathname === "/suites" || pathname === "/suites/") {
-    return { name: "suite", query: parseSuiteQuery(search) };
+  if (pathname === "/dashboards" || pathname === "/dashboards/") {
+    const params = new URLSearchParams(search);
+    const repository = params.get("repository") ?? "";
+    const benchmarks = params.getAll("benchmarks").map((name) => name.trim()).filter((name) => name !== "");
+    if (repository === "" || benchmarks.length === 0) return { name: "dashboards", repository };
+    return { name: "dashboard", dashboard: null, group: { repository, benchmarks }, view: parseDashboardView(search) };
+  }
+  const dashboard = DASHBOARD_PATTERN.exec(pathname);
+  if (dashboard) {
+    const name = decodePathSegment(dashboard[1]!);
+    return name === null ? { name: "not-found" } : { name: "dashboard", dashboard: name, group: null, view: parseDashboardView(search) };
   }
   if (pathname === "/results" || pathname === "/results/") {
     return { name: "results-list", query: parseResultListQuery(search) };
@@ -581,7 +603,8 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   account: "Account",
   storage: "Storage",
   browse: "Benchmarks",
-  suite: "Suites",
+  dashboards: "Dashboards",
+  dashboard: "Dashboard",
   "series-leaf": "Benchmark trend",
   trend: "Benchmark trend",
   "benchmark-trend": "Benchmark trend",
@@ -601,6 +624,6 @@ export function pageTitle(route: Route): string {
   if (route.name === "run") page = `Run ${route.runId}`;
   if (route.name === "batch") page = `Batch ${route.batchId}`;
   if (route.name === "result") page = `Result ${route.resultId}`;
-  if (route.name === "suite" && route.query.name !== "") page = route.query.name;
+  if (route.name === "dashboard") page = route.dashboard ?? route.group!.benchmarks.join(", ");
   return `${page} · BenchDB`;
 }

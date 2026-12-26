@@ -1294,6 +1294,165 @@ func (o *CompareBenchmarkResultsRequestOptions) GetHeader() (map[string]string, 
 	return nil, nil
 }
 
+// DeleteDashboardRequestOptions is the options needed to make a request to DeleteDashboard.
+type DeleteDashboardRequestOptions struct {
+	PathParams *DeleteDashboardPath
+	Header     *DeleteDashboardHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *DeleteDashboardRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DeleteDashboardRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *DeleteDashboardRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DeleteDashboardRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *DeleteDashboardRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
+// GetDashboardRequestOptions is the options needed to make a request to GetDashboard.
+type GetDashboardRequestOptions struct {
+	PathParams *GetDashboardPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetDashboardRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetDashboardRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetDashboardRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetDashboardRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetDashboardRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// PutDashboardRequestOptions is the options needed to make a request to PutDashboard.
+type PutDashboardRequestOptions struct {
+	PathParams *PutDashboardPath
+	Body       *PutDashboardBody
+	Header     *PutDashboardHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PutDashboardRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PutDashboardRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *PutDashboardRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PutDashboardRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PutDashboardRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // GetHistoryRequestOptions is the options needed to make a request to GetHistory.
 type GetHistoryRequestOptions struct {
 	Query *GetHistoryQuery
@@ -1811,6 +1970,10 @@ type ClientInterface interface {
 	FinalizeRunReportWithResponse(ctx context.Context, options *FinalizeRunReportRequestOptions, reqEditors ...runtime.RequestEditorFn) (*FinalizeRunReportResp, error)
 	ReevaluateRunReportWithResponse(ctx context.Context, options *ReevaluateRunReportRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReevaluateRunReportResp, error)
 	CompareBenchmarkResultsWithResponse(ctx context.Context, options *CompareBenchmarkResultsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompareBenchmarkResultsResp, error)
+	ListDashboardsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListDashboardsResp, error)
+	DeleteDashboardWithResponse(ctx context.Context, options *DeleteDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteDashboardResp, error)
+	GetDashboardWithResponse(ctx context.Context, options *GetDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDashboardResp, error)
+	PutDashboardWithResponse(ctx context.Context, options *PutDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutDashboardResp, error)
 	GetHistoryWithResponse(ctx context.Context, options *GetHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetHistoryResp, error)
 	GetHistoryForResultWithResponse(ctx context.Context, options *GetHistoryForResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetHistoryForResultResp, error)
 	ListMachinesWithResponse(ctx context.Context, options *ListMachinesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListMachinesResp, error)
@@ -3507,6 +3670,236 @@ func (c *Client) CompareBenchmarkResultsWithResponse(ctx context.Context, option
 	}
 }
 
+// ListDashboards List dashboards
+func (c *Client) ListDashboardsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListDashboardsResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/dashboards",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/dashboards")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListDashboardsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListDashboardsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListDashboardsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListDashboardsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListDashboardsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// DeleteDashboard Delete a dashboard. The benchmark results stay.
+func (c *Client) DeleteDashboardWithResponse(ctx context.Context, options *DeleteDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteDashboardResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/dashboards/{name}",
+		Method:     "DELETE",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/dashboards/{name}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &DeleteDashboardResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 204:
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(DeleteDashboardErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "DeleteDashboardErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetDashboard Get one dashboard
+func (c *Client) GetDashboardWithResponse(ctx context.Context, options *GetDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDashboardResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/dashboards/{name}",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/dashboards/{name}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetDashboardResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetDashboardResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetDashboardResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetDashboardErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetDashboardErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PutDashboard Create or replace a dashboard
+func (c *Client) PutDashboardWithResponse(ctx context.Context, options *PutDashboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutDashboardResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/dashboards/{name}",
+		Method:      "PUT",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/dashboards/{name}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PutDashboardResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(PutDashboardResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PutDashboardResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(PutDashboardErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PutDashboardErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetHistory Get a history series by fingerprint
 func (c *Client) GetHistoryWithResponse(ctx context.Context, options *GetHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetHistoryResp, error) {
 	var err error
@@ -4716,6 +5109,16 @@ type ReevaluateRunReportHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
 
+type DeleteDashboardHeaders struct {
+	// Authorization Bearer token.
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type PutDashboardHeaders struct {
+	// Authorization Bearer token.
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
 type SubmitResultHeaders struct {
 	// Authorization Bearer token, e.g. 'Bearer <token>'.
 	Authorization *string `json:"Authorization,omitempty"`
@@ -4860,6 +5263,30 @@ func (r ReevaluateRunReportPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type DeleteDashboardPath struct {
+	Name string `json:"name" validate:"required"`
+}
+
+func (d DeleteDashboardPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type GetDashboardPath struct {
+	Name string `json:"name" validate:"required"`
+}
+
+func (g GetDashboardPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type PutDashboardPath struct {
+	Name string `json:"name" validate:"required"`
+}
+
+func (p PutDashboardPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type GetHistoryForResultPath struct {
 	// BenchmarkResultID Benchmark result id whose history to load.
 	BenchmarkResultID string `json:"benchmark_result_id" validate:"required"`
@@ -4890,6 +5317,8 @@ type UploadResultArtifactBody = runtime.File
 type SetResultBaselineOverrideBody = SetBaselineOverrideInputBody
 
 type FinalizeRunReportBody = FinalizeRunReportInputBody
+
+type PutDashboardBody = Dashboard
 
 type SubmitResultBody = SubmitRequest
 
@@ -5150,8 +5579,8 @@ type GetTrendsQuery struct {
 	// Hardware Hardware name.
 	Hardware string `json:"hardware" validate:"required,min=1"`
 
-	// Name Benchmark name. * stands for any text, as in suite-*.
-	Name string `json:"name" validate:"required,min=1"`
+	// Name Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+	Name []string `json:"name" validate:"required"`
 
 	// Since Only commits at or after this instant, RFC3339.
 	Since *string `json:"since,omitempty"`
@@ -5164,7 +5593,31 @@ type GetTrendsQuery struct {
 }
 
 func (g GetTrendsQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(g.Repository, "required,min=1"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(g.Hardware, "required,min=1"); err != nil {
+		errors = errors.Append("Hardware", err)
+	}
+	if err := typesValidator.Var(g.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if g.Name != nil && len(g.Name) < 1 {
+		errors = errors.Add("Name", fmt.Sprintf("must have at least 1 items, got %d", len(g.Name)))
+	}
+	if len(g.Name) > 51 {
+		errors = errors.Add("Name", fmt.Sprintf("must have at most 51 items, got %d", len(g.Name)))
+	}
+	if g.Commits != nil {
+		if err := typesValidator.Var(g.Commits, "omitempty,gte=1,lte=1000"); err != nil {
+			errors = errors.Append("Commits", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListAlertRulesResponse = ListAlertRulesOutputBody
@@ -5270,6 +5723,20 @@ type ReevaluateRunReportErrorResponse = ErrorModel
 type CompareBenchmarkResultsResponse = CompareResult
 
 type CompareBenchmarkResultsErrorResponse = ErrorModel
+
+type ListDashboardsResponse = DashboardListBody
+
+type ListDashboardsErrorResponse = ErrorModel
+
+type DeleteDashboardErrorResponse = ErrorModel
+
+type GetDashboardResponse = SavedDashboard
+
+type GetDashboardErrorResponse = ErrorModel
+
+type PutDashboardResponse = SavedDashboard
+
+type PutDashboardErrorResponse = ErrorModel
 
 type GetHistoryResponse = HistorySeries
 
@@ -5575,6 +6042,37 @@ type CompareBenchmarkResultsResp struct {
 	StatusCode                        int
 	JSON200                           *CompareBenchmarkResultsResponse
 	ApplicationProblemPlusJSONDefault *CompareBenchmarkResultsErrorResponse
+}
+
+type ListDashboardsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *ListDashboardsResponse
+	ApplicationProblemPlusJSONDefault *ListDashboardsErrorResponse
+}
+
+type DeleteDashboardResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	ApplicationProblemPlusJSONDefault *DeleteDashboardErrorResponse
+}
+
+type GetDashboardResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *GetDashboardResponse
+	ApplicationProblemPlusJSONDefault *GetDashboardErrorResponse
+}
+
+type PutDashboardResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *PutDashboardResponse
+	ApplicationProblemPlusJSONDefault *PutDashboardErrorResponse
 }
 
 type GetHistoryResp struct {
@@ -6571,6 +7069,97 @@ func (c CreateTokenOutputBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type Dashboard struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Commits How many of the newest commits the page shows at first. Defaults to 500.
+	Commits *int64 `json:"commits,omitempty"`
+
+	// Description One or two sentences below the heading.
+	Description *string `json:"description,omitempty"`
+
+	// Machines Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
+	Machines []string `json:"machines,omitempty"`
+
+	// Name Names the dashboard in its address: lowercase letters, digits, and hyphens.
+	Name string `json:"name" validate:"required"`
+
+	// Repository URL of the repository whose results it shows.
+	Repository string `json:"repository" validate:"required"`
+
+	// Sections Groups of benchmarks, from top to bottom.
+	Sections []DashboardSection `json:"sections" validate:"required"`
+
+	// Title Heading of the page. Defaults to the name.
+	Title *string `json:"title,omitempty"`
+}
+
+func (d Dashboard) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(d.Repository, "required"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(d.Sections, "required"); err != nil {
+		errors = errors.Append("Sections", err)
+	}
+	for i, item := range d.Sections {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Sections[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DashboardListBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Dashboards Ordered by name.
+	Dashboards []SavedDashboard `json:"dashboards" validate:"required"`
+}
+
+func (d DashboardListBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Dashboards, "required"); err != nil {
+		errors = errors.Append("Dashboards", err)
+	}
+	for i, item := range d.Dashboards {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Dashboards[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DashboardSection struct {
+	// Benchmarks Benchmark names. * stands for any text, as in suite-q*. Each benchmark gets a chart.
+	Benchmarks []string `json:"benchmarks" validate:"required"`
+
+	// Title Heading of the group.
+	Title string `json:"title" validate:"required"`
+
+	// Total The benchmark that sums up the group. It gets a large chart above the others.
+	Total *string `json:"total,omitempty"`
+}
+
+func (d DashboardSection) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type ErrorDetail struct {
 	// Location Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
 	Location *string `json:"location,omitempty"`
@@ -7479,6 +8068,60 @@ func (r RunReportSummary) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Summary", err)
 		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type SavedDashboard struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Commits How many of the newest commits the page shows at first. Defaults to 500.
+	Commits *int64 `json:"commits,omitempty"`
+
+	// Description One or two sentences below the heading.
+	Description *string `json:"description,omitempty"`
+
+	// Machines Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
+	Machines []string `json:"machines,omitempty"`
+
+	// Name Names the dashboard in its address: lowercase letters, digits, and hyphens.
+	Name string `json:"name" validate:"required"`
+
+	// Repository URL of the repository whose results it shows.
+	Repository string `json:"repository" validate:"required"`
+
+	// Sections Groups of benchmarks, from top to bottom.
+	Sections []DashboardSection `json:"sections" validate:"required"`
+
+	// Title Heading of the page. Defaults to the name.
+	Title     *string   `json:"title,omitempty"`
+	UpdatedAt time.Time `json:"updated_at" validate:"required"`
+}
+
+func (s SavedDashboard) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(s.Repository, "required"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(s.Sections, "required"); err != nil {
+		errors = errors.Append("Sections", err)
+	}
+	for i, item := range s.Sections {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Sections[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(s.UpdatedAt, "required"); err != nil {
+		errors = errors.Append("UpdatedAt", err)
 	}
 	if len(errors) == 0 {
 		return nil

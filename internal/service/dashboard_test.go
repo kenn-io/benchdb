@@ -1,0 +1,49 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func validDashboard() Dashboard {
+	return Dashboard{
+		Name: "db", Repository: "https://github.com/org/repo/",
+		Sections: []DashboardSection{{Title: " Queries ", Benchmarks: []string{"db-q*"}, Total: "db-total"}},
+	}
+}
+
+func TestDashboardNormalizeFillsInDefaults(t *testing.T) {
+	t.Parallel()
+	d := validDashboard()
+	require.NoError(t, d.Normalize())
+	assert.Equal(t, "db", d.Title)
+	assert.Equal(t, "https://github.com/org/repo", d.Repository, "the form that results use")
+	assert.Equal(t, "Queries", d.Sections[0].Title)
+}
+
+func TestDashboardNormalizeNamesTheField(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		change func(*Dashboard)
+		want   string
+	}{
+		"name with a space":       {func(d *Dashboard) { d.Name = "my db" }, `name must have 1 to 64 lowercase letters`},
+		"name with a slash":       {func(d *Dashboard) { d.Name = "a/b" }, `got "a/b"`},
+		"no repository":           {func(d *Dashboard) { d.Repository = "" }, "repository must be a URL"},
+		"repository without host": {func(d *Dashboard) { d.Repository = "org/repo" }, `got "org/repo"`},
+		"machine twice":           {func(d *Dashboard) { d.Machines = []string{"m1", "m1"} }, "machines[1]"},
+		"too many commits":        {func(d *Dashboard) { d.Commits = 1001 }, "commits must be between 1 and 1000"},
+		"no sections":             {func(d *Dashboard) { d.Sections = nil }, "sections must have 1"},
+		"section without title":   {func(d *Dashboard) { d.Sections[0].Title = "" }, "sections[0] needs a title"},
+		"section title twice":     {func(d *Dashboard) { d.Sections = append(d.Sections, d.Sections[0]) }, `the title "Queries"`},
+		"section without names":   {func(d *Dashboard) { d.Sections[0].Benchmarks = nil }, `section "Queries": benchmarks`},
+		"empty benchmark name":    {func(d *Dashboard) { d.Sections[0].Benchmarks = []string{""} }, "a benchmark name is empty"},
+		"total with a star":       {func(d *Dashboard) { d.Sections[0].Total = "db-*" }, "total names one benchmark"},
+	} {
+		d := validDashboard()
+		tt.change(&d)
+		assert.ErrorContains(t, d.Normalize(), tt.want, name)
+	}
+}

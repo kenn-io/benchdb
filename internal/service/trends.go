@@ -26,13 +26,13 @@ const (
 // ErrTooManySeries reports a trend request whose names match too many series.
 var ErrTooManySeries = errors.New("too many series match")
 
-// TrendQuery selects the benchmarks of one repository on one machine. Name may
+// TrendQuery selects the benchmarks of one repository on one machine. A name may
 // contain * for any text. Since and Until bound the commit time, and Commits
 // keeps only the newest commits.
 type TrendQuery struct {
 	Repository string
 	Hardware   string
-	Name       string
+	Names      []string
 	Since      *time.Time
 	Until      *time.Time
 	Commits    int
@@ -132,15 +132,15 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 	return out, nil
 }
 
-// trendSeries lists the series whose benchmark name matches the query.
+// trendSeries lists the series whose benchmark name matches one of the query's.
 func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.TrendSeriesRow, error) {
-	parts := strings.Split(q.Name, "*")
-	for i, part := range parts {
-		parts[i] = regexp.QuoteMeta(part)
+	patterns := make([]string, len(q.Names))
+	for i, name := range q.Names {
+		patterns[i] = strings.ReplaceAll(regexp.QuoteMeta(name), `\*`, ".*")
 	}
-	name, err := regexp.Compile(`(?s)\A` + strings.Join(parts, ".*") + `\z`)
+	name, err := regexp.Compile(`(?s)\A(?:` + strings.Join(patterns, "|") + `)\z`)
 	if err != nil {
-		return nil, fmt.Errorf("compile benchmark name: %w", err)
+		return nil, fmt.Errorf("compile benchmark names: %w", err)
 	}
 	series, err := r.store.SelectTrendSeries(ctx, storage.TrendSeriesParams{
 		Repository: q.Repository, Hardware: q.Hardware, Since: q.Since, Until: q.Until,

@@ -108,6 +108,13 @@ type Store interface {
 	CountBenchmarkResults(ctx context.Context) (int64, error)
 }
 
+// Dashboard is a stored dashboard. Definition is its JSON document.
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  time.Time
+}
+
 // InsertHardwareParams is the natural-key and payload columns for get-or-create
 // of a hardware row. The caller supplies the precomputed Hash; the adapter
 // generates the primary key.

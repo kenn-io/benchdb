@@ -13,7 +13,7 @@ type trendsConfig struct {
 	server     string
 	repository string
 	hardware   string
-	name       string
+	names      []string
 	since      string
 	until      string
 	commits    int64
@@ -43,7 +43,7 @@ func newTrendsCommand(
 				return commandUsageError(cmd, "--repository is required")
 			case cfg.hardware == "":
 				return commandUsageError(cmd, "--hardware is required")
-			case cfg.name == "":
+			case len(cfg.names) == 0:
 				return commandUsageError(cmd, "--name is required")
 			}
 			return nil
@@ -55,7 +55,7 @@ func newTrendsCommand(
 	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL (required)")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name (required)")
-	cmd.Flags().StringVar(&cfg.name, "name", "", "benchmark name; * stands for any text, as in 'suite-*' (required)")
+	cmd.Flags().StringArrayVar(&cfg.names, "name", nil, "benchmark name; * stands for any text, as in 'suite-*' (required; repeat it for several)")
 	cmd.Flags().StringVar(&cfg.since, "since", "", "only commits at or after this RFC3339 instant")
 	cmd.Flags().StringVar(&cfg.until, "until", "", "only commits at or before this RFC3339 instant")
 	cmd.Flags().Int64Var(&cfg.commits, "commits", 0, "keep this many of the newest commits")
@@ -70,7 +70,7 @@ func runTrendsConfig(ctx context.Context, cfg trendsConfig, stdout io.Writer) er
 	params := benchdb.GetTrendsQuery{
 		Repository: cfg.repository,
 		Hardware:   cfg.hardware,
-		Name:       cfg.name,
+		Name:       cfg.names,
 		Since:      optionalString(cfg.since),
 		Until:      optionalString(cfg.until),
 	}

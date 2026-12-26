@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_BROWSE_QUERY,
-  DEFAULT_SUITE_QUERY,
+  dashboardHref,
+  dashboardsHref,
+  DEFAULT_DASHBOARD_VIEW,
   DEFAULT_TREND_QUERY,
   formatBrowseQuery,
   formatCompareQuery,
   formatHomeQuery,
   formatResultListQuery,
-  formatSuiteQuery,
   formatTrendQuery,
   interceptNavClick,
   matchRoute,
@@ -17,24 +18,29 @@ import {
   parseCompareQuery,
   parseHomeQuery,
   parseResultListQuery,
-  parseSuiteQuery,
   parseTrendQuery,
+  type DashboardView,
 } from "./router";
 
-describe("suite query", () => {
-  it("survives a round trip through the address", () => {
-    const query = {
-      repository: "https://github.com/org/repo", name: "suite-*", machines: ["bench-01", "bench-02"],
-      commits: 200, base: "abc", sort: "change", scale: "same",
-    } as const;
-    expect(matchRoute("/suites", formatSuiteQuery({ ...query, machines: [...query.machines] }))).toEqual({ name: "suite", query });
+describe("dashboard addresses", () => {
+  const view: DashboardView = { machines: ["bench-01", "bench-02"], commits: 200, base: "abc", sort: "change", range: "same" };
+  const route = (href: string) => matchRoute(href.split("?")[0]!, href.includes("?") ? `?${href.split("?")[1]}` : "");
+
+  it("survive a round trip", () => {
+    const saved = { name: "dashboard", dashboard: "db", group: null, view } as const;
+    expect(route(dashboardHref(saved, saved.view))).toEqual(saved);
+    const group = { repository: "https://github.com/org/repo", benchmarks: ["db-q*", "db-total"] };
+    const adhoc = { name: "dashboard", dashboard: null, group, view } as const;
+    expect(route(dashboardHref(adhoc, adhoc.view))).toEqual(adhoc);
+    expect(route(dashboardsHref(group.repository))).toEqual({ name: "dashboards", repository: group.repository });
   });
 
-  it("leaves defaults out and falls back to them", () => {
-    expect(formatSuiteQuery(DEFAULT_SUITE_QUERY)).toBe("");
-    expect(parseSuiteQuery("?commits=7&sort=size&scale=big&hardware=&hardware=m1&hardware=m1")).toEqual({
-      ...DEFAULT_SUITE_QUERY, machines: ["m1"],
+  it("leave defaults out and fall back to them", () => {
+    expect(dashboardHref({ dashboard: "db", group: null }, DEFAULT_DASHBOARD_VIEW)).toBe("/dashboards/db");
+    expect(matchRoute("/dashboards/db", "?commits=0&sort=size&range=big&hardware=&hardware=m1&hardware=m1")).toMatchObject({
+      view: { ...DEFAULT_DASHBOARD_VIEW, machines: ["m1"] },
     });
+    expect(matchRoute("/dashboards", "?benchmarks=db-*")).toEqual({ name: "dashboards", repository: "" });
   });
 });
 

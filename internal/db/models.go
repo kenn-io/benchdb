@@ -445,6 +445,12 @@ type Context struct {
 	Tags []byte
 }
 
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type Hardware struct {
 	ID                string
 	Name              string

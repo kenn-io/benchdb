@@ -7,21 +7,21 @@ export type ChangeStatus = "improved" | "regressed" | "";
 export const MIN_CHANGE_PERCENT = 3;
 /** A level is the median of this many results, the fewest that make a step. */
 const LEVEL_RESULTS = 4;
-/** The label of the row that sums up its suite. */
+/** Without a named total, the benchmark with this label sums up its section. */
 const TOTAL_LABEL = "total";
 /** A benchmark without a result in this many of the newest measured commits no longer runs. */
 const RECENT_COMMITS = 20;
-/** Fewer benchmarks with a common name start are not a suite. */
-const MIN_SUITE_BENCHMARKS = 5;
+/** Fewer benchmarks with a common name start are not a section. */
+const MIN_GROUP_BENCHMARKS = 5;
 
-export interface SuitePoint {
-  /** Index into the suite's commits. */
+export interface SectionPoint {
+  /** Index into the section's commits. */
   at: number;
   value: number;
   resultId: string;
 }
 
-export interface SuiteStep {
+export interface SectionStep {
   at: number;
   /** The last result at the old level. */
   previousAt: number;
@@ -29,33 +29,33 @@ export interface SuiteStep {
   status: ChangeStatus;
 }
 
-/** SuitePiece is one history series. A new context or machine setup starts a new
+/** SectionPiece is one history series. A new context or machine setup starts a new
  * piece, and values of two pieces are not comparable. */
-export interface SuitePiece {
+export interface SectionPiece {
   fingerprint: string;
   context: Record<string, unknown>;
-  points: SuitePoint[];
-  steps: SuiteStep[];
+  points: SectionPoint[];
+  steps: SectionStep[];
 }
 
-export interface SuiteRow {
+export interface SectionRow {
   /** The part of the name that the pattern leaves open. */
   label: string;
   name: string;
   unit: string | null;
   lessIsBetter: boolean | null;
   /** Oldest first. */
-  pieces: SuitePiece[];
+  pieces: SectionPiece[];
   now: number | null;
   /** From the baseline to now, within the newest piece. */
   changePercent: number | null;
   changeStatus: ChangeStatus;
 }
 
-export interface SuiteMachine {
+export interface SectionMachine {
   name: string;
-  total: SuiteRow | null;
-  rows: SuiteRow[];
+  total: SectionRow | null;
+  rows: SectionRow[];
   /** Older commits were left out. */
   olderCommits: boolean;
   /** Benchmarks that no longer run and are left out. */
@@ -65,36 +65,44 @@ export interface SuiteMachine {
   measuredCommits: number;
 }
 
-export interface SuiteEventChange {
+export interface SectionEventChange {
   label: string;
   changePercent: number;
   status: ChangeStatus;
 }
 
-/** SuiteEvent is a commit at which something moved, or at which new series start. */
-export interface SuiteEvent {
+/** SectionEvent is a commit at which something moved, or at which new series start. */
+export interface SectionEvent {
   at: number;
   /** Any commit after this one, up to at, can be the cause. */
   previousAt: number;
-  total: SuiteEventChange | null;
+  total: SectionEventChange | null;
   /** Largest change first, without the total. */
-  changes: SuiteEventChange[];
+  changes: SectionEventChange[];
   /** How many benchmarks start a new series here, and what differs in their context. */
   newSeries: number;
   changedContext: string[];
 }
 
-export interface Suite {
+export interface SectionData {
   commits: TrendCommit[];
-  machines: SuiteMachine[];
+  machines: SectionMachine[];
 }
 
-/** labelOf returns what the * of the pattern stands for in name, or the whole
- * name when the pattern has no single *. */
-export function labelOf(name: string, pattern: string): string {
-  const parts = pattern.split("*");
-  if (parts.length !== 2) return name;
-  return name.slice(parts[0]!.length, name.length - parts[1]!.length) || name;
+function matches(name: string, pattern: string): boolean {
+  const parts = pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${parts.join(".*")}$`, "s").test(name);
+}
+
+/** labelOf shortens name to what sets it apart in its section: the part after
+ * the last separator before the pattern's first *. Names that no pattern with a
+ * common start covers stay whole. */
+export function labelOf(name: string, patterns: readonly string[]): string {
+  for (const pattern of patterns) {
+    const start = /^.*[-/_.:]/s.exec(pattern.split("*")[0]!)?.[0];
+    if (pattern.includes("*") && start !== undefined && matches(name, pattern)) return name.slice(start.length);
+  }
+  return name;
 }
 
 function median(values: readonly number[]): number {
@@ -108,10 +116,16 @@ export function changeStatus(changePercent: number, lessIsBetter: boolean | null
   return changePercent < 0 === lessIsBetter ? "improved" : "regressed";
 }
 
-/** buildSuite puts the trends of one or more machines on one list of commits.
+/** SectionBenchmarks says what a section shows. The total has its own chart. */
+export interface SectionBenchmarks {
+  benchmarks: readonly string[];
+  total?: string;
+}
+
+/** buildSection puts the trends of one or more machines on one list of commits.
  * Changes count from the baseline commit, or from the first one shown.
  * Benchmarks that no longer run are left out unless withEnded is set. */
-export function buildSuite(pattern: string, trends: readonly Trends[], baseSha = "", withEnded = false): Suite {
+export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[], baseSha = "", withEnded = false): SectionData {
   const kept = trends.map((machine) => {
     const lastResult = new Map<string, number>();
     for (const { name, points } of machine.series) {
@@ -136,12 +150,12 @@ export function buildSuite(pattern: string, trends: readonly Trends[], baseSha =
   const position = new Map(commits.map((commit, at) => [commit.sha, at]));
   const base = baseSha === "" ? 0 : Math.max(0, commits.findIndex((commit) => commit.sha.startsWith(baseSha)));
 
-  const machines = kept.map(({ machine, series, ended }): SuiteMachine => {
+  const machines = kept.map(({ machine, series, ended }): SectionMachine => {
     const at = machine.commits.map((commit) => position.get(commit.sha) ?? -1);
     const byName = new Map<string, TrendSeries[]>();
     for (const one of series) byName.set(one.name, [...(byName.get(one.name) ?? []), one]);
-    const all = [...byName].map(([name, group]) => buildRow(labelOf(name, pattern), name, group, at, base));
-    const total = all.find((row) => row.label.toLowerCase() === TOTAL_LABEL) ?? null;
+    const all = [...byName].map(([name, group]) => buildRow(labelOf(name, shown.benchmarks), name, group, at, base));
+    const total = all.find((row) => (shown.total ? row.name === shown.total : row.label.toLowerCase() === TOTAL_LABEL)) ?? null;
     const measured = at.filter((index) => index >= 0);
     return {
       name: machine.hardware,
@@ -156,8 +170,8 @@ export function buildSuite(pattern: string, trends: readonly Trends[], baseSha =
   return { commits, machines };
 }
 
-function buildRow(label: string, name: string, series: TrendSeries[], at: number[], base: number): SuiteRow {
-  const pieces = series.map((one): SuitePiece => ({
+function buildRow(label: string, name: string, series: TrendSeries[], at: number[], base: number): SectionRow {
+  const pieces = series.map((one): SectionPiece => ({
     fingerprint: one.history_fingerprint,
     context: one.context,
     points: one.points.map((point) => ({ at: at[point.commit]!, value: point.value, resultId: point.result_id })),
@@ -171,7 +185,7 @@ function buildRow(label: string, name: string, series: TrendSeries[], at: number
   // The piece with the newest result is the current one, even if an older one ran beside it for a while.
   pieces.sort((a, b) => (a.points.at(-1)?.at ?? -1) - (b.points.at(-1)?.at ?? -1));
   const current = series.find((one) => one.history_fingerprint === pieces.at(-1)?.fingerprint);
-  const row: SuiteRow = {
+  const row: SectionRow = {
     label, name, unit: current?.unit ?? null, lessIsBetter: current?.less_is_better ?? null, pieces,
     now: null, changePercent: null, changeStatus: "",
   };
@@ -188,15 +202,24 @@ function buildRow(label: string, name: string, series: TrendSeries[], at: number
   return row;
 }
 
+/** ratioSpan is the largest range of any row, as the logarithm of high over low.
+ * Charts that all span this much compare by eye. */
+export function ratioSpan(rows: readonly SectionRow[]): number {
+  return Math.max(0, ...rows.map((row) => {
+    const values = row.pieces.flatMap((piece) => piece.points.map((point) => point.value));
+    return values.length > 0 && values.every((value) => value > 0) ? Math.log(Math.max(...values) / Math.min(...values)) : 0;
+  }));
+}
+
 /** sortByChange puts the largest change first, whatever its direction. */
-export function sortByChange(rows: readonly SuiteRow[]): SuiteRow[] {
+export function sortByChange(rows: readonly SectionRow[]): SectionRow[] {
   return [...rows].sort((a, b) => Math.abs(b.changePercent ?? 0) - Math.abs(a.changePercent ?? 0));
 }
 
-/** suiteEvents lists the commits at which a machine's benchmarks moved, newest first. */
-export function suiteEvents(machine: SuiteMachine): SuiteEvent[] {
-  const events = new Map<number, SuiteEvent>();
-  const eventAt = (at: number, previousAt: number): SuiteEvent => {
+/** sectionEvents lists the commits at which a machine's benchmarks moved, newest first. */
+export function sectionEvents(machine: SectionMachine): SectionEvent[] {
+  const events = new Map<number, SectionEvent>();
+  const eventAt = (at: number, previousAt: number): SectionEvent => {
     const event = events.get(at) ?? {
       at, previousAt, total: null, changes: [], newSeries: 0, changedContext: [],
     };
@@ -232,7 +255,7 @@ function changedKeys(before: Record<string, unknown>, after: Record<string, unkn
   );
 }
 
-export interface SuiteGroup {
+export interface BenchmarkGroup {
   repository: string;
   pattern: string;
   benchmarks: number;
@@ -242,10 +265,10 @@ export interface SuiteGroup {
   latestCommit: string;
 }
 
-/** findSuites groups benchmarks whose names differ only after their last
- * separator, such as suite-q01 and suite-q02. */
-export function findSuites(benchmarks: readonly BenchmarkListItem[]): SuiteGroup[] {
-  const groups = new Map<string, SuiteGroup & { names: Set<string> }>();
+/** findGroups groups benchmarks whose names differ only after their last
+ * separator, such as section-q01 and section-q02. */
+export function findGroups(benchmarks: readonly BenchmarkListItem[]): BenchmarkGroup[] {
+  const groups = new Map<string, BenchmarkGroup & { names: Set<string> }>();
   for (const benchmark of benchmarks) {
     const start = /^.*[-/_.:](?=[^-/_.:]+$)/s.exec(benchmark.name)?.[0];
     if (start === undefined || start.includes("*")) continue;
@@ -262,7 +285,7 @@ export function findSuites(benchmarks: readonly BenchmarkListItem[]): SuiteGroup
     groups.set(key, group);
   }
   return [...groups.values()]
-    .filter((group) => group.names.size >= MIN_SUITE_BENCHMARKS)
+    .filter((group) => group.names.size >= MIN_GROUP_BENCHMARKS)
     .map(({ names, ...group }) => ({ ...group, benchmarks: names.size }))
     .sort((a, b) => (a.latestCommit < b.latestCommit ? 1 : a.latestCommit > b.latestCommit ? -1 : a.pattern < b.pattern ? -1 : 1));
 }

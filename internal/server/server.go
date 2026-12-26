@@ -33,6 +33,7 @@ type Store interface {
 	storage.ArtifactStore
 	api.TokenAdminStore
 	api.AlertRuleStore
+	service.DashboardStore
 }
 
 // New builds the HTTP handler: a huma API over net/http with the write, read,
@@ -207,6 +208,7 @@ func register(humaAPI huma.API, store Store, authn *auth.Authenticator, provider
 	authHandler.Register(humaAPI)
 	api.NewTokenHandler(store, authn).Register(humaAPI)
 	api.NewAlertHandler(store, authn).Register(humaAPI)
+	api.NewDashboardHandler(service.NewDashboards(store), authn).Register(humaAPI)
 }
 
 func firstString(values []string) string {
