@@ -2018,6 +2018,7 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 
 	comment := githubPRComment(report, "", "")
 	assert.NotContains(t, comment, "\n## Fake")
+	assert.Contains(t, comment, "``abc`123 ``", "the shortened commit ID")
 	assert.NotContains(t, comment, "[Approve](https://evil.example)")
 	assert.NotContains(t, comment, "@org/team")
 	assert.Contains(t, comment, "``box`1 [click](https://evil.example) ## Fake``")
