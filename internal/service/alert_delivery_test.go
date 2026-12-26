@@ -763,7 +763,7 @@ func TestAlertMessagesEscapeUntrustedFieldsAcrossChannels(t *testing.T) {
 			Event: service.AlertDeliveryEvent{
 				ID:         "event-1",
 				Kind:       storage.AlertEventKindOpened,
-				CommitSHA:  new("x> <!channel> <https://evil.example/a"),
+				CommitSHA:  new("<!here>"), // as long as a short commit ID
 				Repository: "https://github.com/org/repo",
 				ReportURL:  "https://benchdb.example/ci/report?run_ids=run-1",
 				Summary:    hostileSummary,
@@ -783,6 +783,7 @@ func TestAlertMessagesEscapeUntrustedFieldsAcrossChannels(t *testing.T) {
 			blockText, ok := textBlock["text"].(string)
 			require.True(t, ok)
 			assert.NotContains(t, blockText, "<!channel>")
+			assert.NotContains(t, blockText, "<!here>")
 			assert.NotContains(t, blockText, "<https://evil.example")
 			assert.NotContains(t, blockText, "https://github.com/org/repo/commit/")
 			assert.NotContains(t, blockText, "\nReport: https://evil.example")
