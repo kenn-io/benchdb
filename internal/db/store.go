@@ -1619,3 +1619,29 @@ func ciReportRunKeyArrays(keys []storage.CIReportRunKey) ([]string, []string) {
 	}
 	return runIDs, commitIDs
 }
+
+func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
+	params := SelectTrackHistoryParams{
+		BenchmarkID: p.BenchmarkID, Machine: p.Machine, Since: p.Since, Until: p.Until,
+		Repository: p.Repository, SelectedUnit: p.Unit, Take: p.Take,
+	}
+	if p.Before.ResultID != "" {
+		params.BeforeTime, params.BeforeID = &p.Before.CommitTimestamp, p.Before.ResultID
+	}
+	rows, err := s.q.SelectTrackHistory(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrackRow, len(rows))
+	for i, r := range rows {
+		if p.Unit == "" {
+			out[i].Unit = *r.Unit
+			continue
+		}
+		out[i] = storage.TrackRow{
+			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
+			HardwareID: r.HardwareID, HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
+		}
+	}
+	return out, nil
+}

@@ -67,6 +67,7 @@ type Store interface {
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
 	GetBenchmarkResultDetail(ctx context.Context, id string) (ResultDetailRow, error)
+	SelectTrackHistory(ctx context.Context, p TrackQuery) ([]TrackRow, error)
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
@@ -960,4 +961,22 @@ type CIReportResultRow struct {
 	Data                  []*float64
 	Error                 []byte
 	ChangeAnnotations     []byte
+}
+
+type TrackQuery struct {
+	BenchmarkID  string
+	Machine      string // An empty name selects only the unnamed machine.
+	Repository   *string
+	Since, Until time.Time
+	Unit         string
+	Before       SeriesMemberBound
+	Take         int32
+}
+
+// TrackRow contains only Unit during unit discovery.
+type TrackRow struct {
+	SeriesMemberBound
+	Unit, RunID, HardwareID, HistoryFingerprint string
+	Data                                        []float64
+	ContextTags                                 []byte
 }

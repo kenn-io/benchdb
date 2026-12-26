@@ -27,12 +27,18 @@
       "id": "table",
       "name": "Table",
       "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
     }
   ],
   "uid": "benchdb-verdicts",
   "title": "BenchDB benchmark verdicts",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "timezone": "browser",
   "time": {
     "from": "now-30d",
@@ -69,6 +75,135 @@
           "text": "",
           "value": ""
         }
+      },
+      {
+        "name": "history",
+        "label": "Track",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "refresh": 2,
+        "skipUrlSync": true,
+        "allowCustomValue": false,
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "A",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "${DS_INFINITY}"
+            },
+            "type": "json",
+            "source": "url",
+            "parser": "jq-backend",
+            "format": "table",
+            "url": "/api/benchmarks",
+            "url_options": {
+              "method": "GET",
+              "params": [
+                {
+                  "key": "repository",
+                  "value": "${repository}"
+                },
+                {
+                  "key": "active_since",
+                  "value": "${__from:date:iso}"
+                },
+                {
+                  "key": "cursor",
+                  "value": "${cursor}"
+                },
+                {
+                  "key": "page_size",
+                  "value": "1000"
+                }
+              ]
+            },
+            "root_selector": "if (.benchmarks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.benchmarks[] | . as $b | .machine_names[] | {__text: ([$b.name, ($b.tags | tojson), tojson, ($b.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?benchmark_id=\" + $b.benchmark_id + \"&machine=\" + @uri)}] end",
+            "columns": [
+              {
+                "selector": "__text",
+                "text": "__text",
+                "type": "string"
+              },
+              {
+                "selector": "__value",
+                "text": "__value",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "unit",
+        "label": "Unit",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "refresh": 2,
+        "skipUrlSync": true,
+        "allowCustomValue": false,
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "A",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "${DS_INFINITY}"
+            },
+            "type": "json",
+            "source": "url",
+            "parser": "jq-backend",
+            "format": "table",
+            "url": "/api/${history:raw}",
+            "url_options": {
+              "method": "GET",
+              "params": [
+                {
+                  "key": "repository",
+                  "value": "${repository}"
+                },
+                {
+                  "key": "since",
+                  "value": "${__from:date:iso}"
+                },
+                {
+                  "key": "until",
+                  "value": "${__to:date:iso}"
+                }
+              ]
+            },
+            "root_selector": "if (.units | length) == 0 then [{__text: \"No matching units\", __value: \"\"}] else [.units[] | {__text: ., __value: .}] end",
+            "columns": [
+              {
+                "selector": "__text",
+                "text": "__text",
+                "type": "string"
+              },
+              {
+                "selector": "__value",
+                "text": "__value",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "points_cursor",
+        "label": "Points cursor",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "skipUrlSync": true
       }
     ]
   },
@@ -561,6 +696,346 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "id": 4,
+      "title": "History page",
+      "description": "Each page covers up to 100 default-branch results, newest first. Choose a range of at most 31 days. Clear Points cursor after changing the track, repository, unit, or dates, or to return to the newest results.",
+      "type": "table",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "${DS_INFINITY}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "${DS_INFINITY}"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "jq-backend",
+          "format": "table",
+          "url": "/api/${history:raw}",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "repository",
+                "value": "${repository}"
+              },
+              {
+                "key": "since",
+                "value": "${__from:date:iso}"
+              },
+              {
+                "key": "until",
+                "value": "${__to:date:iso}"
+              },
+              {
+                "key": "unit",
+                "value": "${unit}"
+              },
+              {
+                "key": "cursor",
+                "value": "${points_cursor}"
+              }
+            ]
+          },
+          "root_selector": "[{Measurements: (if (has(\"points\") | not) then \"No tracks\" elif (.points | length) > 0 then ((.points | length | tostring) + \" plotted\") elif .next_page_cursor then \"0 plotted · more\" elif (.units | length) == 0 then \"0 plotted\" else \"Choose a unit\" end), \"Next points cursor\": .next_page_cursor}] + ([ .points[]? | . + {ms: (.commit_timestamp | sub(\"Z$\";\"\") | split(\".\") | .[0] + \".\" + (((.[1] // \"\") + \"000\")[:3]) + \"Z\")} ] | group_by([.hardware_id, .history_fingerprint, .unit, .ms]) | map(sort_by(.result_id) | to_entries[] | .key as $repeat | .value | . + {suffix: (if $repeat > 0 then \"repeat \\($repeat + 1)\" else \"\" end)}) | group_by([.hardware_id, .history_fingerprint, .unit, .suffix]) | to_entries | map(.key as $i | .value[] | {Time: .commit_timestamp, Value: .value, Series: ((if .suffix != \"\" then .suffix + \" · \" else \"\" end) + (.context | tojson) + \" · \" + .unit + \" · \" + .history_fingerprint[:8] + \" · hw \" + .hardware_id[-8:]), Group: (\"series-\" + (($i % 6) | tostring) + \"-\" + ($i | tostring)), Path: (if .run_id == \"\" or .run_id == \".\" or .run_id == \"..\" then \"results/\" + (.result_id | @uri) else \"runs/\" + (.run_id | @uri) end)}))",
+          "columns": [
+            {
+              "selector": "Time",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "Value",
+              "text": "Value",
+              "type": "number"
+            },
+            {
+              "selector": "Series",
+              "text": "Series",
+              "type": "string"
+            },
+            {
+              "selector": "Group",
+              "text": "Group",
+              "type": "string"
+            },
+            {
+              "selector": "Path",
+              "text": "Path",
+              "type": "string"
+            },
+            {
+              "selector": "Measurements",
+              "text": "Measurements",
+              "type": "string"
+            },
+            {
+              "selector": "Next points cursor",
+              "text": "Next points cursor",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Measurements",
+                "config": {
+                  "id": "isNotNull"
+                }
+              }
+            ],
+            "match": "all",
+            "type": "include"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Measurements",
+                "Next points cursor"
+              ]
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Measurements"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Next points cursor"
+            },
+            "properties": [
+              {
+                "id": "custom.inspect",
+                "value": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Benchmark history · ${unit:text}",
+      "description": "Results by commit time, with a separate line for each context and hardware. Repeated results at the same commit time go on lines labeled repeat 2, repeat 3, and so on. Click a dot, then choose Open in BenchDB to see its run.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 4,
+          "withTransforms": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Time",
+                "config": {
+                  "id": "isNotNull"
+                }
+              }
+            ],
+            "match": "all",
+            "type": "include"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Time",
+                "Value",
+                "Series",
+                "Group",
+                "Path"
+              ]
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "Group",
+              "Series"
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "showPoints": "always",
+            "pointSize": 8
+          },
+          "links": [
+            {
+              "title": "Open in BenchDB",
+              "url": "${benchdb_url}/${__data.fields.Path:raw}",
+              "targetBlank": true
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6b8100"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\{Group=\"series-0-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#157bc0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\{Group=\"series-1-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ad6700"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\{Group=\"series-2-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00856f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\{Group=\"series-3-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ae58ad"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\{Group=\"series-4-/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d04753"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.Series}"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "tooltip": {
+          "mode": "single"
+        }
       }
     }
   ]

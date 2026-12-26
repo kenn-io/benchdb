@@ -2430,6 +2430,65 @@ components:
         - prefix
         - created_at
       type: object
+    TrackHistoryOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/schemas/TrackHistoryOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        next_page_cursor:
+          nullable: true
+          type: string
+        points:
+          items:
+            $ref: "#/components/schemas/TrackPoint"
+          nullable: true
+          type: array
+        units:
+          items:
+            type: string
+          nullable: true
+          type: array
+      required:
+        - next_page_cursor
+        - units
+        - points
+      type: object
+    TrackPoint:
+      additionalProperties: false
+      properties:
+        commit_timestamp:
+          format: date-time
+          type: string
+        context:
+          additionalProperties: true
+          type: object
+        hardware_id:
+          type: string
+        history_fingerprint:
+          type: string
+        result_id:
+          type: string
+        run_id:
+          type: string
+        unit:
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - commit_timestamp
+        - result_id
+        - unit
+        - value
+        - run_id
+        - hardware_id
+        - history_fingerprint
+        - context
+      type: object
     UpdateResultInputBody:
       additionalProperties: false
       properties:
@@ -2846,6 +2905,88 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Log out
+  /api/benchmark-points:
+    get:
+      operationId: get-track-history
+      parameters:
+        - description: Benchmark identifier from /api/benchmarks.
+          explode: false
+          in: query
+          name: benchmark_id
+          required: true
+          schema:
+            description: Benchmark identifier from /api/benchmarks.
+            pattern: ^[0-9a-f]{32}$
+            type: string
+        - description: Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine.
+          explode: false
+          in: query
+          name: machine
+          schema:
+            description: Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine.
+            type: string
+        - description: Filter by repository URL.
+          explode: false
+          in: query
+          name: repository
+          schema:
+            description: Filter by repository URL.
+            type: string
+        - description: Inclusive lower commit time, RFC3339.
+          explode: false
+          in: query
+          name: since
+          required: true
+          schema:
+            description: Inclusive lower commit time, RFC3339.
+            type: string
+        - description: Inclusive upper commit time, at most 31 days after since.
+          explode: false
+          in: query
+          name: until
+          required: true
+          schema:
+            description: Inclusive upper commit time, at most 31 days after since.
+            type: string
+        - description: Omit to list the units with results in the time range. Set to list the results in that unit, newest first.
+          explode: false
+          in: query
+          name: unit
+          schema:
+            description: Omit to list the units with results in the time range. Set to list the results in that unit, newest first.
+            type: string
+        - description: Pagination cursor from a previous page with the same benchmark, machine, repository, and unit.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Pagination cursor from a previous page with the same benchmark, machine, repository, and unit.
+            type: string
+        - description: Page size (max 100). Results that cannot be summarized count toward it but are left out.
+          explode: false
+          in: query
+          name: page_size
+          schema:
+            default: 100
+            description: Page size (max 100). Results that cannot be summarized count toward it but are left out.
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrackHistoryOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: List the units of one benchmark on one machine, or its default-branch results in one unit, over at most 31 days
   /api/benchmark-results:
     get:
       operationId: list-benchmark-results

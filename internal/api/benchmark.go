@@ -3,11 +3,15 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json/v2"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/benchdb/internal/service"
+	"go.kenn.io/benchdb/internal/storage"
+	"go.kenn.io/benchdb/internal/units"
 )
 
 type ListBenchmarksInput struct {
@@ -111,4 +115,77 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 		return nil, &cursorError{reason: "unknown status " + parts[0]}
 	}
 	return &service.BenchmarkCursor{Status: parts[0], ID: parts[1], Name: parts[2]}, nil
+}
+
+type TrackHistoryInput struct {
+	BenchmarkID string `query:"benchmark_id" required:"true" pattern:"^[0-9a-f]{32}$" doc:"Benchmark identifier from /api/benchmarks."`
+	Machine     string `query:"machine" doc:"Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine."`
+	Repository  string `query:"repository" doc:"Filter by repository URL."`
+	Since       string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
+	Until       string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
+	Unit        string `query:"unit" doc:"Omit to list the units with results in the time range. Set to list the results in that unit, newest first."`
+	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same benchmark, machine, repository, and unit."`
+	PageSize    int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
+}
+
+type TrackHistoryOutput struct {
+	Body struct {
+		service.TrackPage
+		NextPageCursor *string `json:"next_page_cursor"`
+	}
+}
+
+type pointCursor struct {
+	BenchmarkID, Machine, Repository, Unit string
+	Before                                 storage.SeriesMemberBound
+}
+
+func (cur pointCursor) matches(in *TrackHistoryInput) bool {
+	return in.Unit != "" && cur.Unit == in.Unit &&
+		cur.BenchmarkID == in.BenchmarkID && cur.Machine == in.Machine && cur.Repository == in.Repository &&
+		!cur.Before.CommitTimestamp.IsZero() &&
+		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0
+}
+
+func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput) (*TrackHistoryOutput, error) {
+	var since, until *time.Time
+	if err := parseUTCBound(in.Since, "since", &since); err != nil {
+		return nil, err
+	}
+	if err := parseUTCBound(in.Until, "until", &until); err != nil {
+		return nil, err
+	}
+	if until.Before(*since) || until.Sub(*since) > 31*24*time.Hour {
+		return nil, huma.Error422UnprocessableEntity("choose an ordered commit range of at most 31 days")
+	}
+	if in.Unit != "" && !units.Known(in.Unit) {
+		return nil, huma.Error422UnprocessableEntity("unknown unit")
+	}
+	q := storage.TrackQuery{BenchmarkID: in.BenchmarkID, Machine: in.Machine, Since: *since, Until: *until, Unit: in.Unit}
+	setIfNonEmpty(&q.Repository, in.Repository)
+	if in.Cursor != "" {
+		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
+		var cur pointCursor
+		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in) {
+			return nil, huma.Error422UnprocessableEntity("invalid points cursor for these filters")
+		}
+		q.Before = cur.Before
+	}
+	page, err := h.reader.TrackHistory(ctx, q, in.PageSize)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	out := &TrackHistoryOutput{}
+	out.Body.TrackPage = *page
+	if page.Next != nil {
+		data, err := json.Marshal(pointCursor{
+			BenchmarkID: in.BenchmarkID, Machine: in.Machine, Repository: in.Repository, Unit: in.Unit,
+			Before: *page.Next,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out.Body.NextPageCursor = new(base64.RawURLEncoding.EncodeToString(data))
+	}
+	return out, nil
 }

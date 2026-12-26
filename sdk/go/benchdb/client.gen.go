@@ -473,6 +473,50 @@ func (o *AuthCliStartRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetTrackHistoryRequestOptions is the options needed to make a request to GetTrackHistory.
+type GetTrackHistoryRequestOptions struct {
+	Query *GetTrackHistoryQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetTrackHistoryRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetTrackHistoryRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetTrackHistoryRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetTrackHistoryRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetTrackHistoryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListBenchmarkResultsRequestOptions is the options needed to make a request to ListBenchmarkResults.
 type ListBenchmarkResultsRequestOptions struct {
 	Query *ListBenchmarkResultsQuery
@@ -1751,6 +1795,7 @@ type ClientInterface interface {
 	AuthCliStartWithResponse(ctx context.Context, options *AuthCliStartRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AuthCliStartResp, error)
 	AuthLoginWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*AuthLoginResp, error)
 	AuthLogoutWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*AuthLogoutResp, error)
+	GetTrackHistoryWithResponse(ctx context.Context, options *GetTrackHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrackHistoryResp, error)
 	ListBenchmarkResultsWithResponse(ctx context.Context, options *ListBenchmarkResultsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListBenchmarkResultsResp, error)
 	DeleteResultWithResponse(ctx context.Context, options *DeleteResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteResultResp, error)
 	GetBenchmarkResultWithResponse(ctx context.Context, options *GetBenchmarkResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetBenchmarkResultResp, error)
@@ -2459,6 +2504,67 @@ func (c *Client) AuthLogoutWithResponse(ctx context.Context, reqEditors ...runti
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "AuthLogoutErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetTrackHistory List the units of one benchmark on one machine, or its default-branch results in one unit, over at most 31 days
+func (c *Client) GetTrackHistoryWithResponse(ctx context.Context, options *GetTrackHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTrackHistoryResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/benchmark-points",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/benchmark-points")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetTrackHistoryResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetTrackHistoryResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTrackHistoryResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetTrackHistoryErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTrackHistoryErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -4787,6 +4893,57 @@ type AuthCliStartQuery struct {
 	State       *string `json:"state,omitempty"`
 }
 
+type GetTrackHistoryQuery struct {
+	// BenchmarkID Benchmark identifier from /api/benchmarks.
+	BenchmarkID string `json:"benchmark_id" validate:"required"`
+
+	// Machine Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine.
+	Machine *string `json:"machine,omitempty"`
+
+	// Repository Filter by repository URL.
+	Repository *string `json:"repository,omitempty"`
+
+	// Since Inclusive lower commit time, RFC3339.
+	Since string `json:"since" validate:"required"`
+
+	// Until Inclusive upper commit time, at most 31 days after since.
+	Until string `json:"until" validate:"required"`
+
+	// Unit Omit to list the units with results in the time range. Set to list the results in that unit, newest first.
+	Unit *string `json:"unit,omitempty"`
+
+	// Cursor Pagination cursor from a previous page with the same benchmark, machine, repository, and unit.
+	Cursor *string `json:"cursor,omitempty"`
+
+	// PageSize Page size (max 100). Results that cannot be summarized count toward it but are left out.
+	PageSize *int64 `json:"page_size,omitempty" validate:"omitempty,gte=1,lte=100"`
+}
+
+func (g GetTrackHistoryQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(g.BenchmarkID, "required"); err != nil {
+		errors = errors.Append("BenchmarkID", err)
+	}
+	if err := runtime.ValidatePattern(g.BenchmarkID, `^[0-9a-f]{32}$`); err != nil {
+		errors = errors.Append("BenchmarkID", err)
+	}
+	if err := typesValidator.Var(g.Since, "required"); err != nil {
+		errors = errors.Append("Since", err)
+	}
+	if err := typesValidator.Var(g.Until, "required"); err != nil {
+		errors = errors.Append("Until", err)
+	}
+	if g.PageSize != nil {
+		if err := typesValidator.Var(g.PageSize, "omitempty,gte=1,lte=100"); err != nil {
+			errors = errors.Append("PageSize", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ListBenchmarkResultsQuery struct {
 	// RunID Filter by run id.
 	RunID *string `json:"run_id,omitempty"`
@@ -5058,6 +5215,10 @@ type AuthLoginResponse = ErrorModel
 
 type AuthLogoutErrorResponse = ErrorModel
 
+type GetTrackHistoryResponse = TrackHistoryOutputBody
+
+type GetTrackHistoryErrorResponse = ErrorModel
+
 type ListBenchmarkResultsResponse = ResultPage
 
 type ListBenchmarkResultsErrorResponse = ErrorModel
@@ -5288,6 +5449,14 @@ type AuthLogoutResp struct {
 	StatusCode                        int
 	Headers204                        *AuthLogoutResp204Headers
 	ApplicationProblemPlusJSONDefault *AuthLogoutErrorResponse
+}
+
+type GetTrackHistoryResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *GetTrackHistoryResponse
+	ApplicationProblemPlusJSONDefault *GetTrackHistoryErrorResponse
 }
 
 type ListBenchmarkResultsResp struct {
@@ -7663,6 +7832,55 @@ type TokenView struct {
 }
 
 func (t TokenView) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TrackHistoryOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema         *string      `json:"$schema,omitempty"`
+	NextPageCursor *string      `json:"next_page_cursor" validate:"required"`
+	Points         []TrackPoint `json:"points" validate:"required"`
+	Units          []string     `json:"units" validate:"required"`
+}
+
+func (t TrackHistoryOutputBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if t.NextPageCursor != nil {
+		if err := typesValidator.Var(t.NextPageCursor, "required"); err != nil {
+			errors = errors.Append("NextPageCursor", err)
+		}
+	}
+	if err := typesValidator.Var(t.Points, "required"); err != nil {
+		errors = errors.Append("Points", err)
+	}
+	for i, item := range t.Points {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Points[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Units, "required"); err != nil {
+		errors = errors.Append("Units", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TrackPoint struct {
+	CommitTimestamp    time.Time      `json:"commit_timestamp" validate:"required"`
+	Context            map[string]any `json:"context"`
+	HardwareID         string         `json:"hardware_id" validate:"required"`
+	HistoryFingerprint string         `json:"history_fingerprint" validate:"required"`
+	ResultID           string         `json:"result_id" validate:"required"`
+	RunID              string         `json:"run_id" validate:"required"`
+	Unit               string         `json:"unit" validate:"required"`
+	Value              float64        `json:"value"`
+}
+
+func (t TrackPoint) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
