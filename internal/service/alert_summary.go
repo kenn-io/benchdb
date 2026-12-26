@@ -93,6 +93,9 @@ func alertEventRow(comparison CIReportComparison, base string) (AlertEventRow, b
 		row.Unit = *comparison.Unit
 	}
 	row.PercentChange = (row.After - row.Before) / math.Abs(row.Before) * 100
+	if math.IsInf(row.PercentChange, 0) {
+		return AlertEventRow{}, false // like a zero reference, no usable percentage
+	}
 	if base != "" && comparison.Links.Series != "" {
 		row.SeriesURL = base + comparison.Links.Series
 	}

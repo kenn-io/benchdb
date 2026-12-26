@@ -68,6 +68,10 @@ Public CI profiles use Namespace's
 which disables workload access to Namespace features and APIs. GitHub fork
 approvals, token permissions, and secrets are separate controls.
 
+Jobs that publish releases run on GitHub-hosted runners. Jobs on one Namespace
+profile share a cache volume per repository, and fork pull requests use the
+public profiles.
+
 ## Go development
 
 - The module path is `go.kenn.io/benchdb`.

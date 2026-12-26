@@ -38,6 +38,7 @@ linters:
         description: Kit deadlinetest and benchtest analyzers.
         original-url: go.kenn.io/kit/lint
         settings:
+          enable: [packagesize]
           disable: [errtext, nohttpmux, rowserrcheck, sleeptest, sqlcheck, sqlclosecheck, testifyhelper]
           benchtest:
             enabled: true

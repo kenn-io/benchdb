@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,16 @@ import (
 // through the GitHub API because its repository URL is not a supported
 // github.com repository.
 var ErrUnsupportedRepository = errors.New("unsupported github repository")
+
+// errNotCommitSHA reports a commit that is not a full or abbreviated SHA.
+var errNotCommitSHA = errors.New("commit is not a hexadecimal SHA")
+
+// The submitter chooses the repository and commit that go into the API path
+// beside the server's credential, so only these forms are sent.
+var (
+	repoSpecPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`)
+	commitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
+)
 
 // BackfillJob asks the ancestry backfiller to catch up the default branch of a
 // repo through Until (the enriched commit's author timestamp).
@@ -133,6 +144,9 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 	if !ok {
 		return zero, fmt.Errorf("%w: %s", ErrUnsupportedRepository, repoURL)
 	}
+	if !commitSHAPattern.MatchString(req.Commit) {
+		return zero, errNotCommitSHA
+	}
 
 	meta, err := p.client.commitInfo(ctx, spec, req.Commit)
 	if err != nil {
@@ -181,11 +195,14 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 // split (repository_to_name, commit.py:365-387), so the prefix check here
 // keeps lookalikes such as https://evil.example/github.com/org/repo or
 // https://foo.github.com/org/repo from triggering GitHub API calls. ok is
-// false for everything else, which degrades to an unknown row with no call.
+// false for everything else, including anything after the repository name,
+// which degrades to an unknown row with no call.
 func repoSpec(repoURL string) (string, bool) {
-	after, found := strings.CutPrefix(repoURL, "https://github.com/")
-	if !found || after == "" {
-		return "", false
-	}
-	return after, true
+	spec, found := strings.CutPrefix(repoURL, "https://github.com/")
+	return spec, found && validRepoSpec(spec)
+}
+
+func validRepoSpec(spec string) bool {
+	_, name, _ := strings.Cut(spec, "/")
+	return repoSpecPattern.MatchString(spec) && name != "." && name != ".."
 }

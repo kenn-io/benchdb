@@ -1125,14 +1125,14 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison, held in
 	requested := map[int64][]string{}
 	for _, comparison := range pending {
 		if at := comparison.baselineRow.CommitTimestamp; at != nil {
-			key := at.UnixNano()
+			key := at.UnixMicro()
 			requested[key] = append(requested[key], comparison.baselineRow.HistoryFingerprint)
 		}
 	}
 	loaded := map[int64]map[string][]storage.HistoryRow{}
 	return func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		asOf := *baseline.CommitTimestamp
-		key := asOf.UnixNano()
+		key := asOf.UnixMicro()
 		byFingerprint, ok := loaded[key]
 		if !ok {
 			fingerprints := requested[key]

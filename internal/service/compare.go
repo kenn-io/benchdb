@@ -335,10 +335,24 @@ func movedFromBaseline(in lookbackInput, stddev *float64) (regressed, improved b
 // round4SigFigs rounds x to 4 significant figures for display only. Verdict
 // booleans never use this value; only the wire number is rounded.
 func round4SigFigs(x float64) float64 {
-	if x == 0 || math.IsNaN(x) || math.IsInf(x, 0) {
+	x = clampInf(x)
+	if x == 0 || math.IsNaN(x) {
 		return x
 	}
 	power := 4 - int(math.Ceil(math.Log10(math.Abs(x))))
 	mag := math.Pow(10, float64(power))
-	return math.Round(x*mag) / mag
+	rounded := math.Round(x*mag) / mag
+	if math.IsNaN(rounded) || math.IsInf(rounded, 0) {
+		return x // the scale itself overflows at either end of the float64 range
+	}
+	return rounded
+}
+
+// clampInf returns the largest finite number in place of an infinity, which
+// JSON cannot carry. Finite measurements can overflow when compared.
+func clampInf(x float64) float64 {
+	if math.IsInf(x, 0) {
+		return math.Copysign(math.MaxFloat64, x)
+	}
+	return x
 }

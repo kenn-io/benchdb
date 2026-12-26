@@ -90,10 +90,14 @@ func resolveTolerance(info map[string]any, unit string) (TolerancePolicy, error)
 func (p TolerancePolicy) evaluate(reference, measured float64) *ChangeTolerance {
 	minimum := math.Max(*p.Absolute, math.Abs(reference)*(*p.RelativePercent/100))
 	delta := measured - reference
+	within := math.Abs(delta) <= minimum
+	if math.IsInf(delta, 0) { // half the difference always fits
+		within = math.Abs(measured/2-reference/2) <= math.Max(*p.Absolute/2, math.Abs(reference)/2*(*p.RelativePercent/100))
+	}
 	return &ChangeTolerance{
 		MetricKind: p.MetricKind, Absolute: *p.Absolute, RelativePercent: *p.RelativePercent,
-		Reference: reference, Delta: delta, MinimumChange: minimum,
-		WithinTolerance: math.Abs(delta) <= minimum,
+		Reference: reference, Delta: clampInf(delta), MinimumChange: clampInf(minimum),
+		WithinTolerance: within,
 	}
 }
 

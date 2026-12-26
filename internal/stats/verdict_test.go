@@ -108,3 +108,15 @@ func TestVerdictsFromFormula(t *testing.T) {
 	assert.Nil(t, LookbackZVerdict(nil, ZScoreThresholdDefault))
 	assert.Nil(t, LookbackZVerdict(p(math.NaN()), ZScoreThresholdDefault))
 }
+
+func TestPairwiseVerdictWhenTheDifferenceOverflows(t *testing.T) {
+	pw := PairwiseVerdict(-1.7e308, 1.7e308, true, 300)
+	require.NotNil(t, pw)
+	assert.InDelta(t, -200.0, pw.PercentChange, 1e-9)
+	assert.False(t, pw.RegressionIndicated)
+
+	pw = PairwiseVerdict(1.7e308, -1.7e308, false, 100)
+	require.NotNil(t, pw)
+	assert.InDelta(t, -200.0, pw.PercentChange, 1e-9)
+	assert.True(t, pw.RegressionIndicated)
+}
