@@ -114,8 +114,8 @@ ORDER BY s.history_fingerprint`, args, func(row rowScanner) (out storage.TrendSe
 	return
 }
 
-// SelectTrendRows picks the commits first, so measurements are read only for the
-// commits that stay.
+// SelectTrendRows picks the commits and then the series first, so measurements
+// are read only for those that stay.
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (out storage.TrendRows, err error) {
 	const facts = `br.error IS NULL AND json_extract(br.change_annotations, '$.exclude_from_history') IS DISTINCT FROM 'true'::JSON
 AND br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`
@@ -136,9 +136,15 @@ ORDER BY c."timestamp" DESC,c.sha DESC LIMIT $3`, []any{p.Since, p.Until, p.Comm
 		if len(commits) > p.Commits {
 			out.OlderCommits, commits = true, commits[:p.Commits]
 		}
+		series, err := collectRows(ctx, q, `SELECT DISTINCT br.history_fingerprint FROM benchmark_result br
+WHERE br.commit_id IN (SELECT unnest($2::VARCHAR[])) AND `+facts+` ORDER BY br.history_fingerprint LIMIT $3`,
+			[]any{p.Fingerprints, commits, p.Series}, scanString)
+		if err != nil {
+			return err
+		}
 		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,string_split(c.message,chr(10))[1],c."timestamp"
 FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
-WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{p.Fingerprints},
+WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{series},
 			func(row rowScanner) (out storage.HistoryRow, err error) {
 				err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Unit, denseFloats{&out.Data},
 					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp)

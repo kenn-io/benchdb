@@ -149,9 +149,10 @@ ORDER BY br.history_fingerprint;
 -- The history members of the requested fingerprints at their newest commits,
 -- for one shared commit axis. Membership matches SelectHistoryForFingerprintsAsOf.
 -- The commits are ranked on ids alone, so measurements are read only for the
--- commits that stay. older_commits tells whether the range has more commits.
+-- commits and the series that stay. older_commits tells whether the range has
+-- more commits.
 WITH members AS (
-  SELECT br.id, c.sha, c.message, c."timestamp" AS commit_timestamp
+  SELECT br.id, br.history_fingerprint, c.sha, c.message, c."timestamp" AS commit_timestamp
   FROM benchmark_result_local br
   JOIN LATERAL (
     SELECT dc.sha, split_part(dc.message, E'\n', 1) AS message, dc."timestamp"
@@ -167,9 +168,15 @@ WITH members AS (
     AND br.error IS NULL
     AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
 ), ranked AS (
-  SELECT id, sha, message, commit_timestamp,
+  SELECT id, history_fingerprint, sha, message, commit_timestamp,
     dense_rank() OVER (ORDER BY commit_timestamp DESC, sha COLLATE "C" DESC) AS newest
   FROM members
+), kept AS (
+  SELECT DISTINCT history_fingerprint
+  FROM ranked
+  WHERE newest <= sqlc.arg('commits')::bigint
+  ORDER BY history_fingerprint
+  LIMIT sqlc.arg('series')::bigint
 )
 SELECT
   br.id,
@@ -183,4 +190,5 @@ SELECT
 FROM ranked r
 JOIN benchmark_result_local br ON br.id = r.id
 WHERE r.newest <= sqlc.arg('commits')::bigint
+  AND r.history_fingerprint IN (SELECT history_fingerprint FROM kept)
 ORDER BY br.history_fingerprint, r.commit_timestamp, br.id;
