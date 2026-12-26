@@ -126,6 +126,25 @@ WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
   AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
 ORDER BY br.history_fingerprint, c."timestamp", br.id;
 
+-- name: SelectTrendSeries :many
+-- The series with a history member on the machine within the time bounds. It
+-- reads no measurements.
+SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+FROM benchmark_result_local br
+JOIN hardware hw ON hw.id = br.hardware_id
+JOIN "case" cs ON cs.id = br.case_id
+JOIN context ctx ON ctx.id = br.context_id
+JOIN commit c ON c.id = br.commit_id
+WHERE br.commit_repo_url = sqlc.arg('repository')
+  AND hw.name = sqlc.arg('hardware')
+  AND br.error IS NULL
+  AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+  AND c.sha = c.fork_point_sha
+  AND c."timestamp" IS NOT NULL
+  AND (sqlc.narg('since')::timestamp IS NULL OR c."timestamp" >= sqlc.narg('since'))
+  AND (sqlc.narg('until')::timestamp IS NULL OR c."timestamp" <= sqlc.narg('until'))
+ORDER BY br.history_fingerprint;
+
 -- name: SelectTrendRows :many
 -- The history members of the requested fingerprints at their newest commits,
 -- for one shared commit axis. Membership matches SelectHistoryForFingerprintsAsOf.

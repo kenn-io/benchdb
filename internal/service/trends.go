@@ -133,47 +133,26 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 }
 
 // trendSeries lists the series whose benchmark name matches the query.
-func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.SeriesPageRow, error) {
+func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.TrendSeriesRow, error) {
 	parts := strings.Split(q.Name, "*")
-	quoted := make([]string, len(parts))
 	for i, part := range parts {
-		quoted[i] = regexp.QuoteMeta(part)
+		parts[i] = regexp.QuoteMeta(part)
 	}
-	name, err := regexp.Compile(`(?s)\A` + strings.Join(quoted, ".*") + `\z`)
+	name, err := regexp.Compile(`(?s)\A` + strings.Join(parts, ".*") + `\z`)
 	if err != nil {
 		return nil, fmt.Errorf("compile benchmark name: %w", err)
 	}
-	// The store finds a substring, so it can narrow the list by one part. Its
-	// match treats a backslash specially, so the part must not have one.
-	params := storage.SeriesListParams{
-		Hardware: &q.Hardware, Repository: &q.Repository,
-		ActiveSince: q.Since, ActiveUntil: q.Until, PageSize: listPageSizeMax,
+	series, err := r.store.SelectTrendSeries(ctx, storage.TrendSeriesParams{
+		Repository: q.Repository, Hardware: q.Hardware, Since: q.Since, Until: q.Until,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list trend series: %w", err)
 	}
-	plain := strings.FieldsFunc(q.Name, func(r rune) bool { return r == '*' || r == '\\' })
-	if len(plain) > 0 {
-		longest := slices.MaxFunc(plain, func(a, b string) int { return cmp.Compare(len(a), len(b)) })
-		params.Q = &longest
+	series = slices.DeleteFunc(series, func(row storage.TrendSeriesRow) bool { return !name.MatchString(row.CaseName) })
+	if len(series) > maxTrendSeries {
+		return nil, fmt.Errorf("%w: more than %d; use a longer name or a later start", ErrTooManySeries, maxTrendSeries)
 	}
-	var matching []storage.SeriesPageRow
-	for {
-		page, err := r.store.SelectSeriesPage(ctx, params)
-		if err != nil {
-			return nil, fmt.Errorf("list trend series: %w", err)
-		}
-		for _, row := range page {
-			if name.MatchString(row.CaseName) {
-				matching = append(matching, row)
-			}
-		}
-		if len(matching) > maxTrendSeries {
-			return nil, fmt.Errorf("%w: more than %d; use a longer name or a later start", ErrTooManySeries, maxTrendSeries)
-		}
-		if len(page) < listPageSizeMax {
-			return matching, nil
-		}
-		last := page[len(page)-1]
-		params.CursorTs, params.CursorFp = &last.LatestCommitTimestamp, &last.HistoryFingerprint
-	}
+	return series, nil
 }
 
 // trendCommits returns the commits of the rows, oldest first, and their indexes.
@@ -198,7 +177,7 @@ func trendCommits(rows []storage.HistoryRow) ([]TrendCommit, map[string]int) {
 	return commits, position
 }
 
-func trendSeriesFromRows(listed storage.SeriesPageRow, rows []storage.HistoryRow, position map[string]int) (TrendSeries, error) {
+func trendSeriesFromRows(listed storage.TrendSeriesRow, rows []storage.HistoryRow, position map[string]int) (TrendSeries, error) {
 	unit, lessIsBetter := seriesIdentityUnit(rows)
 	out := TrendSeries{
 		HistoryFingerprint: listed.HistoryFingerprint, Name: listed.CaseName,

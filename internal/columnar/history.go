@@ -65,6 +65,43 @@ WHERE `+where+` `+order, args, scanHistory)
 	return
 }
 
+// SelectTrendSeries finds the series in the summaries and among the hot results.
+// It opens no archived facts, so a series whose only member in the time bounds
+// left history can be listed too.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) (out []storage.TrendSeriesRow, err error) {
+	err = s.pinned(ctx, func(ctx context.Context, q *ReadSnapshot) error {
+		if err := q.seriesSummaries(ctx); err != nil {
+			return err
+		}
+		if err := q.staleSeries(ctx); err != nil {
+			return err
+		}
+		if err := q.selectFacts(ctx, queryScope{}); err != nil {
+			return err
+		}
+		// A changed or stale summary's times say nothing, so its series stay in.
+		series := `SELECT DISTINCT found.history_fingerprint,found.case_id,found.context_id FROM (
+SELECT history_fingerprint,case_id,context_id,hardware_id FROM archive_series_catalog
+WHERE commit_repo_url=$1 AND ((point_count>0 AND ($3::TIMESTAMP IS NULL OR commit_timestamp>=$3)
+AND ($4::TIMESTAMP IS NULL OR first_commit_timestamp<=$4)) OR history_fingerprint IN (` + affectedSeriesSQL + `))
+UNION ALL SELECT history_fingerprint,case_id,context_id,hardware_id FROM benchmark_result
+WHERE commit_repo_url=$1 AND error IS NULL) found JOIN hardware hw ON hw.id=found.hardware_id WHERE hw.name=$2`
+		args := []any{p.Repository, p.Hardware, p.Since, p.Until}
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT case_id,context_id FROM (`+series+`)`, args, "case", "context")
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, `SELECT s.history_fingerprint,cs.name,cs.tags,ctx.tags FROM (`+series+`) s
+JOIN `+rows[0]+` cs ON cs.id=s.case_id JOIN `+rows[1]+` ctx ON ctx.id=s.context_id
+ORDER BY s.history_fingerprint`, args, func(row rowScanner) (out storage.TrendSeriesRow, err error) {
+			err = row.Scan(&out.HistoryFingerprint, &out.CaseName, &out.CaseTags, &out.ContextTags)
+			return
+		})
+		return err
+	})
+	return
+}
+
 // SelectTrendRows picks the commits first, so measurements are read only for the
 // commits that stay.
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (out storage.TrendRows, err error) {

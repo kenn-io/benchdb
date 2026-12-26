@@ -960,6 +960,21 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 	return historyAsOfRowsFromRows(rows), nil
 }
 
+// SelectTrendSeries lists the series of one repository on one machine.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
+	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
+		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrendSeriesRow, len(rows))
+	for i, r := range rows {
+		out[i] = storage.TrendSeriesRow(r)
+	}
+	return out, nil
+}
+
 // SelectTrendRows returns the fingerprints' members at their newest commits.
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
 	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
