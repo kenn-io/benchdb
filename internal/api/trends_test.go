@@ -147,6 +147,20 @@ func TestTrendsReadsOnlyTheRequestedCommits(t *testing.T) {
 	assert.Empty(t, mixed.Series, "values in two units do not compare")
 }
 
+func TestTrendsFindsSeriesBehindManyNewerCommits(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	// Browsing lists the series of the newest 512 commits.
+	const newer = 513
+	seedResult(t, tapi, seedOpts{name: "retired", sha: "commit0", ts: day(0), data: []float64{1}})
+	for i := range newer {
+		seedResult(t, tapi, seedOpts{name: "current", sha: "commit" + strconv.Itoa(i+1), ts: day(0).Add(time.Duration(i+1) * time.Hour), data: []float64{1}})
+	}
+	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"*"}, "commits": {"1000"}})
+	assert.Len(t, got.Commits, newer+1)
+	require.Len(t, got.Series, 2)
+	assert.Equal(t, "retired", got.Series[1].Name)
+}
+
 func TestTrendsNameTakesEverythingButTheStarLiterally(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	names := []string{`suite\q1`, "suite_q1", "suite%q1", "suite.q1"}

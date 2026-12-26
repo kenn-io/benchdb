@@ -1148,8 +1148,12 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		}
 		return seriesPageRowsFromFingerprintRows(rows), nil
 	}
-	if p.Q != nil && *p.Q != "" {
-		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, *p.Q)
+	var q string
+	if p.Q != nil {
+		q = *p.Q
+	}
+	if q != "" || p.Complete {
+		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, q)
 		if err != nil {
 			return nil, err
 		}
@@ -1355,7 +1359,7 @@ func benchmarkStatusFromRank(rank int32) (string, error) {
 }
 
 func seriesQNeedsCompleteSearch(p storage.SeriesListParams) bool {
-	return p.Hardware != nil || p.Repository != nil || p.ActiveSince != nil || p.ActiveUntil != nil
+	return p.Complete || p.Hardware != nil || p.Repository != nil || p.ActiveSince != nil || p.ActiveUntil != nil
 }
 
 func seriesQRecentCommitLimit(pageSize int32) int32 {

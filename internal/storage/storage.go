@@ -763,6 +763,9 @@ type SeriesListParams struct {
 	CursorTs    *time.Time
 	CursorFp    *string
 	PageSize    int32
+	// Complete lists matching series however old they are. Without it, a store
+	// may look only at recent commits when nothing else narrows the list.
+	Complete bool
 }
 
 // SeriesMembersParams selects a bounded recent tail for each requested

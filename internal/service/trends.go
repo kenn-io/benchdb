@@ -147,7 +147,7 @@ func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.Serie
 	// match treats a backslash specially, so the part must not have one.
 	params := storage.SeriesListParams{
 		Hardware: &q.Hardware, Repository: &q.Repository,
-		ActiveSince: q.Since, ActiveUntil: q.Until, PageSize: listPageSizeMax,
+		ActiveSince: q.Since, ActiveUntil: q.Until, PageSize: listPageSizeMax, Complete: true,
 	}
 	plain := strings.FieldsFunc(q.Name, func(r rune) bool { return r == '*' || r == '\\' })
 	if len(plain) > 0 {
