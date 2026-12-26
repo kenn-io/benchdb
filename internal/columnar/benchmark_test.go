@@ -39,6 +39,9 @@ func TestBenchmarkListKeepsTheReadLimitsInPostgres(t *testing.T) {
 
 	_, err = store.SelectBenchmarkList(storage.WithReadBudget(ctx, 1), page)
 	require.ErrorIs(t, err, storage.ErrReadTooLarge)
+	// A page of no rows still reads one, to tell whether another page follows.
+	_, err = store.SelectBenchmarkList(storage.WithReadBudget(ctx, 1), storage.BenchmarkListParams{})
+	require.ErrorIs(t, err, storage.ErrReadTooLarge)
 
 	// A deadline that has passed, so nothing waits.
 	e.cfg.ReadTimeout = -time.Second

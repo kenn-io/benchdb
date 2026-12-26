@@ -2,7 +2,6 @@ package columnar
 
 import (
 	"context"
-	"reflect"
 	"slices"
 
 	"go.kenn.io/benchdb/internal/storage"
@@ -20,9 +19,6 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 	ctx = storage.EnsureReadBudget(ctx, s.readBytes)
 	list, err := s.Store.SelectBenchmarkList(ctx, p)
 	if err != nil {
-		return storage.BenchmarkList{}, err
-	}
-	if err := storage.ReadBudgetFrom(ctx).Spend(pointedBytes(reflect.ValueOf(list.Rows))); err != nil {
 		return storage.BenchmarkList{}, err
 	}
 	var missing, benchmarks []string

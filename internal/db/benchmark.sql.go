@@ -186,7 +186,7 @@ latest AS (
     s.latest_commit_sha,
     s.latest_commit_timestamp
   FROM tracks s
-  ORDER BY s.benchmark_id, s.latest_commit_timestamp DESC, s.latest_result_id DESC
+  ORDER BY s.benchmark_id, s.latest_commit_timestamp DESC, s.latest_result_id COLLATE "C" DESC
 )
 SELECT
   p.benchmark_id,
@@ -220,7 +220,7 @@ SELECT
   (
     SELECT jsonb_agg(jsonb_build_object('machine_name', s.machine_name, 'history_fingerprint', s.status_fingerprint,
                                         'points', s.preview_points)
-                     ORDER BY s.machine_name)
+                     ORDER BY s.machine_name COLLATE "C")
     FROM tracks s
     WHERE s.benchmark_id = p.benchmark_id
   )::jsonb AS preview_tracks,
