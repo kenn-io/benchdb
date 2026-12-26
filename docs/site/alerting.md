@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Alerting
+description: Configure scheduled alert rules and evaluate and deliver their events.
+generated: {by: unknown/claude-opus-5-5, at: "2026-11-29T21:33:13Z"}
+---
 # Alerting
 
 This page explains BenchDB's scheduled alerts. It covers alert rules, how

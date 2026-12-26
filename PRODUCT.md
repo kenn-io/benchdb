@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Product
+description: Describe the product direction and design principles for BenchDB.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-13T13:30:46Z"}
+---
 # Product
 
 <!-- impeccable:product-schema 1 -->

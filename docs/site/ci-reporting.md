@@ -1,3 +1,9 @@
+---
+type: Guide
+title: CI reporting
+description: Generate benchmark verdicts and reports for CI pipelines and pull requests.
+generated: {by: codex/gpt-6-astra, at: "2026-10-26T18:36:33Z"}
+---
 # CI reporting
 
 This page is for CI owners who want a pass or fail benchmark verdict in their

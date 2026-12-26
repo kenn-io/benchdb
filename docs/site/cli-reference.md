@@ -1,3 +1,9 @@
+---
+type: Reference
+title: CLI reference
+description: Find BenchDB CLI commands, flags, defaults, and environment variables.
+generated: {by: unknown/claude-opus-5-5, at: "2026-11-29T21:33:13Z"}
+---
 # CLI reference
 
 This page lists every `benchdb` command with its flags, defaults, and

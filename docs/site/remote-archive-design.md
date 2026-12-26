@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Remote archive storage design
+description: Explore the proposed remote archive design, implementation status, and migration requirements.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-31T04:06:58Z"}
+---
 # Remote archive storage design
 
 This is the proposed extension to [managed Parquet storage](storage-roadmap.md).

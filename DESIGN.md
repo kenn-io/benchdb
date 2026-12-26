@@ -1,6 +1,9 @@
 ---
-name: BenchDB
+type: Design
+title: BenchDB design system
 description: A results dashboard for continuous benchmarking; dense, calm, and exact.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-13T13:30:46Z"}
+name: BenchDB
 colors:
   instrument-blue: "#2563eb"
   instrument-blue-deep: "#1d4ed8"

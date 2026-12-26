@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Concepts
+description: Understand the records BenchDB stores and the statuses it reports.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-24T19:42:56Z"}
+---
 # Concepts
 
 This page defines the records BenchDB stores and the statuses it reports. Read

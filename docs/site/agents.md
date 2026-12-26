@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Agent and automation guide
+description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+---
 # Agent and automation guide
 
 This page is the starting point for an agent or script that submits results

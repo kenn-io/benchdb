@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Authentication and tokens
+description: Manage credentials and endpoint access for users, operators, and CI jobs.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+---
 # Authentication and tokens
 
 This page explains who can call which BenchDB endpoints and how people and CI

@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Dashboard screenshots
+description: View dashboard screenshots and learn how contributors capture and check them.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+---
 # Dashboard screenshots
 
 This page shows the main dashboard pages at desktop and phone sizes. It also

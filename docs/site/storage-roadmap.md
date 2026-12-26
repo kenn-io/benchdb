@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Managed Parquet storage
+description: Understand managed Parquet storage, its lifecycle, and measured limits.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-11-09T23:39:32Z"}
+---
 # Managed Parquet storage
 
 BenchDB keeps active ingestion and transactional application metadata in

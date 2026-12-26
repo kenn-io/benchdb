@@ -1,3 +1,9 @@
+---
+type: Guide
+title: API and SDK
+description: Explore the HTTP API and generated Go and TypeScript clients.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+---
 # API and SDK
 
 This page lists BenchDB's HTTP endpoints and the generated Go and TypeScript

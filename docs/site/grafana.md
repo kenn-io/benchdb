@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Grafana verdict table
+description: Display BenchDB benchmark verdicts in a Grafana dashboard.
+generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
+---
 # Grafana verdict table
 
 This page shows how to view BenchDB's benchmark statuses in Grafana. One

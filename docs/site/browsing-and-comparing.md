@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Browsing and comparing
+description: Use the dashboard to find benchmarks, inspect results, and compare runs.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+---
 # Browsing and comparing
 
 This page describes the BenchDB dashboard, page by page. Use it to find a
