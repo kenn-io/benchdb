@@ -155,8 +155,8 @@ LIMIT $2;
 -- name: StartAlertRule :one
 -- Starts a rule at the finalize time of its newest finalized run, before it
 -- scores anything, so history is not replayed and a failed first score is
--- retried rather than passed over by a newer run. A rule with no finalized
--- run stays unstarted.
+-- retried rather than passed over by a newer run. It considers the same runs as
+-- SelectAlertRunsToScore. A rule with no such run stays unstarted.
 UPDATE alert_rule r
 SET report_start_at = (
   SELECT max(cr.evaluated_at)
@@ -166,6 +166,11 @@ SET report_start_at = (
     AND (r.run_reason IS NULL OR EXISTS (
       SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
       WHERE run->>'run_reason' = r.run_reason
+    ))
+    AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+      SELECT 1 FROM commit c
+      WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+        AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
     ))
 )
 WHERE r.id = $1 AND r.report_start_at IS NULL
@@ -178,7 +183,9 @@ RETURNING *;
 -- counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 -- report that becomes visible late is still recorded. It is late when a run
 -- ordered after it, by finalize time and then run ID, was already scored, so
--- its outcome is out of date.
+-- its outcome is out of date. Without a run reason, a rule whose baseline follows
+-- the default branch leaves out runs whose commit is known to be elsewhere. They
+-- are not recorded, so they cannot make a run on the default branch late.
 SELECT
   cr.run_id,
   (cr.report->>'commit_sha')::text AS commit_sha,
@@ -199,6 +206,11 @@ WHERE r.id = sqlc.arg('rule_id')
   AND (r.run_reason IS NULL OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
     WHERE run->>'run_reason' = r.run_reason
+  ))
+  AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.report->>'commit_sha'
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
     SELECT 1 FROM alert_scored_run s WHERE s.rule_id = r.id AND s.run_id = cr.run_id
