@@ -2,6 +2,7 @@ package columnar
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
 	"go.kenn.io/benchdb/internal/storage"
@@ -13,8 +14,15 @@ import (
 // counts. A result deleted between the two reads leaves its benchmark without a
 // latest value, as it does until the status is computed again.
 func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkListParams) (storage.BenchmarkList, error) {
+	// PostgreSQL's part shares the deadline and the memory limit of the archive's.
+	ctx, cancel := context.WithTimeout(ctx, s.engine.cfg.ReadTimeout)
+	defer cancel()
+	ctx = storage.EnsureReadBudget(ctx, s.readBytes)
 	list, err := s.Store.SelectBenchmarkList(ctx, p)
 	if err != nil {
+		return storage.BenchmarkList{}, err
+	}
+	if err := storage.ReadBudgetFrom(ctx).Spend(pointedBytes(reflect.ValueOf(list.Rows))); err != nil {
 		return storage.BenchmarkList{}, err
 	}
 	var missing, benchmarks []string
