@@ -32,6 +32,7 @@ run to a CI report on a single page.
 | Report on a commit or pull request in CI | `benchdb ci report` |
 | Evaluate and send scheduled alerts | Alert rules, `benchdb admin alerts evaluate`, and `benchdb admin alerts deliver` |
 | Browse trends and comparisons | The web dashboard |
+| See a whole suite of benchmarks on one page | A [dashboard](dashboards.md) that you define in a YAML file |
 | Read data from code | The HTTP API ([OpenAPI](api-and-sdk.md)) or the generated Go client |
 | Sign in as a person | OIDC login in the dashboard or `benchdb auth login` |
 | Authenticate CI and scripts | Reporter tokens minted on the server |

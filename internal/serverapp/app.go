@@ -188,6 +188,9 @@ func Run(ctx context.Context) error {
 			log.Printf("seed: skipped (database already has results)")
 		} else {
 			log.Printf("seed: inserted %d results; history fingerprint %s", summary.Inserted, summary.Fingerprint)
+			if err := seed.Dashboard(ctx, store); err != nil {
+				return err
+			}
 		}
 	}
 

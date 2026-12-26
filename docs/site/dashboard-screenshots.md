@@ -16,6 +16,7 @@ show the navigation drawer closed.
 | Runs | `/` | See recent runs and which ones need attention, then open a run, its CI report, or its results. |
 | Benchmarks | `/series?q=ingest-events-10m` | Find benchmarks by name, filter by machine, time window, and status, and see each one's latest change. |
 | Benchmark trend | `/benchmarks/:benchmark_id?range=all` | Follow one benchmark over time on each machine, with outliers, steps, and its results table. |
+| Dashboard | `/dashboards/queries` | See the history of every benchmark in a suite, what changed, and at which commit. |
 | Result | `/results/:id` | See one result's measurements and metadata, and where it sits in its benchmark's history. |
 | Results list | `/results?run_id=...` | List submitted results, filter by run or batch, and open a result or its trend. |
 | Run | `/runs/:run_id` | See one run's comparison with its baseline and open its results, batches, and trends. |
@@ -56,6 +57,16 @@ results table below.
 ![Benchmark trend desktop](assets/screenshots/dashboard-trend-desktop.png)
 
 ![Benchmark trend mobile](assets/screenshots/dashboard-trend-mobile.png)
+
+## Dashboard
+
+The dashboard shows a demo query suite on `runner-arm64`: the time of all
+queries on top, the commits that changed it, and one chart for each query.
+[Dashboards](dashboards.md) shows how to define such a page.
+
+![Dashboard desktop](assets/screenshots/dashboard-dashboard-desktop.png)
+
+![Dashboard mobile](assets/screenshots/dashboard-dashboard-mobile.png)
 
 ## Result
 

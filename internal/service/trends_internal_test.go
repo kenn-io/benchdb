@@ -34,7 +34,7 @@ func TestTrendsLimitIgnoresSeriesWithoutAResultInTheAnswer(t *testing.T) {
 	}
 	reader := NewReader(store)
 	reader.trendSeriesLimit = 2
-	query := TrendQuery{Repository: "https://github.com/org/repo", Hardware: "m1", Name: "suite-*"}
+	query := TrendQuery{Repository: "https://github.com/org/repo", Hardware: "m1", Names: []string{"suite-*"}}
 
 	query.Commits = 2
 	newest, err := reader.Trends(ctx, query)
