@@ -34,27 +34,28 @@ func TestScannedValuesSpendTheReadBudget(t *testing.T) {
 		dense   []float64
 		list    []string
 	)
-	for name, scan := range map[string]func() (any, error){
-		"string":             func() (any, error) { str = text; return &str, nil },
-		"nullable string":    func() (any, error) { pointer = &text; return &pointer, nil },
-		"bytes":              func() (any, error) { raw = []byte(text); return &raw, nil },
-		"JSON":               func() (any, error) { data = json.RawMessage(text); return &data, nil },
-		"measurements":       func() (any, error) { target := nullableFloats{&sparse}; return target, target.Scan(measurements) },
-		"dense measurements": func() (any, error) { target := denseFloats{&dense}; return target, target.Scan(measurements) },
-		"strings":            func() (any, error) { target := stringList{&list}; return target, target.Scan([]any{text}) },
+	for name, value := range map[string]struct {
+		target any
+		scan   func() error
+		reset  func()
+	}{
+		"string":             {&str, func() error { str = text; return nil }, func() { str = "" }},
+		"nullable string":    {&pointer, func() error { pointer = &text; return nil }, func() { pointer = nil }},
+		"bytes":              {&raw, func() error { raw = []byte(text); return nil }, func() { raw = nil }},
+		"JSON":               {&data, func() error { data = json.RawMessage(text); return nil }, func() { data = nil }},
+		"measurements":       {nullableFloats{&sparse}, func() error { return nullableFloats{&sparse}.Scan(measurements) }, func() { sparse = nil }},
+		"dense measurements": {denseFloats{&dense}, func() error { return denseFloats{&dense}.Scan(measurements) }, func() { dense = nil }},
+		"strings":            {stringList{&list}, func() error { return stringList{&list}.Scan([]any{text}) }, func() { list = nil }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			target, err := scan()
-			require.NoError(t, err)
-			row := metered(storage.WithReadBudget(t.Context(), 5*size), rowFunc(func(...any) error { return nil }))
-			var at *time.Time
-
-			require.NoError(t, row.Scan(target, &at))
-			for range 4 {
-				err = row.Scan(target, &at)
+			scan := func(limit int) error {
+				value.reset()
+				row := metered(storage.WithReadBudget(t.Context(), limit), rowFunc(func(...any) error { return value.scan() }))
+				return row.Scan(value.target, new(*time.Time))
 			}
 
-			assert.ErrorIs(t, err, storage.ErrReadTooLarge, "five rows do not fit once their fixed fields count")
+			require.ErrorIs(t, scan(size-1), storage.ErrReadTooLarge)
+			assert.NoError(t, scan(3*size))
 		})
 	}
 }

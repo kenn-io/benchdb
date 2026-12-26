@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -66,27 +67,78 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 }
 
 // budgetStore spends the whole limit on a result and one byte on its history.
-type budgetStore struct{ Store }
+type budgetStore struct {
+	Store
+	histories *int
+}
 
 func (budgetStore) GetBenchmarkResultByID(ctx context.Context, id string) (storage.BenchmarkResult, error) {
 	return storage.BenchmarkResult{ID: id, HistoryFingerprint: "fp"}, storage.ReadBudgetFrom(ctx).Spend(storage.MaxReadBytes)
 }
 
-func (budgetStore) SelectHistoryForFingerprint(ctx context.Context, _ string) ([]storage.HistoryRow, error) {
+func (s budgetStore) SelectHistoryForFingerprint(ctx context.Context, _ string) ([]storage.HistoryRow, error) {
+	*s.histories++
 	return nil, storage.ReadBudgetFrom(ctx).Spend(1)
 }
 
-func TestARequestsReadsShareOneBudget(t *testing.T) {
+func budgetHandler(store Store) http.Handler {
 	authHandler := api.NewAuthHandler(nil, nil, auth.NewSessionSigner(""), auth.NewSigner(""), false, "", api.NewCodeStore(), false)
-	handler := newHandler(budgetStore{}, auth.New("", true, nil, nil), commit.LocalProvider{}, authHandler, testAssets(), nil)
+	return newHandler(store, auth.New("", true, nil, nil), commit.LocalProvider{}, authHandler, testAssets(), nil)
+}
 
-	for range 2 { // Each request starts with a full budget.
+func TestARequestsReadsShareOneBudget(t *testing.T) {
+	histories := 0
+	handler := budgetHandler(budgetStore{histories: &histories})
+
+	for request := range 2 {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/history/some-result", nil))
 
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 		assert.Contains(t, rec.Body.String(), "too large to load")
+		assert.Equal(t, request+1, histories, "each request has a full budget for the result it reads first")
 	}
+}
+
+// overrideStore spends the whole limit on the history a baseline comes from.
+type overrideStore struct {
+	Store
+	saved *int
+}
+
+func (overrideStore) GetBenchmarkResultByID(_ context.Context, id string) (storage.BenchmarkResult, error) {
+	return storage.BenchmarkResult{ID: id, HistoryFingerprint: "fp"}, nil
+}
+
+func (overrideStore) SelectHistoryForFingerprint(ctx context.Context, _ string) ([]storage.HistoryRow, error) {
+	row := storage.HistoryRow{ID: "result", Unit: new("s"), Data: []float64{1}, CommitTimestamp: new(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))}
+	return []storage.HistoryRow{row}, storage.ReadBudgetFrom(ctx).Spend(storage.MaxReadBytes)
+}
+
+func (s overrideStore) UpdateBenchmarkResultChangeAnnotations(context.Context, string, func([]byte) ([]byte, error)) error {
+	*s.saved++
+	return nil
+}
+
+func (overrideStore) GetBenchmarkResultDetail(ctx context.Context, id string) (storage.ResultDetailRow, error) {
+	return storage.ResultDetailRow{ID: id}, storage.ReadBudgetFrom(ctx).Spend(1)
+}
+
+func (overrideStore) ListResultArtifacts(context.Context, string) ([]storage.ArtifactMetadata, error) {
+	return nil, nil
+}
+
+func TestASavedBaselineIsReportedAsSaved(t *testing.T) {
+	saved := 0
+	rec := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
+		"/api/benchmark-results/result/baseline-override", strings.NewReader(`{"through_result_id":"result"}`))
+	request.Header.Set("Content-Type", "application/json")
+
+	budgetHandler(overrideStore{saved: &saved}).ServeHTTP(rec, request)
+
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, saved)
 }
 
 // deadlineRecorder records the write deadline in force at each step.
