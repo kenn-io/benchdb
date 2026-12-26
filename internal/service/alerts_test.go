@@ -334,8 +334,10 @@ func alertSnapshotMatches(
 type fakeAlertReporter struct {
 	next  *service.CIReport
 	byRun map[string]*service.CIReport
-	err   error
-	calls []service.CIReportQuery
+	// tooLarge is a run whose report reads too much stored data.
+	tooLarge string
+	err      error
+	calls    []service.CIReportQuery
 	// baseline, when set, is the only baseline the reporter accepts, so a
 	// test fails if evaluation asks for a different one.
 	baseline service.CIReportBaseline
@@ -348,6 +350,9 @@ func (r *fakeAlertReporter) Report(_ context.Context, q service.CIReportQuery) (
 	}
 	if r.err != nil {
 		return nil, r.err
+	}
+	if q.RunIDs[0] == r.tooLarge {
+		return nil, fmt.Errorf("select ci report rows: %w", storage.ErrReadTooLarge)
 	}
 	if report, ok := r.byRun[q.RunIDs[0]]; ok {
 		return report, nil
@@ -571,6 +576,51 @@ func TestAlertEvaluatorScoresEveryRunFinalizedSinceTheLastPass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, summary.Evaluated, "a run is scored once")
 	assert.Equal(t, 1, summary.NoCandidate)
+}
+
+func TestAlertEvaluatorPassesOverARunTooLargeToRead(t *testing.T) {
+	ctx, store, finalize := newAlertScenario(t)
+	reporter := &fakeAlertReporter{tooLarge: "run-2", byRun: map[string]*service.CIReport{
+		"run-1": regressedReport("bench"), "run-3": cleanReport("bench"),
+	}}
+	evaluator := service.NewAlertEvaluator(store, reporter, fixedAlertNow)
+	finalize("run-1")
+	summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Opened)
+	finalize("run-2")
+	summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Skipped)
+	assert.Empty(t, summary.Events, "the skipped run leaves the rule open")
+
+	finalize("run-3")
+	summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Evaluated, "the skipped run is not tried again")
+	require.Len(t, summary.Events, 1)
+	assert.Equal(t, storage.AlertEventKindResolved, summary.Events[0].Kind)
+	assert.Equal(t, "run-3", *summary.Events[0].RunID)
+}
+
+func TestAlertEvaluatorScoresNewRunsWhenTheOpeningRunIsTooLargeToRead(t *testing.T) {
+	ctx, store, pool, finalize := newAlertScenarioWithPool(t)
+	reporter := &fakeAlertReporter{next: regressedReport("bench")}
+	evaluator := service.NewAlertEvaluator(store, reporter, fixedAlertNow)
+	finalize("run-1")
+	_, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	// A rule that opened before streaks existed rebuilds them from run-1.
+	_, err = pool.Exec(ctx, `UPDATE alert_rule SET regression_streaks = '{}'`)
+	require.NoError(t, err)
+	reporter.tooLarge = "run-1"
+	finalize("run-2")
+
+	summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Unchanged, "run-2 regressed, so the rule stays open")
 }
 
 func TestAlertEvaluatorRetriesANewRulesFailedFirstRun(t *testing.T) {

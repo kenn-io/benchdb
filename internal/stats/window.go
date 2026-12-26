@@ -109,6 +109,11 @@ func rollingCommitRank(vals []float64, commits []int, window int, closedRight bo
 	ranks := denseRank(commits)
 	out := make([]float64, len(vals))
 	for i := range vals {
+		// Results of one commit share a window. A commit can have thousands.
+		if i > 0 && ranks[i] == ranks[i-1] {
+			out[i] = out[i-1]
+			continue
+		}
 		// Window = elements whose rank is in the half-open interval determined by
 		// `closed`. closedRight: (rank-window, rank]; closedLeft: [rank-window, rank).
 		var lo, hi int // [lo, hi) over the sorted slice

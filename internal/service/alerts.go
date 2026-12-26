@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
+	"log"
 	"maps"
 	"net/url"
 	"strings"
@@ -238,6 +239,13 @@ func (e *AlertEvaluator) evaluateRun(
 		Threshold:  rule.Threshold,
 		ThresholdZ: rule.ThresholdZ,
 	})
+	if errors.Is(err, storage.ErrReadTooLarge) {
+		// A retry would fail the same way and hold back every newer run.
+		log.Printf("alerts: rule %q skips run %q: %v", rule.ID, run.RunID, err)
+		summary.Evaluated++
+		summary.Skipped++
+		return e.recordRun(ctx, rule, lease, now, scored, nil)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -311,7 +319,7 @@ func (e *AlertEvaluator) evaluateRun(
 // the list is short every series the opening run could analyze counts
 // instead. A series with no lookback analysis, such as a constant one, is
 // never counted by name: no later run could clear it. The rule keeps no
-// streaks when the opening run cannot be found.
+// streaks when the opening run cannot be found or is too large to read.
 func (e *AlertEvaluator) openingStreaks(ctx context.Context, rule storage.AlertRule) (map[string]int, error) {
 	events, err := e.store.ListAlertEventsByRule(ctx, storage.ListAlertEventsParams{RuleID: rule.ID, Limit: 1})
 	if err != nil || len(events) == 0 || events[0].Kind != storage.AlertEventKindOpened || events[0].RunID == nil {
@@ -330,6 +338,9 @@ func (e *AlertEvaluator) openingStreaks(ctx context.Context, rule storage.AlertR
 		Threshold:  rule.Threshold,
 		ThresholdZ: rule.ThresholdZ,
 	})
+	if errors.Is(err, storage.ErrReadTooLarge) {
+		return nil, nil
+	}
 	if err != nil || report == nil {
 		return nil, err
 	}

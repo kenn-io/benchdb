@@ -257,6 +257,7 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
+	ctx = storage.EnsureReadBudget(ctx, storage.MaxReadBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err

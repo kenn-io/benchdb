@@ -207,7 +207,9 @@ clean run resolves it, with an event for each. The rule records each run it
 scores, with its finalize time, in the same transaction as the state change,
 so a run is scored once. A report can become visible after a newer run was
 already scored. Its outcome is out of date, so the evaluator records it as
-`late` without changing the rule. If building a report fails, the run stays
+`late` without changing the rule. A run whose report needs more stored results than
+[one request may read](api-and-sdk.md#benchmarks-series-and-history) is recorded
+as skipped, because a retry would fail the same way. If building a report fails for another reason, the run stays
 unscored and is retried on the next pass. So does a run whose report is
 `action_required` only because its commit metadata or ancestry has not
 arrived yet (`unknown_parent`, `unknown_fork_point`, `unknown_latest_default`,

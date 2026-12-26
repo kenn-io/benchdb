@@ -294,7 +294,7 @@ func (f *factScopeFixture) endpoints(ctx context.Context) []scopeEndpoint {
 		}},
 		{name: "history", read: func(st storage.Store) (any, error) { return st.SelectHistoryForFingerprint(ctx, "scope-a") }},
 		{name: "lookback", read: func(st storage.Store) (any, error) {
-			return st.SelectHistoryForFingerprintsAsOf(ctx, []string{"scope-a", "scope-b"}, until)
+			return lookbackHistory(st.SelectHistoryForFingerprintsAsOf(ctx, []string{"scope-a", "scope-b"}, until))
 		}},
 		{name: "series-members", read: func(st storage.Store) (any, error) {
 			return st.SelectSeriesMembers(ctx, storage.SeriesMembersParams{Fingerprints: []string{"scope-a"}})

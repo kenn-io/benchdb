@@ -54,7 +54,9 @@ func scanCICommit(row rowScanner) (out storage.CIReportCommitRow, err error) {
 // Finalization must select baseline metadata from the same snapshot as facts.
 // postgres_query keeps these indexed lookups in PostgreSQL, including recursion.
 // Metadata reads select no facts, and outside finalization they use
-// PostgreSQL without an analytical reader.
+// PostgreSQL without an analytical reader. There they skip the read budget: a
+// report reads at most 20 commits per run, and the schema caps a message at 250
+// characters.
 func (s *Store) GetCIReportCommit(ctx context.Context, repository, sha string) (storage.CIReportCommitRow, error) {
 	if s.snapshot == nil {
 		return s.Store.GetCIReportCommit(ctx, repository, sha)
