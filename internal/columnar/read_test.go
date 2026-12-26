@@ -53,6 +53,7 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	oldCommitID, err := pg.GetOrCreateCommit(ctx, storage.InsertCommitParams{
 		Sha: "old-commit", Repository: "https://example.test/old-repository", Timestamp: &oldCommitAt,
 		ForkPointSha: new("old-commit"),
+		Message:      "Title\n\nMore about the change.",
 	})
 	require.NoError(t, err)
 	oldResultID, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
@@ -134,6 +135,11 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		{"trend-series-since", func(st storage.Store) (any, error) {
 			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{
 				Repository: trendSeries.Repository, Hardware: trendSeries.Hardware, Since: &seriesCursor, Until: &asOf,
+			})
+		}},
+		{"trend-series-ends-before-range", func(st storage.Store) (any, error) {
+			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{
+				Repository: "https://example.test/old-repository", Hardware: trendSeries.Hardware, Since: new(oldCommitAt.Add(time.Hour)),
 			})
 		}},
 		{"trends", func(st storage.Store) (any, error) {

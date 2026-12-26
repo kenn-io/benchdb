@@ -154,7 +154,7 @@ WITH members AS (
   SELECT br.id, c.sha, c.message, c."timestamp" AS commit_timestamp
   FROM benchmark_result_local br
   JOIN LATERAL (
-    SELECT dc.sha, dc.message, dc."timestamp"
+    SELECT dc.sha, split_part(dc.message, E'\n', 1) AS message, dc."timestamp"
     FROM commit dc
     WHERE dc.id = br.commit_id
       AND dc.sha = dc.fork_point_sha

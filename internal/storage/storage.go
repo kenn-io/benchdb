@@ -808,7 +808,8 @@ type TrendRowsParams struct {
 }
 
 // TrendRows is the answer to TrendRowsParams. OlderCommits reports that the time
-// bounds hold more commits.
+// bounds hold more commits. Each row's CommitMessage is only the first line,
+// because every series repeats it.
 type TrendRows struct {
 	Rows         []HistoryRow
 	OlderCommits bool

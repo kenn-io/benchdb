@@ -164,8 +164,7 @@ func trendCommits(rows []storage.HistoryRow) ([]TrendCommit, map[string]int) {
 			continue
 		}
 		seen[row.CommitSha] = struct{}{}
-		title, _, _ := strings.Cut(row.CommitMessage, "\n")
-		commits = append(commits, TrendCommit{Sha: row.CommitSha, Timestamp: *row.CommitTimestamp, Title: title})
+		commits = append(commits, TrendCommit{Sha: row.CommitSha, Timestamp: *row.CommitTimestamp, Title: row.CommitMessage})
 	}
 	slices.SortFunc(commits, func(a, b TrendCommit) int {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.Sha, b.Sha))

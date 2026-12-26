@@ -52,7 +52,7 @@ func TestHeavyReadsWaitForASlotAndThenAreRefused(t *testing.T) {
 
 		waiting := map[string]<-chan *httptest.ResponseRecorder{}
 		for _, path := range []string{
-			"/base/api/ci/reports/some-run", "/base/api/history", "/base/api/series",
+			"/base/api/ci/reports/some-run", "/base/api/history", "/base/api/series", "/base/api/trends",
 			"/base/api/benchmarks/some-benchmark", "/base/api/compare/benchmark-results",
 		} {
 			waiting[path] = get(path)

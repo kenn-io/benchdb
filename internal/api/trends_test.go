@@ -26,7 +26,7 @@ func getTrends(t *testing.T, tapi humatest.TestAPI, query url.Values) service.Tr
 }
 
 func TestTrendsPutsAGroupOfBenchmarksOnSharedCommits(t *testing.T) {
-	tapi, _, _ := seedAPI(t)
+	tapi, pool, ctx := seedAPI(t)
 	sha := func(i int) string { return "trend" + shaN(i) }
 	seed := func(i int, name string, seconds float64, change func(*seedOpts)) string {
 		opts := seedOpts{name: name, sha: sha(i), ts: day(i), data: []float64{seconds, seconds * 1.1}}
@@ -51,9 +51,13 @@ func TestTrendsPutsAGroupOfBenchmarksOnSharedCommits(t *testing.T) {
 	seed(4, "suite-q1", 7, func(o *seedOpts) { o.machine = "m2" })
 	seed(4, "other-suite-q1", 7, nil)
 
+	_, err := pool.Exec(ctx, `UPDATE commit SET message = $1 WHERE sha = $2`, "Title\n\nMore about the change.", sha(0))
+	require.NoError(t, err)
+
 	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
 	require.Len(t, got.Commits, 12)
 	assert.Equal(t, sha(0), got.Commits[0].Sha)
+	assert.Equal(t, "Title", got.Commits[0].Title)
 	assert.Equal(t, sha(11), got.Commits[11].Sha)
 	assert.False(t, got.OlderCommits)
 	require.Len(t, got.Series, 2)
