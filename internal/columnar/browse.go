@@ -16,14 +16,17 @@ func (s *Store) SelectBenchmarkResults(ctx context.Context, p storage.ListResult
 	if p.RunID != nil {
 		scope = queryScope{RunIDs: []string{*p.RunID}}
 	}
-	return readRows(ctx, s, scope, `SELECT br.id,br.run_id,br.run_reason,br.run_tags,br.batch_id,br."timestamp",
+	// The page comes first, so only its results are joined.
+	const page = `SELECT * FROM benchmark_result
+WHERE ($1::VARCHAR IS NULL OR run_id=$1) AND ($2::VARCHAR IS NULL OR batch_id=$2)
+AND ($3::VARCHAR IS NULL OR run_reason=$3) AND ($4::TIMESTAMP IS NULL OR "timestamp">=$4)
+AND ($5::TIMESTAMP IS NULL OR "timestamp"<=$5) AND ($6::VARCHAR IS NULL OR id<$6)
+ORDER BY id DESC LIMIT $7`
+	return readReferenced(ctx, s, scope, page, `SELECT br.id,br.run_id,br.run_reason,br.run_tags,br.batch_id,br."timestamp",
 br.unit,br.data,br.error,br.history_fingerprint,cs.name,cs.tags,c.sha,c.repository,c.message,
 c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
-FROM benchmark_result br JOIN "case" cs ON cs.id=br.case_id LEFT JOIN "commit" c ON c.id=br.commit_id
-WHERE ($1::VARCHAR IS NULL OR br.run_id=$1) AND ($2::VARCHAR IS NULL OR br.batch_id=$2)
-AND ($3::VARCHAR IS NULL OR br.run_reason=$3) AND ($4::TIMESTAMP IS NULL OR br."timestamp">=$4)
-AND ($5::TIMESTAMP IS NULL OR br."timestamp"<=$5) AND ($6::VARCHAR IS NULL OR br.id<$6)
-ORDER BY br.id DESC LIMIT $7`, []any{p.RunID, p.BatchID, p.RunReason, p.Earliest, p.Latest, p.Cursor, p.PageSize}, func(row rowScanner) (out storage.ResultListRow, err error) {
+FROM @results br JOIN @case cs ON cs.id=br.case_id LEFT JOIN @commit c ON c.id=br.commit_id
+ORDER BY br.id DESC`, []any{p.RunID, p.BatchID, p.RunReason, p.Earliest, p.Latest, p.Cursor, p.PageSize}, func(row rowScanner) (out storage.ResultListRow, err error) {
 		err = row.Scan(&out.ID, &out.RunID, &out.RunReason, &out.RunTags, &out.BatchID, &out.Timestamp,
 			&out.Unit, nullableFloats{&out.Data}, &out.Error, &out.HistoryFingerprint, &out.CaseName,
 			&out.CaseTags, &out.CommitSha, &out.CommitRepository, &out.CommitMessage, &out.CommitAuthorName,
@@ -52,8 +55,8 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 		if err := snapshot.selectFacts(ctx, queryScope{RunIDs: selected}); err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, snapshot, "WITH "+fmt.Sprintf(recentSummarySQL, `SELECT `+recentColumns+` FROM benchmark_result
-WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND run_id IN (SELECT unnest($2::VARCHAR[]))`), []any{p.Repository, selected}, scanRecentRun)
+		out, err = summarizeRuns(ctx, snapshot, `SELECT `+recentColumns+` FROM benchmark_result
+WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND run_id IN (SELECT unnest($2::VARCHAR[]))`, p.Repository, selected)
 		return err
 	})
 	return
@@ -102,19 +105,28 @@ GROUP BY run_id ORDER BY max("timestamp") DESC,run_id DESC LIMIT $4 OFFSET $3`, 
 
 // The source is already restricted to the selected runs. Keep exact counts,
 // distinct values, and latest metadata together across all storage tiers.
-const recentSummarySQL = `aggregated AS (
+const recentSummarySQL = `WITH aggregated AS (
 SELECT br.run_id,min(br."timestamp") AS first_result_at,max(br."timestamp") AS last_result_at,
 count(*) AS result_count,count(*) FILTER(WHERE br.error IS NOT NULL) AS error_count,
 count(DISTINCT br.history_fingerprint) AS series_count,count(DISTINCT br.batch_id) AS batch_count,
 list(DISTINCT h.name ORDER BY h.name) AS machine_names,
 arg_max(struct_pack(id:=br.id,run_reason:=br.run_reason,run_tags:=br.run_tags,batch_id:=br.batch_id,
 commit_repo_url:=br.commit_repo_url,commit_id:=br.commit_id),(br."timestamp",br.id)) AS latest
-FROM (%s) br JOIN hardware h ON h.id=br.hardware_id GROUP BY br.run_id)
+FROM @results br JOIN @hardware h ON h.id=br.hardware_id GROUP BY br.run_id)
 SELECT a.run_id,a.first_result_at,a.last_result_at,a.result_count,a.error_count,a.series_count,a.batch_count,
 a.machine_names,a.latest.id,a.latest.run_reason,a.latest.run_tags,a.latest.batch_id,a.latest.commit_repo_url,
 c.sha,c.repository,c.message,c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
-FROM aggregated a LEFT JOIN "commit" c ON c.id=a.latest.commit_id
+FROM aggregated a LEFT JOIN @commit c ON c.id=a.latest.commit_id
 ORDER BY a.last_result_at DESC,a.run_id DESC`
+
+// summarizeRuns returns one row for each run of the results that facts selects.
+func summarizeRuns(ctx context.Context, q queryer, facts string, args ...any) ([]storage.RecentRunRow, error) {
+	query, err := referencedQuery(ctx, q, recentSummarySQL, facts, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collectRows(ctx, q, query, args, scanRecentRun)
+}
 
 func scanRecentRun(row rowScanner) (out storage.RecentRunRow, err error) {
 	err = row.Scan(&out.RunID, &out.FirstResultAt, &out.LastResultAt, &out.ResultCount, &out.ErrorCount,

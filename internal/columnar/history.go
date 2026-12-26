@@ -26,10 +26,6 @@ const lookbackColumns = `br.id, br.history_fingerprint, br."timestamp", br.unit,
 br.data, NULL::VARCHAR AS run_tags, NULL::VARCHAR AS info_tags, br.change_annotations, br.optional_benchmark_info,
 hw.hash, '' AS hardware_name, c.sha, c.repository, '' AS message, c."timestamp" AS commit_timestamp`
 
-const historyJoins = ` FROM benchmark_result br
-JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
-JOIN "commit" c ON c.id=br.commit_id `
-
 func scanHistory(row rowScanner) (out storage.HistoryRow, err error) {
 	err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Timestamp, &out.Unit, &out.Mean,
 		denseFloats{&out.Data}, &out.RunTags, &out.InfoTags, &out.ChangeAnnotations, &out.OptionalBenchmarkInfo,
@@ -110,6 +106,57 @@ func referencedRows(ctx context.Context, q queryer, keys string, args []any, tab
 	return out, nil
 }
 
+// dimensionTables are the tables whose rows a result names by ID.
+var dimensionTables = []string{"case", "context", "info", "hardware", "commit"}
+
+// referencedQuery completes a query over the results that facts selects. In
+// template, @results stands for those results, and @case, @context, @info,
+// @hardware, and @commit for only the rows of these tables that they reference.
+// template is fixed text: a value in it could look like one of these names.
+func referencedQuery(ctx context.Context, q queryer, template, facts string, args ...any) (string, error) {
+	var tables, columns []string
+	for _, table := range dimensionTables {
+		if strings.Contains(template, "@"+table) {
+			tables, columns = append(tables, table), append(columns, table+"_id")
+		}
+	}
+	rows, err := referencedRows(ctx, q, `SELECT DISTINCT `+strings.Join(columns, ",")+` FROM (`+facts+`)`, args, tables...)
+	if err != nil {
+		return "", err
+	}
+	replace := []string{"@results", "(" + facts + ")"}
+	for i, table := range tables {
+		replace = append(replace, "@"+table, rows[i])
+	}
+	return strings.NewReplacer(replace...).Replace(template), nil
+}
+
+// readReferenced is readRows for a template that referencedQuery completes.
+// facts and template take the same args.
+func readReferenced[T any](ctx context.Context, s *Store, scope queryScope, facts, template string, args []any, scan func(rowScanner) (T, error)) (out []T, err error) {
+	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
+		query, err := referencedQuery(ctx, q, template, facts, args...)
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, query, args, scan)
+		return err
+	})
+	return
+}
+
+// only returns the single row of a lookup by ID, or storage.ErrNotFound.
+func only[T any](rows []T, err error) (T, error) {
+	if err == nil && len(rows) == 0 {
+		err = storage.ErrNotFound
+	}
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return rows[0], nil
+}
+
 // postgresRows reads the table's rows with the given IDs inside PostgreSQL,
 // where the primary key index serves the lookup.
 func postgresRows(table string, ids []string) string {
@@ -142,13 +189,20 @@ WHERE md5(case_id||commit_repo_url)=$1`, []any{benchmarkID}, scanString)
 		if err := snapshot.selectFacts(ctx, queryScope{Fingerprints: fingerprints}); err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, snapshot, `SELECT br.id,br.history_fingerprint,br."timestamp",br.unit,br.mean,
+		query, err := referencedQuery(ctx, snapshot, `SELECT br.id,br.history_fingerprint,br."timestamp",br.unit,br.mean,
 br.data,br.run_tags,inf.tags,br.change_annotations,br.optional_benchmark_info,hw.hash,hw.name,
 c.sha,c.repository,c.message,c."timestamp",br.benchmark_id,br.case_id,cs.name,cs.tags,
-ctx.tags,hw.id,hw.type,br.commit_repo_url`+historyJoins+`
-JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
-WHERE `+historyMembership+` AND br.benchmark_id=$1
-ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, scanBenchmarkHistory)
+ctx.tags,hw.id,hw.type,br.commit_repo_url FROM @results br
+JOIN @info inf ON inf.id=br.info_id JOIN @hardware hw ON hw.id=br.hardware_id
+JOIN @commit c ON c.id=br.commit_id
+JOIN @case cs ON cs.id=br.case_id JOIN @context ctx ON ctx.id=br.context_id
+WHERE `+historyMembership+`
+ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`,
+			`SELECT * FROM benchmark_result WHERE error IS NULL AND commit_id IS NOT NULL AND benchmark_id=$1`, benchmarkID)
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, snapshot, query, []any{benchmarkID}, scanBenchmarkHistory)
 		return err
 	})
 	return

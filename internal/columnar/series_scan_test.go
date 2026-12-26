@@ -140,7 +140,11 @@ func quiescePostgresBackends(t *testing.T, ctx context.Context, pool *pgxpool.Po
 func measureDimensionReads(t *testing.T, ctx context.Context, pool *pgxpool.Pool, cfg Config, reads func(*Engine)) map[string]int64 {
 	t.Helper()
 	quiescePostgresBackends(t, ctx, pool)
-	_, err := pool.Exec(ctx, `SELECT pg_stat_reset()`)
+	// PostgreSQL scans a small table even to look up one ID. New sessions of
+	// this database use the index whenever a query can.
+	_, err := pool.Exec(ctx, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET enable_seqscan=off',current_database()); END $$`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
 	require.NoError(t, err)
 	e, err := Open(ctx, pool, cfg)
 	require.NoError(t, err)
