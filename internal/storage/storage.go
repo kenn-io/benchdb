@@ -28,6 +28,13 @@ var ErrConflict = errors.New("storage: entity conflict")
 // ErrRunFinalized rejects new measurements after a report seals the run.
 var ErrRunFinalized = errors.New("benchmark run is finalized")
 
+// ErrUserDisabled rejects authentication and token minting for disabled accounts.
+var ErrUserDisabled = errors.New("user account is disabled")
+
+// ErrEmailConflict rejects binding a new OIDC subject to an email already owned
+// by another account.
+var ErrEmailConflict = errors.New("email address is already associated with another account")
+
 // RunReport preserves a completed evaluation independently of live measurements.
 type RunReport struct {
 	Evaluation  int
@@ -524,13 +531,16 @@ type MarkAlertDeliveryFailedParams struct {
 	NextAttemptAt time.Time
 }
 
-// User is the subset of a "user" row the auth layer reads: identity for the
-// session, never the password hash. Created on first OIDC login, matched by
-// email thereafter.
+// User is the subset of a "user" row the auth layer reads: identity and
+// lifecycle fields for sessions and tokens, never the password hash.
 type User struct {
-	ID    string
-	Email string
-	Name  string
+	ID                 string
+	Email              string
+	Name               string
+	DisabledAt         *time.Time
+	SessionsValidAfter *time.Time
+	OIDCIssuer         *string
+	OIDCSubject        *string
 }
 
 // BenchmarkResult is a stored result row read by primary key, with its foreign

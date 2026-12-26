@@ -3131,6 +3131,11 @@ paths:
   /api/auth/logout:
     post:
       operationId: auth-logout
+      parameters:
+        - in: cookie
+          name: benchdb_session
+          schema:
+            type: string
       responses:
         "204":
           description: No Content

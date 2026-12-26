@@ -19,6 +19,15 @@ func (q *Queries) DeleteExpiredCLILoginCodes(ctx context.Context, expiresAt time
 	return err
 }
 
+const deleteUserCLILoginCodes = `-- name: DeleteUserCLILoginCodes :exec
+DELETE FROM cli_login_code WHERE user_id = $1 AND redeemed_at IS NULL
+`
+
+func (q *Queries) DeleteUserCLILoginCodes(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, deleteUserCLILoginCodes, userID)
+	return err
+}
+
 const insertCLILoginCode = `-- name: InsertCLILoginCode :exec
 INSERT INTO cli_login_code (code_hash, user_id, created_at, expires_at)
 VALUES ($1, $2, $3, $4)

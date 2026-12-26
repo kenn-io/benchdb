@@ -91,6 +91,10 @@ func TestAuthenticateDBToken(t *testing.T) {
 // lookup, simulating a database outage.
 type erroringTokenStore struct{}
 
+func (erroringTokenStore) GetUserByID(context.Context, string) (storage.User, error) {
+	return storage.User{}, errors.New("connection refused")
+}
+
 func (erroringTokenStore) GetAPITokenByHash(context.Context, string) (storage.APIToken, error) {
 	return storage.APIToken{}, errors.New("connection refused")
 }
@@ -150,4 +154,68 @@ func TestAuthenticateTouchesStaleLastUsed(t *testing.T) {
 		row, err := store.GetAPITokenByHash(ctx, auth.HashToken(plaintext))
 		return err == nil && row.LastUsedAt != nil
 	}, 5*time.Second, 50*time.Millisecond, "last_used_at should be stamped fire-and-forget")
+}
+
+func TestDisableUserRevokesTokensAndSessions(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	sessions := auth.NewSessionSigner("sek")
+	a := auth.New("", false, store, sessions)
+
+	uid, err := store.GetOrCreateUserByEmail(ctx, "member@example.com", "Member", "!")
+	require.NoError(t, err)
+	tok, err := auth.GenerateToken()
+	require.NoError(t, err)
+	_, err = store.CreateAPIToken(ctx, storage.InsertAPITokenParams{
+		UserID: uid, Name: "laptop", TokenHash: tok.Hash, TokenPrefix: tok.Prefix,
+		CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	session := sessions.SignAt(uid, now, now.Add(time.Hour))
+
+	require.NoError(t, a.Authenticate(ctx, "Bearer "+tok.Plaintext, ""))
+	require.NoError(t, a.Authenticate(ctx, "", session))
+
+	disabled, revoked, err := store.DisableUserByEmail(ctx, "member@example.com", now)
+	require.NoError(t, err)
+	assert.NotNil(t, disabled.DisabledAt)
+	assert.Equal(t, int64(1), revoked)
+
+	require.ErrorIs(t, a.Authenticate(ctx, "Bearer "+tok.Plaintext, ""), auth.ErrUnauthorized)
+	require.ErrorIs(t, a.Authenticate(ctx, "", session), auth.ErrUnauthorized)
+
+	// Re-enabling does not revive the revoked token or old session, but a fresh session works.
+	enabled, err := store.EnableUserByEmail(ctx, "member@example.com")
+	require.NoError(t, err)
+	assert.Nil(t, enabled.DisabledAt)
+	require.ErrorIs(t, a.Authenticate(ctx, "Bearer "+tok.Plaintext, ""), auth.ErrUnauthorized)
+	require.ErrorIs(t, a.Authenticate(ctx, "", session), auth.ErrUnauthorized)
+
+	freshSession := sessions.SignAt(uid, now.Add(time.Second), now.Add(time.Hour))
+	require.NoError(t, a.Authenticate(ctx, "", freshSession))
+}
+
+func TestResolveSessionFailsClosedOnStoreErrorAndLogoutWatermark(t *testing.T) {
+	sessions := auth.NewSessionSigner("sek")
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	cookie := sessions.SignAt("user-1", now, now.Add(time.Hour))
+
+	aErr := auth.New("", false, erroringTokenStore{}, sessions)
+	_, err := aErr.ResolvePrincipal(t.Context(), "", cookie)
+	require.ErrorIs(t, err, auth.ErrUnauthorized, "store error during session user lookup must fail closed")
+
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	uid, err := store.GetOrCreateUserByEmail(ctx, "logout@example.com", "Logout User", "!")
+	require.NoError(t, err)
+	a := auth.New("", false, store, sessions)
+
+	beforeLogout := sessions.SignAt(uid, now, now.Add(time.Hour))
+	require.NoError(t, a.Authenticate(ctx, "", beforeLogout))
+	require.NoError(t, store.InvalidateUserSessions(ctx, uid, now))
+	require.ErrorIs(t, a.Authenticate(ctx, "", beforeLogout), auth.ErrUnauthorized)
+
+	afterLogout := sessions.SignAt(uid, now.Add(time.Microsecond), now.Add(time.Hour))
+	require.NoError(t, a.Authenticate(ctx, "", afterLogout))
 }

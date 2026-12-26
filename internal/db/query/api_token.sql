@@ -12,6 +12,9 @@ UPDATE api_token SET last_used_at = $2 WHERE id = $1;
 -- name: RevokeAPIToken :execrows
 UPDATE api_token SET revoked_at = $2 WHERE id = $1;
 
+-- name: RevokeAllUserAPITokens :execrows
+UPDATE api_token SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL;
+
 -- name: ListAPITokensByUser :many
 SELECT * FROM api_token WHERE user_id = $1 ORDER BY created_at DESC;
 

@@ -531,10 +531,14 @@ type RunVerdict struct {
 }
 
 type User struct {
-	ID       string
-	Email    string
-	Name     string
-	Password string
+	ID                 string
+	Email              string
+	Name               string
+	Password           string
+	DisabledAt         *time.Time
+	SessionsValidAfter *time.Time
+	OidcIssuer         *string
+	OidcSubject        *string
 }
 
 type VerdictQueue struct {

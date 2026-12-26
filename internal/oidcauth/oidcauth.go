@@ -55,6 +55,8 @@ func (c *Client) AuthCodeURL(state, nonce, verifier string) string {
 
 // Identity is the verified caller identity extracted from the ID token.
 type Identity struct {
+	Issuer        string
+	Subject       string
 	Email         string
 	EmailVerified bool
 	Name          string
@@ -78,6 +80,9 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Identity,
 	if err != nil {
 		return Identity{}, fmt.Errorf("verify id token: %w", err)
 	}
+	if idToken.Issuer == "" || idToken.Subject == "" {
+		return Identity{}, errors.New("id token missing issuer or subject")
+	}
 	var claims struct {
 		Email         string `json:"email"`
 		EmailVerified bool   `json:"email_verified"`
@@ -87,6 +92,8 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Identity,
 		return Identity{}, fmt.Errorf("parse id token claims: %w", err)
 	}
 	return Identity{
+		Issuer:        idToken.Issuer,
+		Subject:       idToken.Subject,
 		Email:         claims.Email,
 		EmailVerified: claims.EmailVerified,
 		Name:          claims.Name,

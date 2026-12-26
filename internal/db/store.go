@@ -127,7 +127,8 @@ func (s *Store) GetOrCreateUserByEmail(ctx context.Context, email, name, passwor
 	)
 }
 
-// GetUserByID returns the identity fields of a user, or storage.ErrNotFound.
+// GetUserByID returns the identity and lifecycle fields of a user, or
+// storage.ErrNotFound.
 func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error) {
 	row, err := s.q.GetUserByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -136,7 +137,164 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error
 	if err != nil {
 		return storage.User{}, err
 	}
-	return storage.User{ID: row.ID, Email: row.Email, Name: row.Name}, nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// GetUserByEmail returns the user with the given email, or storage.ErrNotFound.
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	row, err := s.q.GetUserRowByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.User{}, err
+	}
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// ResolveOIDCUser finds or creates the account bound to (issuer, subject).
+// An existing account bound to that identity is reused (or rejected with
+// storage.ErrUserDisabled if disabled). An unbound pre-migration account with
+// the same email is claimed once when still enabled. A different subject with
+// an email already owned by another account fails closed with
+// storage.ErrEmailConflict instead of taking over that account.
+func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error) {
+	if issuer == "" || subject == "" || email == "" {
+		return storage.User{}, errors.New("oidc issuer, subject, and email are required")
+	}
+	iss, sub := issuer, subject
+	if row, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	if row, err := s.q.ClaimUnboundUserForOIDC(ctx, ClaimUnboundUserForOIDCParams{
+		Email: email, OidcIssuer: &iss, OidcSubject: &sub, Name: name,
+	}); err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	id, err := genID()
+	if err != nil {
+		return storage.User{}, err
+	}
+	row, err := s.q.InsertOIDCUser(ctx, InsertOIDCUserParams{
+		ID: id, Email: email, Name: name, Password: password, OidcIssuer: &iss, OidcSubject: &sub,
+	})
+	if err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	// Conflict on either (oidc_issuer, oidc_subject) from a concurrent login or
+	// on email from a different/disabled account.
+	if existing, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(existing.ID, existing.Email, existing.Name, existing.DisabledAt, existing.SessionsValidAfter, existing.OidcIssuer, existing.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+	return storage.User{}, storage.ErrEmailConflict
+}
+
+// InvalidateUserSessions advances a user's sessions_valid_after watermark so
+// sessions issued at or before validAfter are rejected.
+func (s *Store) InvalidateUserSessions(ctx context.Context, userID string, validAfter time.Time) error {
+	return s.q.UpdateUserSessionsValidAfter(ctx, UpdateUserSessionsValidAfterParams{
+		ID:         userID,
+		ValidAfter: validAfter.UTC().Truncate(time.Microsecond),
+	})
+}
+
+// DisableUserByEmail disables the user with the given email, advances
+// sessions_valid_after, revokes all active API tokens, and clears unredeemed
+// CLI login codes in one transaction.
+func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.Time) (storage.User, int64, error) {
+	nowUTC := now.UTC().Truncate(time.Microsecond)
+	var user storage.User
+	var revoked int64
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.DisableUser(ctx, DisableUserParams{ID: existing.ID, Now: nowUTC})
+		if err != nil {
+			return err
+		}
+		revoked, err = q.RevokeAllUserAPITokens(ctx, RevokeAllUserAPITokensParams{
+			UserID:    existing.ID,
+			RevokedAt: &nowUTC,
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteUserCLILoginCodes(ctx, existing.ID); err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject)
+		return nil
+	})
+	if err != nil {
+		return storage.User{}, 0, err
+	}
+	return user, revoked, nil
+}
+
+// EnableUserByEmail clears disabled_at for the user with the given email.
+// Previously revoked tokens and invalidated sessions stay revoked.
+func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	existing, err := s.q.GetUserRowByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.User{}, err
+	}
+	row, err := s.q.EnableUser(ctx, existing.ID)
+	if err != nil {
+		return storage.User{}, err
+	}
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+}
+
+func userFromRow(id, email, name string, disabledAt, sessionsValidAfter *time.Time, issuer, subject *string) storage.User {
+	return storage.User{
+		ID:                 id,
+		Email:              email,
+		Name:               name,
+		DisabledAt:         utcTimePtr(disabledAt),
+		SessionsValidAfter: utcTimePtr(sessionsValidAfter),
+		OIDCIssuer:         issuer,
+		OIDCSubject:        subject,
+	}
+}
+
+func utcTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // DeleteExpiredCLILoginCodes removes expired one-time CLI login codes.

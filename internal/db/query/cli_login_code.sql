@@ -12,3 +12,6 @@ WHERE code_hash = $1
   AND redeemed_at IS NULL
   AND expires_at >= $2
 RETURNING user_id;
+
+-- name: DeleteUserCLILoginCodes :exec
+DELETE FROM cli_login_code WHERE user_id = $1 AND redeemed_at IS NULL;

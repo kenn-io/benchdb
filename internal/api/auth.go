@@ -39,10 +39,12 @@ type pendingLogin struct {
 }
 
 // UserStore is the slice of the data layer the auth handlers need: match or
-// create the OIDC user, and load identity for /users/me. *db.Store satisfies it.
+// create the OIDC user, enforce session revocation, and load identity for
+// /users/me. *db.Store satisfies it.
 type UserStore interface {
-	GetOrCreateUserByEmail(ctx context.Context, email, name, password string) (string, error)
-	GetUserByID(ctx context.Context, id string) (storage.User, error)
+	auth.UserLookup
+	ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error)
+	InvalidateUserSessions(ctx context.Context, userID string, validAfter time.Time) error
 	CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error)
 }
 
@@ -151,8 +153,8 @@ func (h *AuthHandler) cliStart(ctx context.Context, in *cliStartInput) (*loginOu
 	if err := validateLoopbackRedirect(in.RedirectURI); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if uid, ok := h.sessionUser(in.Session); ok {
-		return h.redirectToLoopback(ctx, in.RedirectURI, in.State, uid)
+	if user, ok := h.sessionUser(ctx, in.Session); ok {
+		return h.redirectToLoopback(ctx, in.RedirectURI, in.State, user.ID)
 	}
 	if h.oidc == nil {
 		return nil, huma.Error501NotImplemented("OIDC is not configured")
@@ -163,12 +165,12 @@ func (h *AuthHandler) cliStart(ctx context.Context, in *cliStartInput) (*loginOu
 	})
 }
 
-func (h *AuthHandler) sessionUser(session string) (string, bool) {
-	if h.sessions == nil || session == "" {
-		return "", false
+func (h *AuthHandler) sessionUser(ctx context.Context, session string) (storage.User, bool) {
+	var users auth.UserLookup
+	if h.users != nil {
+		users = h.users
 	}
-	uid, err := h.sessions.Verify(session, time.Now().UTC())
-	return uid, err == nil
+	return auth.ResolveSessionUser(ctx, h.sessions, users, session)
 }
 
 // redirectToLoopback issues a one-time code and 302s to the CLI's loopback
@@ -238,6 +240,16 @@ func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*c
 	if !ok {
 		return nil, huma.Error400BadRequest("invalid or expired code")
 	}
+	user, err := h.users.GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error400BadRequest("invalid or expired code")
+		}
+		return nil, err
+	}
+	if user.DisabledAt != nil {
+		return nil, huma.Error403Forbidden("account is disabled")
+	}
 	name := in.Body.Name
 	if name == "" {
 		name = "cli token"
@@ -295,18 +307,31 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 	if !identity.EmailVerified || identity.Email == "" {
 		return nil, huma.Error400BadRequest("email not verified")
 	}
+	if identity.Issuer == "" || identity.Subject == "" {
+		return nil, huma.Error400BadRequest("missing identity subject")
+	}
 	name := identity.Name
 	if name == "" {
 		name = identity.Email
 	}
-	userID, err := h.users.GetOrCreateUserByEmail(ctx, identity.Email, name, oidcMarkerPassword)
+	user, err := h.users.ResolveOIDCUser(ctx, identity.Issuer, identity.Subject, identity.Email, name, oidcMarkerPassword)
 	if err != nil {
+		if errors.Is(err, storage.ErrUserDisabled) {
+			return nil, huma.Error403Forbidden("account is disabled")
+		}
+		if errors.Is(err, storage.ErrEmailConflict) {
+			return nil, huma.Error403Forbidden("email address is already associated with another account")
+		}
 		return nil, err // unexpected: huma maps to 500
 	}
-	session := h.sessions.Sign(userID, time.Now().UTC().Add(auth.SessionMaxAge))
+	issuedAt := time.Now().UTC().Truncate(time.Microsecond)
+	if user.SessionsValidAfter != nil && !issuedAt.After(*user.SessionsValidAfter) {
+		issuedAt = user.SessionsValidAfter.Add(time.Microsecond)
+	}
+	session := h.sessions.SignAt(user.ID, issuedAt, issuedAt.Add(auth.SessionMaxAge))
 	sessionCookie := h.cookie(auth.SessionCookieName, session, int(auth.SessionMaxAge.Seconds()), "/")
 	if pend.CLIRedirect != "" {
-		code, err := h.codes.Issue(ctx, userID)
+		code, err := h.codes.Issue(ctx, user.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -325,11 +350,20 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 
 // --- logout ---
 
+type logoutInput struct {
+	Session string `cookie:"benchdb_session"`
+}
+
 type logoutOutput struct {
 	SetCookie http.Cookie `header:"Set-Cookie"`
 }
 
-func (h *AuthHandler) logout(_ context.Context, _ *struct{}) (*logoutOutput, error) {
+func (h *AuthHandler) logout(ctx context.Context, in *logoutInput) (*logoutOutput, error) {
+	if user, ok := h.sessionUser(ctx, in.Session); ok && h.users != nil {
+		if err := h.users.InvalidateUserSessions(ctx, user.ID, time.Now().UTC()); err != nil {
+			return nil, err
+		}
+	}
 	return &logoutOutput{SetCookie: h.expire(auth.SessionCookieName, "/")}, nil
 }
 
@@ -347,8 +381,8 @@ type capabilitiesOutput struct {
 	}
 }
 
-func (h *AuthHandler) capabilities(_ context.Context, in *capabilitiesInput) (*capabilitiesOutput, error) {
-	_, signedIn := h.sessionUser(in.Session)
+func (h *AuthHandler) capabilities(ctx context.Context, in *capabilitiesInput) (*capabilitiesOutput, error) {
+	_, signedIn := h.sessionUser(ctx, in.Session)
 	out := &capabilitiesOutput{}
 	out.Body.SignedIn = signedIn
 	out.Body.AuthDisabled = h.authDisabled
@@ -371,19 +405,9 @@ type meOutput struct {
 }
 
 func (h *AuthHandler) me(ctx context.Context, in *meInput) (*meOutput, error) {
-	if h.sessions == nil || in.Session == "" {
+	user, ok := h.sessionUser(ctx, in.Session)
+	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
-	}
-	userID, err := h.sessions.Verify(in.Session, time.Now().UTC())
-	if err != nil {
-		return nil, huma.Error401Unauthorized("authentication required")
-	}
-	user, err := h.users.GetUserByID(ctx, userID)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil, huma.Error401Unauthorized("authentication required")
-		}
-		return nil, err
 	}
 	out := &meOutput{}
 	out.Body.ID = user.ID

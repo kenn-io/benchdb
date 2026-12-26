@@ -360,3 +360,95 @@ func TestLoginCookiesUnderPublicBasePath(t *testing.T) {
 	assert.Equal(t, "/tools/bench/", cookies[0].Path)
 	assert.Equal(t, "/tools/bench/api/auth", cookies[1].Path)
 }
+
+func TestLogoutInvalidatesSessionAcrossAllEndpoints(t *testing.T) {
+	iss := oidctestsupport.New(t)
+	h, store, ctx := newAuthHandler(t, iss)
+	tapi := registerAuth(t, h)
+
+	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
+	require.NoError(t, err)
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, time.Now().UTC().Add(time.Hour))
+
+	// Session works before logout.
+	require.Equal(t, http.StatusOK, tapi.Get("/api/users/me", "Cookie: benchdb_session="+session).Code)
+
+	// Logout records server-side revocation watermark.
+	logout := tapi.Post("/api/auth/logout", "", "Cookie: benchdb_session="+session)
+	require.Equal(t, http.StatusNoContent, logout.Code)
+
+	// Replaying the logged-out cookie fails everywhere, including cli-start.
+	assert.Equal(t, http.StatusUnauthorized, tapi.Get("/api/users/me", "Cookie: benchdb_session="+session).Code)
+	capResp := tapi.Get("/api/auth/capabilities", "Cookie: benchdb_session="+session)
+	require.Equal(t, http.StatusOK, capResp.Code)
+	assert.JSONEq(t, `{"signed_in":false,"auth_disabled":false,"can_write_results":false}`, capResp.Body.String())
+
+	cliStart := tapi.Get("/api/auth/cli-start?redirect_uri=http://127.0.0.1:5000/callback&state=s",
+		"Cookie: benchdb_session="+session)
+	require.Equal(t, http.StatusFound, cliStart.Code)
+	assert.Contains(t, cliStart.Header().Get("Location"), iss.URL(), "logged-out cookie must not issue a loopback code")
+
+	// Signing in again through OIDC mints a fresh valid session.
+	pending := api.SignPendingForTest(testSessionSecret, "st-2", "nc-2", "vf-2")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc-2", "sub": "sub-dev", "email": "dev@example.com", "name": "Dev"})
+	cb := tapi.Get("/api/auth/callback?state=st-2&code=xyz", "Cookie: benchdb_pending="+pending)
+	require.Equal(t, http.StatusFound, cb.Code, cb.Body.String())
+	var freshCookie string
+	for _, c := range cb.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			freshCookie = c.Value
+		}
+	}
+	require.NotEmpty(t, freshCookie)
+	assert.Equal(t, http.StatusOK, tapi.Get("/api/users/me", "Cookie: benchdb_session="+freshCookie).Code)
+}
+
+func TestOIDCBindsIssuerAndSubjectAndRejectsReassignedEmail(t *testing.T) {
+	iss := oidctestsupport.New(t)
+	h, store, ctx := newAuthHandler(t, iss)
+	tapi := registerAuth(t, h)
+
+	// First holder of alice@example.com signs in with sub-alice-1.
+	pending1 := api.SignPendingForTest(testSessionSecret, "st-1", "nc-1", "vf-1")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc-1", "sub": "sub-alice-1", "email": "alice@example.com", "name": "Alice One"})
+	cb1 := tapi.Get("/api/auth/callback?state=st-1&code=c1", "Cookie: benchdb_pending="+pending1)
+	require.Equal(t, http.StatusFound, cb1.Code, cb1.Body.String())
+
+	firstUser, err := store.GetUserByEmail(ctx, "alice@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, firstUser.OIDCIssuer)
+	require.NotNil(t, firstUser.OIDCSubject)
+	assert.Equal(t, iss.URL(), *firstUser.OIDCIssuer)
+	assert.Equal(t, "sub-alice-1", *firstUser.OIDCSubject)
+
+	// Same subject signing in again succeeds and keeps the same account.
+	pending2 := api.SignPendingForTest(testSessionSecret, "st-2", "nc-2", "vf-2")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc-2", "sub": "sub-alice-1", "email": "alice@example.com", "name": "Alice One"})
+	cb2 := tapi.Get("/api/auth/callback?state=st-2&code=c2", "Cookie: benchdb_pending="+pending2)
+	require.Equal(t, http.StatusFound, cb2.Code, cb2.Body.String())
+
+	// A different subject presenting the reassigned email is refused instead of
+	// taking over Alice One's account.
+	pending3 := api.SignPendingForTest(testSessionSecret, "st-3", "nc-3", "vf-3")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc-3", "sub": "sub-alice-2", "email": "alice@example.com", "name": "Alice Two"})
+	cb3 := tapi.Get("/api/auth/callback?state=st-3&code=c3", "Cookie: benchdb_pending="+pending3)
+	assert.Equal(t, http.StatusForbidden, cb3.Code, cb3.Body.String())
+
+	// Disabling Alice One purges pending CLI login codes, blocks exchange of
+	// any raced code, and blocks new OIDC logins.
+	code := h.IssueCLICodeForTest(firstUser.ID)
+	_, _, err = store.DisableUserByEmail(ctx, "alice@example.com", time.Now().UTC())
+	require.NoError(t, err)
+
+	ex := tapi.Post("/api/auth/cli-exchange", map[string]any{"code": code, "name": "laptop"})
+	assert.Equal(t, http.StatusBadRequest, ex.Code, "pending code is deleted when user is disabled")
+
+	racedCode := h.IssueCLICodeForTest(firstUser.ID)
+	ex = tapi.Post("/api/auth/cli-exchange", map[string]any{"code": racedCode, "name": "laptop"})
+	assert.Equal(t, http.StatusForbidden, ex.Code, "disabled user cannot redeem even a raced code")
+
+	pending4 := api.SignPendingForTest(testSessionSecret, "st-4", "nc-4", "vf-4")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc-4", "sub": "sub-alice-1", "email": "alice@example.com", "name": "Alice One"})
+	cb4 := tapi.Get("/api/auth/callback?state=st-4&code=c4", "Cookie: benchdb_pending="+pending4)
+	assert.Equal(t, http.StatusForbidden, cb4.Code)
+}

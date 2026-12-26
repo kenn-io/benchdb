@@ -19,8 +19,10 @@ Clients send API tokens and the static operator token as
 `Authorization: Bearer <token>`. The server checks the static operator token
 first, then API tokens, then the session cookie.
 
-An API token stops working when it is revoked. If the token lookup fails
-because of a database error, the server rejects the request.
+An API token stops working when it is revoked or its user account is disabled.
+Logging out invalidates existing browser sessions for that user on the server,
+not just in the browser cookie. If a token or user lookup fails because of a
+database error, the server rejects the request.
 
 ## What each endpoint requires
 
@@ -42,8 +44,10 @@ user is attached to the request. Use it only for local development.
 ## People
 
 People sign in through OIDC. In the browser, sign-in sets a session cookie
-that lasts 30 days. The OIDC provider must report a verified email address.
-BenchDB creates the user record from that email on first sign-in.
+that lasts 30 days. The OIDC provider must report a verified email address and
+a stable subject (`sub`). BenchDB binds each OIDC user record to its `(issuer,
+sub)` pair so a reassigned email address cannot take over a previous holder's
+account, tokens, or alert rules.
 
 To get an API token for the CLI, run:
 
@@ -117,3 +121,13 @@ benchdb auth token revoke <token-id> --server "$BENCHDB_SERVER_URL"
 The API returns a token's plaintext only in the response that creates it.
 After that, tokens appear by prefix only. Result submission and CI reports
 never print the token.
+
+To end a person's access immediately — revoking all of their API tokens,
+invalidating existing sessions, and blocking future sign-ins — run:
+
+```bash
+BENCHDB_DB_URL="$BENCHDB_DB_URL" benchdb admin users disable --email former@example.com
+```
+
+Use `benchdb admin users enable --email former@example.com` to re-enable the
+account later; previously revoked tokens and sessions stay revoked.

@@ -28,10 +28,17 @@ const lastUsedStaleness = 5 * time.Minute
 // background context because the request that triggered it does not wait.
 const touchTimeout = 5 * time.Second
 
+// UserLookup reads the user row to enforce account disablement and server-side
+// session revocation.
+type UserLookup interface {
+	GetUserByID(ctx context.Context, id string) (storage.User, error)
+}
+
 // TokenStore is the slice of the data layer the authenticator needs for
-// database tokens; *db.Store satisfies it. A nil TokenStore disables db-token
-// auth (static token only).
+// database tokens and session revocation; *db.Store satisfies it. A nil
+// TokenStore disables db-token auth (static token only).
 type TokenStore interface {
+	UserLookup
 	GetAPITokenByHash(ctx context.Context, tokenHash string) (storage.APIToken, error)
 	TouchAPITokenLastUsed(ctx context.Context, id string, lastUsed time.Time) error
 }
@@ -68,8 +75,8 @@ func (a *Authenticator) ResolvePrincipal(ctx context.Context, authHeader, sessio
 	if uid, ok := a.resolveBearer(ctx, authHeader); ok {
 		return Principal{UserID: uid}, nil
 	}
-	if uid, ok := a.resolveSession(sessionCookie); ok {
-		return Principal{UserID: uid}, nil
+	if user, ok := a.resolveSession(ctx, sessionCookie); ok {
+		return Principal{UserID: user.ID}, nil
 	}
 	return Principal{}, ErrUnauthorized
 }
@@ -102,23 +109,52 @@ func (a *Authenticator) resolveBearer(ctx context.Context, authHeader string) (s
 	return a.resolveDBToken(ctx, presented)
 }
 
-// resolveSession accepts a valid, unexpired session cookie and returns its
-// user id. A nil signer or empty/invalid value is a miss.
-func (a *Authenticator) resolveSession(sessionCookie string) (string, bool) {
-	if a.sessions == nil || sessionCookie == "" {
-		return "", false
+// ResolveSessionUser verifies a signed session cookie and, when users is
+// non-nil, confirms the account still exists, is not disabled, and has not
+// invalidated sessions at or after the cookie's issue time. All session
+// verification sites share this check so logout and account disablement apply
+// consistently across writes, /api/users/me, capabilities, and CLI login.
+func ResolveSessionUser(ctx context.Context, sessions *SessionSigner, users UserLookup, sessionCookie string) (storage.User, bool) {
+	if sessions == nil || sessionCookie == "" {
+		return storage.User{}, false
 	}
-	uid, err := a.sessions.Verify(sessionCookie, time.Now().UTC())
+	claims, err := sessions.VerifyClaims(sessionCookie, time.Now().UTC())
 	if err != nil {
-		return "", false
+		return storage.User{}, false
 	}
-	return uid, true
+	if users == nil {
+		return storage.User{ID: claims.UserID}, true
+	}
+	user, err := users.GetUserByID(ctx, claims.UserID)
+	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			slog.Warn("auth: session user lookup failed; failing closed", "error", err)
+		}
+		return storage.User{}, false
+	}
+	if user.DisabledAt != nil {
+		return storage.User{}, false
+	}
+	if user.SessionsValidAfter != nil && !claims.IssuedAt.After(*user.SessionsValidAfter) {
+		return storage.User{}, false
+	}
+	return user, true
+}
+
+// resolveSession accepts a valid, unexpired, unrevoked session cookie and
+// returns its user.
+func (a *Authenticator) resolveSession(ctx context.Context, sessionCookie string) (storage.User, bool) {
+	var users UserLookup
+	if a.tokens != nil {
+		users = a.tokens
+	}
+	return ResolveSessionUser(ctx, a.sessions, users, sessionCookie)
 }
 
 // resolveDBToken verifies a presented token against the api_token table:
 // lookup by hash (the unique index), constant-time hash comparison as
-// defense-in-depth, revocation check, then a throttled fire-and-forget
-// last_used_at stamp. On success it returns the token's user id.
+// defense-in-depth, revocation check, account-enabled check, then a throttled
+// fire-and-forget last_used_at stamp. On success it returns the token's user id.
 func (a *Authenticator) resolveDBToken(ctx context.Context, presented string) (string, bool) {
 	hash := HashToken(presented)
 	row, err := a.tokens.GetAPITokenByHash(ctx, hash)
@@ -133,6 +169,16 @@ func (a *Authenticator) resolveDBToken(ctx context.Context, presented string) (s
 		return "", false
 	}
 	if row.RevokedAt != nil {
+		return "", false
+	}
+	user, err := a.tokens.GetUserByID(ctx, row.UserID)
+	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			slog.Warn("auth: token user lookup failed; failing closed", "error", err)
+		}
+		return "", false
+	}
+	if user.DisabledAt != nil {
 		return "", false
 	}
 	if shouldTouchLastUsed(row.LastUsedAt, time.Now().UTC()) {
