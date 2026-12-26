@@ -52,18 +52,19 @@ type Step struct {
 // Constant levels also fit a smooth drift, in stairs. A step therefore counts only
 // if most of its change happens between the results next to it.
 //
-// Relative steps need positive values, so a series with any other value has none.
+// Relative steps need positive values. Any other value says nothing about a level,
+// so Steps skips it like a result that is missing.
 func Steps(values []float64) []Step {
-	n := len(values)
+	logs := make([]float64, 0, len(values))
+	indexes := make([]int, 0, len(values)) // where each of logs is in values
+	for i, v := range values {
+		if v > 0 && !math.IsInf(v, 0) {
+			logs, indexes = append(logs, math.Log(v)), append(indexes, i)
+		}
+	}
+	n := len(logs)
 	if n < 2*MinStepLength {
 		return nil
-	}
-	logs := make([]float64, n)
-	for i, v := range values {
-		if !(v > 0) || math.IsInf(v, 0) {
-			return nil
-		}
-		logs[i] = math.Log(v)
 	}
 	changes := make([]float64, n-1)
 	for i := range changes {
@@ -81,7 +82,7 @@ func Steps(values []float64) []Step {
 			continue
 		}
 		steps = append(steps, Step{
-			Previous: older.end - 1, Index: newer.start, Before: math.Exp(before), After: math.Exp(after),
+			Previous: indexes[older.end-1], Index: indexes[newer.start], Before: math.Exp(before), After: math.Exp(after),
 		})
 	}
 	return steps

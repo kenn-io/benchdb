@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/benchdb/internal/api"
+	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/service"
 )
 
@@ -147,16 +149,15 @@ func TestTrendsReadsOnlyTheRequestedCommits(t *testing.T) {
 	assert.Empty(t, mixed.Series, "values in two units do not compare")
 }
 
-func TestTrendsFindsSeriesBehindManyNewerCommits(t *testing.T) {
-	tapi, _, _ := seedAPI(t)
-	// Browsing lists the series of the newest 512 commits.
-	const newer = 513
-	seedResult(t, tapi, seedOpts{name: "retired", sha: "commit0", ts: day(0), data: []float64{1}})
-	for i := range newer {
-		seedResult(t, tapi, seedOpts{name: "current", sha: "commit" + strconv.Itoa(i+1), ts: day(0).Add(time.Duration(i+1) * time.Hour), data: []float64{1}})
+func TestTrendsFindsSeriesBehindTheCommitsThatBrowsingReads(t *testing.T) {
+	tapi, pool, _ := seedAPI(t)
+	for i, name := range []string{"retired", "current", "current", "current"} {
+		seedResult(t, tapi, seedOpts{name: name, sha: shaN(i), ts: day(i), data: []float64{1}})
 	}
-	got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"*"}, "commits": {"1000"}})
-	assert.Len(t, got.Commits, newer+1)
+	_, browsesTwoCommits := humatest.New(t)
+	api.NewReadHandler(service.NewReader(db.NewStore(pool).WithBrowseCommitLimit(2))).Register(browsesTwoCommits)
+	got := getTrends(t, browsesTwoCommits, url.Values{"hardware": {"m1"}, "name": {"*"}})
+	assert.Len(t, got.Commits, 4)
 	require.Len(t, got.Series, 2)
 	assert.Equal(t, "retired", got.Series[1].Name)
 }

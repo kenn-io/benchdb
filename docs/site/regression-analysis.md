@@ -131,7 +131,8 @@ result at the old level, and no later than `commit`, the first result at the new
 one. If commits between them were not measured, any of them can be the cause.
 
 Each commit counts once. If it has several results, the middle one by value
-counts, or the better of the two in the middle. Steps are computed from the
+counts, or the better of the two in the middle. The search skips zeros and
+negative values like commits without a result, because a step is relative. Steps are computed from the
 commits in the response, so a different range can move a step near its edge.
 
 Series of the same benchmark with different contexts or hardware stay apart, and

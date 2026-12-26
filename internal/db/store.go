@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -24,6 +25,7 @@ import (
 type Store struct {
 	q                  *Queries
 	recentRunBatchSize int32
+	browseCommitLimit  int32
 }
 
 const (
@@ -1069,6 +1071,14 @@ func (s *Store) RecentRunBatchSize() int32 {
 	return RecentRunCandidateBatchSize
 }
 
+// WithBrowseCommitLimit returns a copy of s that browses series in the newest
+// limit commits with results. Zero keeps the default for the page.
+func (s *Store) WithBrowseCommitLimit(limit int32) *Store {
+	out := *s
+	out.browseCommitLimit = limit
+	return &out
+}
+
 // recentRunIDs stops after finding the requested page of distinct runs. Only
 // one set of seen IDs survives between batches, so deep pages use linear space.
 func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams, batchSize int32) ([]string, error) {
@@ -1198,7 +1208,7 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		ActiveUntil:       p.ActiveUntil,
 		CursorTs:          p.CursorTs,
 		Repository:        p.Repository,
-		SearchCommitLimit: seriesBrowseRecentCommitLimit(p),
+		SearchCommitLimit: cmp.Or(s.browseCommitLimit, seriesBrowseRecentCommitLimit(p)),
 		Hardware:          p.Hardware,
 		CursorFp:          p.CursorFp,
 		PageSize:          p.PageSize,

@@ -60,7 +60,7 @@ func TestStepsIgnoresWhatDoesNotLast(t *testing.T) {
 		"a change below the threshold": slices.Concat(wobble(1, 20), wobble(1.02, 20)),
 		"a change within the noise":    fast,
 		"too few results":              {1, 1, 1, 2, 2, 2, 2},
-		"a value that is not positive": slices.Concat(wobble(1, 20), []float64{0}, wobble(2, 20)),
+		"a fall to zero":               slices.Concat(wobble(1, 20), make([]float64, 20)),
 		"no results":                   nil,
 	} {
 		assert.Empty(t, Steps(values), name)
@@ -81,6 +81,16 @@ func TestStepsSpansResultsBetweenTwoLevels(t *testing.T) {
 	assert.InEpsilon(t, 1.5, steps[0].After, 0.005)
 
 	assert.Empty(t, Steps(slices.Concat(wobble(1, 20), wobble(1.5, 3), wobble(1, 20))), "back at the old level")
+}
+
+func TestStepsSkipsValuesThatAreNotPositive(t *testing.T) {
+	t.Parallel()
+	steps := Steps(slices.Concat([]float64{0}, wobble(100, 10), []float64{0, -1}, wobble(200, 10), []float64{0}))
+	require.Len(t, steps, 1)
+	assert.Equal(t, 10, steps[0].Previous)
+	assert.Equal(t, 13, steps[0].Index)
+	assert.InEpsilon(t, 100, steps[0].Before, 0.005)
+	assert.InEpsilon(t, 200, steps[0].After, 0.005)
 }
 
 func TestStepsFindsAnAbruptChangeWithinADrift(t *testing.T) {
