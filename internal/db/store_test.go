@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -611,6 +612,37 @@ func TestUpdateUnknownCommit(t *testing.T) {
 	assert.True(t, got.Timestamp.Equal(ts))
 	require.NotNil(t, got.ForkPointSha)
 	assert.Equal(t, forkPointSha, *got.ForkPointSha)
+}
+
+// TestCreateAPITokenWaitsForDisableInProgress pins that a token cannot slip in
+// while its account is being disabled, where the disable would not revoke it.
+func TestCreateAPITokenWaitsForDisableInProgress(t *testing.T) {
+	store, pool, ctx := newTestStore(t)
+	userID, err := store.GetOrCreateUserByEmail(ctx, "former@example.com", "Former", "!")
+	require.NoError(t, err)
+	params := storage.InsertAPITokenParams{
+		UserID: userID, Name: "ci", TokenHash: "deadbeef", TokenPrefix: "cb_dead1", CreatedAt: time.Now().UTC(),
+	}
+
+	disabling, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = disabling.Rollback(ctx) }()
+	_, _, err = db.NewStore(disabling).DisableUserByEmail(ctx, "former@example.com", time.Now().UTC())
+	require.NoError(t, err)
+
+	creating, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = creating.Rollback(ctx) }()
+	_, err = creating.Exec(ctx, "SET LOCAL lock_timeout = '1ms'")
+	require.NoError(t, err)
+	_, err = db.NewStore(creating).CreateAPIToken(ctx, params)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "55P03", pgErr.Code, "creation waits for the account lock")
+
+	require.NoError(t, disabling.Commit(ctx))
+	_, err = store.CreateAPIToken(ctx, params)
+	assert.ErrorIs(t, err, storage.ErrUserDisabled)
 }
 
 // TestAPITokenRoundTrip mints a token row and reads it back by hash, asserting

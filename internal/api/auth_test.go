@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/benchdb/internal/db"
 	"go.kenn.io/benchdb/internal/dbtest"
 	"go.kenn.io/benchdb/internal/oidcauth/oidctestsupport"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 const testSessionSecret = "test-session-secret"
@@ -148,7 +150,7 @@ func TestUsersMeReturnsSessionIdentity(t *testing.T) {
 
 	uid, err := store.GetOrCreateUserByEmail(ctx, "me@example.com", "Me", "!")
 	require.NoError(t, err)
-	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, time.Now().UTC().Add(time.Hour))
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, 0, time.Now().UTC().Add(time.Hour))
 
 	resp := tapi.Get("/api/users/me", "Cookie: benchdb_session="+session)
 	require.Equal(t, http.StatusOK, resp.Code)
@@ -169,7 +171,7 @@ func TestAuthCapabilitiesReportResultWriteAvailability(t *testing.T) {
 
 	uid, err := store.GetOrCreateUserByEmail(ctx, "cap@example.com", "Cap", "!")
 	require.NoError(t, err)
-	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, time.Now().UTC().Add(time.Hour))
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, 0, time.Now().UTC().Add(time.Hour))
 	resp = tapi.Get("/api/auth/capabilities", "Cookie: benchdb_session="+session)
 	require.Equal(t, http.StatusOK, resp.Code)
 	assert.JSONEq(t, `{"signed_in":true,"auth_disabled":false,"can_write_results":true}`, resp.Body.String())
@@ -192,7 +194,7 @@ func TestCLIStartWithSessionIssuesCode(t *testing.T) {
 
 	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
 	require.NoError(t, err)
-	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, time.Now().UTC().Add(time.Hour))
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, 0, time.Now().UTC().Add(time.Hour))
 
 	resp := tapi.Get("/api/auth/cli-start?redirect_uri=http://127.0.0.1:5000/callback&state=cli-state",
 		"Cookie: benchdb_session="+session)
@@ -368,12 +370,12 @@ func TestLogoutInvalidatesSessionAcrossAllEndpoints(t *testing.T) {
 
 	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
 	require.NoError(t, err)
-	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, time.Now().UTC().Add(time.Hour))
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, 0, time.Now().UTC().Add(time.Hour))
 
 	// Session works before logout.
 	require.Equal(t, http.StatusOK, tapi.Get("/api/users/me", "Cookie: benchdb_session="+session).Code)
 
-	// Logout records server-side revocation watermark.
+	// Logout ends the session on the server.
 	logout := tapi.Post("/api/auth/logout", "", "Cookie: benchdb_session="+session)
 	require.Equal(t, http.StatusNoContent, logout.Code)
 
@@ -451,4 +453,76 @@ func TestOIDCBindsIssuerAndSubjectAndRejectsReassignedEmail(t *testing.T) {
 	iss.SetNextIDToken(map[string]any{"nonce": "nc-4", "sub": "sub-alice-1", "email": "alice@example.com", "name": "Alice One"})
 	cb4 := tapi.Get("/api/auth/callback?state=st-4&code=c4", "Cookie: benchdb_pending="+pending4)
 	assert.Equal(t, http.StatusForbidden, cb4.Code)
+}
+
+// hookedUserStore lets a test fail the account lookup or act right after a
+// login has been matched to its account.
+type hookedUserStore struct {
+	*db.Store
+	lookupErr     error
+	afterResolved func()
+}
+
+func (s hookedUserStore) GetUserByID(ctx context.Context, id string) (storage.User, error) {
+	if s.lookupErr != nil {
+		return storage.User{}, s.lookupErr
+	}
+	return s.Store.GetUserByID(ctx, id)
+}
+
+func (s hookedUserStore) ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error) {
+	user, err := s.Store.ResolveOIDCUser(ctx, issuer, subject, email, name, password)
+	if s.afterResolved != nil {
+		s.afterResolved()
+	}
+	return user, err
+}
+
+func newHookedAuthHandler(t *testing.T, iss *oidctestsupport.Issuer, users hookedUserStore) *api.AuthHandler {
+	return api.NewAuthHandler(
+		iss.Client(t), users,
+		auth.NewSessionSigner(testSessionSecret), auth.NewSigner(testSessionSecret),
+		false, "https://benchdb.example", api.NewDBCodeStore(users.Store), false,
+	)
+}
+
+func TestLogoutReportsWhenSessionCouldNotBeEnded(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
+	require.NoError(t, err)
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, 0, time.Now().UTC().Add(time.Hour))
+	tapi := registerAuth(t, newHookedAuthHandler(t, oidctestsupport.New(t), hookedUserStore{Store: store, lookupErr: errors.New("connection refused")}))
+
+	resp := tapi.Post("/api/auth/logout", "", "Cookie: benchdb_session="+session)
+	assert.Equal(t, http.StatusInternalServerError, resp.Code)
+	assert.Empty(t, resp.Header().Values("Set-Cookie"), "the browser keeps the cookie, so logout can be tried again")
+
+	// A cookie that no longer signs anyone in is simply dropped.
+	resp = tapi.Post("/api/auth/logout", "", "Cookie: benchdb_session=garbage")
+	assert.Equal(t, http.StatusNoContent, resp.Code)
+	assert.Contains(t, resp.Header().Get("Set-Cookie"), "Max-Age=0")
+}
+
+func TestDisablingDuringLoginEndsThatSession(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	iss := oidctestsupport.New(t)
+	tapi := registerAuth(t, newHookedAuthHandler(t, iss, hookedUserStore{Store: store, afterResolved: func() {
+		// The operator's clock may be behind the server's.
+		_, _, err := store.DisableUserByEmail(ctx, "dev@example.com", time.Now().UTC().Add(-time.Hour))
+		require.NoError(t, err)
+		_, err = store.EnableUserByEmail(ctx, "dev@example.com")
+		require.NoError(t, err)
+	}}))
+
+	pending := api.SignPendingForTest(testSessionSecret, "st", "nc", "vf")
+	iss.SetNextIDToken(map[string]any{"nonce": "nc", "sub": "sub-dev", "email": "dev@example.com", "name": "Dev"})
+	cb := tapi.Get("/api/auth/callback?state=st&code=c", "Cookie: benchdb_pending="+pending)
+	require.Equal(t, http.StatusFound, cb.Code, cb.Body.String())
+	cookies := cb.Result().Cookies()
+	require.Equal(t, auth.SessionCookieName, cookies[0].Name)
+
+	me := tapi.Get("/api/users/me", "Cookie: benchdb_session="+cookies[0].Value)
+	assert.Equal(t, http.StatusUnauthorized, me.Code, "re-enabling the account must not revive the session")
 }

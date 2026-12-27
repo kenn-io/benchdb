@@ -17,7 +17,7 @@ WHERE email = $1
   AND oidc_issuer IS NULL
   AND oidc_subject IS NULL
   AND disabled_at IS NULL
-RETURNING id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 `
 
 type ClaimUnboundUserForOIDCParams struct {
@@ -28,13 +28,13 @@ type ClaimUnboundUserForOIDCParams struct {
 }
 
 type ClaimUnboundUserForOIDCRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) ClaimUnboundUserForOIDC(ctx context.Context, arg ClaimUnboundUserForOIDCParams) (ClaimUnboundUserForOIDCRow, error) {
@@ -50,7 +50,7 @@ func (q *Queries) ClaimUnboundUserForOIDC(ctx context.Context, arg ClaimUnboundU
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -60,9 +60,9 @@ func (q *Queries) ClaimUnboundUserForOIDC(ctx context.Context, arg ClaimUnboundU
 const disableUser = `-- name: DisableUser :one
 UPDATE "user"
 SET disabled_at = COALESCE(disabled_at, $1::timestamp),
-    sessions_valid_after = GREATEST(COALESCE(sessions_valid_after, $1::timestamp), $1::timestamp)
+    session_version = session_version + 1
 WHERE id = $2
-RETURNING id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 `
 
 type DisableUserParams struct {
@@ -71,13 +71,13 @@ type DisableUserParams struct {
 }
 
 type DisableUserRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) DisableUser(ctx context.Context, arg DisableUserParams) (DisableUserRow, error) {
@@ -88,7 +88,7 @@ func (q *Queries) DisableUser(ctx context.Context, arg DisableUserParams) (Disab
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -99,17 +99,17 @@ const enableUser = `-- name: EnableUser :one
 UPDATE "user"
 SET disabled_at = NULL
 WHERE id = $1
-RETURNING id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 `
 
 type EnableUserRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) EnableUser(ctx context.Context, id string) (EnableUserRow, error) {
@@ -120,7 +120,7 @@ func (q *Queries) EnableUser(ctx context.Context, id string) (EnableUserRow, err
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -139,19 +139,19 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (string, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
 WHERE id = $1
 `
 
 type GetUserByIDRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) GetUserByID(ctx context.Context, id string) (GetUserByIDRow, error) {
@@ -162,7 +162,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id string) (GetUserByIDRow, e
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -170,7 +170,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id string) (GetUserByIDRow, e
 }
 
 const getUserByOIDCIdentity = `-- name: GetUserByOIDCIdentity :one
-SELECT id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
 WHERE oidc_issuer = $1 AND oidc_subject = $2
 `
@@ -181,13 +181,13 @@ type GetUserByOIDCIdentityParams struct {
 }
 
 type GetUserByOIDCIdentityRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCIdentityParams) (GetUserByOIDCIdentityRow, error) {
@@ -198,7 +198,7 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -206,19 +206,19 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 }
 
 const getUserRowByEmail = `-- name: GetUserRowByEmail :one
-SELECT id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
 WHERE email = $1
 `
 
 type GetUserRowByEmailRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) GetUserRowByEmail(ctx context.Context, email string) (GetUserRowByEmailRow, error) {
@@ -229,7 +229,7 @@ func (q *Queries) GetUserRowByEmail(ctx context.Context, email string) (GetUserR
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -240,7 +240,7 @@ const insertOIDCUser = `-- name: InsertOIDCUser :one
 INSERT INTO "user" (id, email, name, password, oidc_issuer, oidc_subject)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT DO NOTHING
-RETURNING id, email, name, disabled_at, sessions_valid_after, oidc_issuer, oidc_subject
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 `
 
 type InsertOIDCUserParams struct {
@@ -253,13 +253,13 @@ type InsertOIDCUserParams struct {
 }
 
 type InsertOIDCUserRow struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OidcIssuer         *string
-	OidcSubject        *string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) InsertOIDCUser(ctx context.Context, arg InsertOIDCUserParams) (InsertOIDCUserRow, error) {
@@ -277,7 +277,7 @@ func (q *Queries) InsertOIDCUser(ctx context.Context, arg InsertOIDCUserParams) 
 		&i.Email,
 		&i.Name,
 		&i.DisabledAt,
-		&i.SessionsValidAfter,
+		&i.SessionVersion,
 		&i.OidcIssuer,
 		&i.OidcSubject,
 	)
@@ -310,18 +310,13 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (string,
 	return id, err
 }
 
-const updateUserSessionsValidAfter = `-- name: UpdateUserSessionsValidAfter :exec
+const revokeUserSessions = `-- name: RevokeUserSessions :exec
 UPDATE "user"
-SET sessions_valid_after = GREATEST(COALESCE(sessions_valid_after, $1::timestamp), $1::timestamp)
-WHERE id = $2
+SET session_version = session_version + 1
+WHERE id = $1
 `
 
-type UpdateUserSessionsValidAfterParams struct {
-	ValidAfter time.Time
-	ID         string
-}
-
-func (q *Queries) UpdateUserSessionsValidAfter(ctx context.Context, arg UpdateUserSessionsValidAfterParams) error {
-	_, err := q.db.Exec(ctx, updateUserSessionsValidAfter, arg.ValidAfter, arg.ID)
+func (q *Queries) RevokeUserSessions(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, revokeUserSessions, id)
 	return err
 }

@@ -207,9 +207,6 @@ func runAdminTokenCreateReal(
 	if err != nil {
 		return adminTokenCreateOutput{}, fmt.Errorf("read user: %w", err)
 	}
-	if user.DisabledAt != nil {
-		return adminTokenCreateOutput{}, fmt.Errorf("user %q is disabled; re-enable the account before minting a token", user.Email)
-	}
 	tok, err := auth.GenerateToken()
 	if err != nil {
 		return adminTokenCreateOutput{}, err
@@ -222,6 +219,9 @@ func runAdminTokenCreateReal(
 		TokenPrefix: tok.Prefix,
 		CreatedAt:   now,
 	})
+	if errors.Is(err, storage.ErrUserDisabled) {
+		return adminTokenCreateOutput{}, fmt.Errorf("user %q is disabled; re-enable the account before minting a token", user.Email)
+	}
 	if err != nil {
 		return adminTokenCreateOutput{}, fmt.Errorf("create token: %w", err)
 	}

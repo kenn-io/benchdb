@@ -137,7 +137,7 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error
 	if err != nil {
 		return storage.User{}, err
 	}
-	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
 // GetUserByEmail returns the user with the given email, or storage.ErrNotFound.
@@ -149,7 +149,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (storage.User,
 	if err != nil {
 		return storage.User{}, err
 	}
-	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
 // ResolveOIDCUser finds or creates the account bound to (issuer, subject).
@@ -166,7 +166,7 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, nam
 	if row, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
 		OidcIssuer: &iss, OidcSubject: &sub,
 	}); err == nil {
-		user := userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject)
+		user := userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
 		if user.DisabledAt != nil {
 			return storage.User{}, storage.ErrUserDisabled
 		}
@@ -178,7 +178,7 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, nam
 	if row, err := s.q.ClaimUnboundUserForOIDC(ctx, ClaimUnboundUserForOIDCParams{
 		Email: email, OidcIssuer: &iss, OidcSubject: &sub, Name: name,
 	}); err == nil {
-		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return storage.User{}, err
 	}
@@ -191,7 +191,7 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, nam
 		ID: id, Email: email, Name: name, Password: password, OidcIssuer: &iss, OidcSubject: &sub,
 	})
 	if err == nil {
-		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return storage.User{}, err
@@ -202,7 +202,7 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, nam
 	if existing, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
 		OidcIssuer: &iss, OidcSubject: &sub,
 	}); err == nil {
-		user := userFromRow(existing.ID, existing.Email, existing.Name, existing.DisabledAt, existing.SessionsValidAfter, existing.OidcIssuer, existing.OidcSubject)
+		user := userFromRow(existing.ID, existing.Email, existing.Name, existing.DisabledAt, existing.SessionVersion, existing.OidcIssuer, existing.OidcSubject)
 		if user.DisabledAt != nil {
 			return storage.User{}, storage.ErrUserDisabled
 		}
@@ -213,18 +213,14 @@ func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, nam
 	return storage.User{}, storage.ErrEmailConflict
 }
 
-// InvalidateUserSessions advances a user's sessions_valid_after watermark so
-// sessions issued at or before validAfter are rejected.
-func (s *Store) InvalidateUserSessions(ctx context.Context, userID string, validAfter time.Time) error {
-	return s.q.UpdateUserSessionsValidAfter(ctx, UpdateUserSessionsValidAfterParams{
-		ID:         userID,
-		ValidAfter: validAfter.UTC().Truncate(time.Microsecond),
-	})
+// RevokeUserSessions ends every session the user has, on all devices.
+func (s *Store) RevokeUserSessions(ctx context.Context, userID string) error {
+	return s.q.RevokeUserSessions(ctx, userID)
 }
 
-// DisableUserByEmail disables the user with the given email, advances
-// sessions_valid_after, revokes all active API tokens, and clears unredeemed
-// CLI login codes in one transaction.
+// DisableUserByEmail disables the user with the given email, ends their
+// sessions, revokes all active API tokens, and clears unredeemed CLI login
+// codes in one transaction.
 func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.Time) (storage.User, int64, error) {
 	nowUTC := now.UTC().Truncate(time.Microsecond)
 	var user storage.User
@@ -251,7 +247,7 @@ func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.T
 		if err := q.DeleteUserCLILoginCodes(ctx, existing.ID); err != nil {
 			return err
 		}
-		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject)
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
 		return nil
 	})
 	if err != nil {
@@ -274,18 +270,18 @@ func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.Us
 	if err != nil {
 		return storage.User{}, err
 	}
-	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionsValidAfter, row.OidcIssuer, row.OidcSubject), nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
-func userFromRow(id, email, name string, disabledAt, sessionsValidAfter *time.Time, issuer, subject *string) storage.User {
+func userFromRow(id, email, name string, disabledAt *time.Time, sessionVersion int64, issuer, subject *string) storage.User {
 	return storage.User{
-		ID:                 id,
-		Email:              email,
-		Name:               name,
-		DisabledAt:         utcTimePtr(disabledAt),
-		SessionsValidAfter: utcTimePtr(sessionsValidAfter),
-		OIDCIssuer:         issuer,
-		OIDCSubject:        subject,
+		ID:             id,
+		Email:          email,
+		Name:           name,
+		DisabledAt:     utcTimePtr(disabledAt),
+		SessionVersion: sessionVersion,
+		OIDCIssuer:     issuer,
+		OIDCSubject:    subject,
 	}
 }
 
@@ -1551,16 +1547,21 @@ func seriesBrowseRecentCommitLimit(p storage.SeriesListParams) int32 {
 }
 
 // CreateAPIToken mints an api_token row with a generated id and returns the
-// id. last_used_at and revoked_at start NULL.
+// id. last_used_at and revoked_at start NULL. A disabled account gets
+// storage.ErrUserDisabled.
 func (s *Store) CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error) {
 	id, err := genID()
 	if err != nil {
 		return "", err
 	}
-	return s.q.InsertAPIToken(ctx, InsertAPITokenParams{
+	id, err = s.q.InsertAPIToken(ctx, InsertAPITokenParams{
 		ID: id, UserID: p.UserID, Name: p.Name,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: p.CreatedAt,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", storage.ErrUserDisabled
+	}
+	return id, err
 }
 
 // GetAPITokenByHash returns the token row with the given hash, or

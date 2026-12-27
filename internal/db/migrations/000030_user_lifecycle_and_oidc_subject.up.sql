@@ -1,6 +1,6 @@
 ALTER TABLE public."user"
     ADD COLUMN disabled_at timestamp without time zone,
-    ADD COLUMN sessions_valid_after timestamp without time zone,
+    ADD COLUMN session_version bigint DEFAULT 0 NOT NULL,
     ADD COLUMN oidc_issuer text,
     ADD COLUMN oidc_subject text;
 

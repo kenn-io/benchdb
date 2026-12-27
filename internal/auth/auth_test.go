@@ -43,10 +43,10 @@ func TestAuthenticateSessionCookie(t *testing.T) {
 	a := auth.New("", false, nil, sessions)
 	ctx := t.Context()
 
-	valid := sessions.Sign("user-1", time.Now().UTC().Add(time.Hour))
+	valid := sessions.Sign("user-1", 0, time.Now().UTC().Add(time.Hour))
 	require.NoError(t, a.Authenticate(ctx, "", valid), "valid session authorizes")
 
-	expired := sessions.Sign("user-1", time.Now().UTC().Add(-time.Hour))
+	expired := sessions.Sign("user-1", 0, time.Now().UTC().Add(-time.Hour))
 	require.ErrorIs(t, a.Authenticate(ctx, "", expired), auth.ErrUnauthorized, "expired session rejected")
 
 	require.ErrorIs(t, a.Authenticate(ctx, "", "garbage"), auth.ErrUnauthorized, "malformed session rejected")
@@ -171,8 +171,8 @@ func TestDisableUserRevokesTokensAndSessions(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	session := sessions.SignAt(uid, now, now.Add(time.Hour))
+	now := time.Now().UTC()
+	session := sessions.Sign(uid, 0, now.Add(time.Hour))
 
 	require.NoError(t, a.Authenticate(ctx, "Bearer "+tok.Plaintext, ""))
 	require.NoError(t, a.Authenticate(ctx, "", session))
@@ -192,30 +192,15 @@ func TestDisableUserRevokesTokensAndSessions(t *testing.T) {
 	require.ErrorIs(t, a.Authenticate(ctx, "Bearer "+tok.Plaintext, ""), auth.ErrUnauthorized)
 	require.ErrorIs(t, a.Authenticate(ctx, "", session), auth.ErrUnauthorized)
 
-	freshSession := sessions.SignAt(uid, now.Add(time.Second), now.Add(time.Hour))
+	freshSession := sessions.Sign(uid, enabled.SessionVersion, now.Add(time.Hour))
 	require.NoError(t, a.Authenticate(ctx, "", freshSession))
 }
 
-func TestResolveSessionFailsClosedOnStoreErrorAndLogoutWatermark(t *testing.T) {
+func TestResolveSessionFailsClosedOnStoreError(t *testing.T) {
 	sessions := auth.NewSessionSigner("sek")
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	cookie := sessions.SignAt("user-1", now, now.Add(time.Hour))
+	cookie := sessions.Sign("user-1", 0, time.Now().UTC().Add(time.Hour))
 
-	aErr := auth.New("", false, erroringTokenStore{}, sessions)
-	_, err := aErr.ResolvePrincipal(t.Context(), "", cookie)
-	require.ErrorIs(t, err, auth.ErrUnauthorized, "store error during session user lookup must fail closed")
-
-	pool, ctx := dbtest.NewPool(t)
-	store := db.NewStore(pool)
-	uid, err := store.GetOrCreateUserByEmail(ctx, "logout@example.com", "Logout User", "!")
-	require.NoError(t, err)
-	a := auth.New("", false, store, sessions)
-
-	beforeLogout := sessions.SignAt(uid, now, now.Add(time.Hour))
-	require.NoError(t, a.Authenticate(ctx, "", beforeLogout))
-	require.NoError(t, store.InvalidateUserSessions(ctx, uid, now))
-	require.ErrorIs(t, a.Authenticate(ctx, "", beforeLogout), auth.ErrUnauthorized)
-
-	afterLogout := sessions.SignAt(uid, now.Add(time.Microsecond), now.Add(time.Hour))
-	require.NoError(t, a.Authenticate(ctx, "", afterLogout))
+	a := auth.New("", false, erroringTokenStore{}, sessions)
+	_, err := a.ResolvePrincipal(t.Context(), "", cookie)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
 }

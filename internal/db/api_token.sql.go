@@ -51,28 +51,37 @@ func (q *Queries) GetAPITokenByID(ctx context.Context, id string) (ApiToken, err
 }
 
 const insertAPIToken = `-- name: InsertAPIToken :one
+WITH enabled_user AS (
+    SELECT "user".id FROM "user"
+    WHERE "user".id = $6 AND disabled_at IS NULL
+    FOR SHARE
+)
 INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1::text, enabled_user.id, $2::text, $3::text,
+    $4::text, $5::timestamp
+FROM enabled_user
 RETURNING id
 `
 
 type InsertAPITokenParams struct {
 	ID          string
-	UserID      string
 	Name        string
 	TokenHash   string
 	TokenPrefix string
 	CreatedAt   time.Time
+	UserID      string
 }
 
+// The share lock makes this wait for a DisableUser that is still running, and
+// makes a later DisableUser wait for this row, so it can revoke the token.
 func (q *Queries) InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertAPIToken,
 		arg.ID,
-		arg.UserID,
 		arg.Name,
 		arg.TokenHash,
 		arg.TokenPrefix,
 		arg.CreatedAt,
+		arg.UserID,
 	)
 	var id string
 	err := row.Scan(&id)

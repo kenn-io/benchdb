@@ -245,11 +245,11 @@ func TestPostResultsSessionCookie(t *testing.T) {
 	_, tapi := humatest.New(t)
 	h.Register(tapi)
 
-	value := sessions.Sign(userID, time.Now().UTC().Add(time.Hour))
+	value := sessions.Sign(userID, 0, time.Now().UTC().Add(time.Hour))
 	resp := tapi.Post("/api/results", "Cookie: benchdb_session="+value, validBody())
 	require.Equal(t, http.StatusCreated, resp.Code, "valid session; body = %s", resp.Body.String())
 
-	expired := sessions.Sign(userID, time.Now().UTC().Add(-time.Hour))
+	expired := sessions.Sign(userID, 0, time.Now().UTC().Add(-time.Hour))
 	resp = tapi.Post("/api/results", "Cookie: benchdb_session="+expired, validBody())
 	assert.Equal(t, http.StatusUnauthorized, resp.Code, "expired session")
 }

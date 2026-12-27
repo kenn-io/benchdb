@@ -111,34 +111,34 @@ func (a *Authenticator) resolveBearer(ctx context.Context, authHeader string) (s
 
 // ResolveSessionUser verifies a signed session cookie and, when users is
 // non-nil, confirms the account still exists, is not disabled, and has not
-// invalidated sessions at or after the cookie's issue time. All session
-// verification sites share this check so logout and account disablement apply
-// consistently across writes, /api/users/me, capabilities, and CLI login.
-func ResolveSessionUser(ctx context.Context, sessions *SessionSigner, users UserLookup, sessionCookie string) (storage.User, bool) {
+// ended its sessions since the cookie was issued. All session verification
+// sites share this check so logout and account disablement apply consistently
+// across writes, /api/users/me, capabilities, and CLI login. A cookie that is
+// not accepted returns ErrUnauthorized; any other error means the account
+// could not be read, and the caller must not treat the request as signed in.
+func ResolveSessionUser(ctx context.Context, sessions *SessionSigner, users UserLookup, sessionCookie string) (storage.User, error) {
 	if sessions == nil || sessionCookie == "" {
-		return storage.User{}, false
+		return storage.User{}, ErrUnauthorized
 	}
-	claims, err := sessions.VerifyClaims(sessionCookie, time.Now().UTC())
+	claims, err := sessions.Verify(sessionCookie, time.Now().UTC())
 	if err != nil {
-		return storage.User{}, false
+		return storage.User{}, ErrUnauthorized
 	}
 	if users == nil {
-		return storage.User{ID: claims.UserID}, true
+		return storage.User{ID: claims.UserID}, nil
 	}
 	user, err := users.GetUserByID(ctx, claims.UserID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return storage.User{}, ErrUnauthorized
+	}
 	if err != nil {
-		if !errors.Is(err, storage.ErrNotFound) {
-			slog.Warn("auth: session user lookup failed; failing closed", "error", err)
-		}
-		return storage.User{}, false
+		slog.Warn("auth: session user lookup failed; failing closed", "error", err)
+		return storage.User{}, err
 	}
-	if user.DisabledAt != nil {
-		return storage.User{}, false
+	if user.DisabledAt != nil || user.SessionVersion != claims.Version {
+		return storage.User{}, ErrUnauthorized
 	}
-	if user.SessionsValidAfter != nil && !claims.IssuedAt.After(*user.SessionsValidAfter) {
-		return storage.User{}, false
-	}
-	return user, true
+	return user, nil
 }
 
 // resolveSession accepts a valid, unexpired, unrevoked session cookie and
@@ -148,7 +148,8 @@ func (a *Authenticator) resolveSession(ctx context.Context, sessionCookie string
 	if a.tokens != nil {
 		users = a.tokens
 	}
-	return ResolveSessionUser(ctx, a.sessions, users, sessionCookie)
+	user, err := ResolveSessionUser(ctx, a.sessions, users, sessionCookie)
+	return user, err == nil
 }
 
 // resolveDBToken verifies a presented token against the api_token table:

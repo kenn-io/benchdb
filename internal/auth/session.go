@@ -18,13 +18,14 @@ var ErrInvalidSession = errors.New("invalid session")
 
 // SessionClaims are the verified claims carried by a signed session cookie.
 type SessionClaims struct {
-	UserID    string
-	IssuedAt  time.Time
-	ExpiresAt time.Time
+	UserID string
+	// Version is the user's session version at sign-in. Raising the user's
+	// version ends the session, whatever the servers' clocks say.
+	Version int64
 }
 
 // SessionSigner mints and verifies HMAC-signed session cookie values carrying
-// a user id, issue timestamp (UTC microseconds), and expiry (Unix seconds).
+// a user id, session version, and expiry (Unix seconds).
 type SessionSigner struct {
 	signer *Signer
 }
@@ -34,33 +35,17 @@ func NewSessionSigner(secret string) *SessionSigner {
 	return &SessionSigner{signer: NewSigner(secret)}
 }
 
-// Sign returns a signed session value for userID issued now and valid until
-// expires.
-func (s *SessionSigner) Sign(userID string, expires time.Time) string {
-	return s.SignAt(userID, time.Now().UTC(), expires)
-}
-
-// SignAt returns a signed session value for userID issued at issuedAt (UTC,
-// microsecond precision) and valid until expires.
-func (s *SessionSigner) SignAt(userID string, issuedAt, expires time.Time) string {
-	iat := issuedAt.UTC().Truncate(time.Microsecond)
+// Sign returns a signed session value for userID at the given session version,
+// valid until expires.
+func (s *SessionSigner) Sign(userID string, version int64, expires time.Time) string {
 	return s.signer.Sign([]byte(
-		userID + "|" + strconv.FormatInt(iat.UnixMicro(), 10) + "|" + strconv.FormatInt(expires.Unix(), 10),
+		userID + "|" + strconv.FormatInt(version, 10) + "|" + strconv.FormatInt(expires.Unix(), 10),
 	))
 }
 
-// Verify checks the signature and expiry (against now) and returns the user id.
-func (s *SessionSigner) Verify(value string, now time.Time) (string, error) {
-	claims, err := s.VerifyClaims(value, now)
-	if err != nil {
-		return "", err
-	}
-	return claims.UserID, nil
-}
-
-// VerifyClaims checks the signature and expiry (against now) and returns the
+// Verify checks the signature and expiry (against now) and returns the
 // verified session claims.
-func (s *SessionSigner) VerifyClaims(value string, now time.Time) (SessionClaims, error) {
+func (s *SessionSigner) Verify(value string, now time.Time) (SessionClaims, error) {
 	payload, err := s.signer.Verify(value)
 	if err != nil {
 		return SessionClaims{}, err
@@ -69,7 +54,7 @@ func (s *SessionSigner) VerifyClaims(value string, now time.Time) (SessionClaims
 	if len(parts) != 3 || parts[0] == "" {
 		return SessionClaims{}, ErrInvalidSession
 	}
-	iatMicro, err := strconv.ParseInt(parts[1], 10, 64)
+	version, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
 		return SessionClaims{}, ErrInvalidSession
 	}
@@ -77,13 +62,8 @@ func (s *SessionSigner) VerifyClaims(value string, now time.Time) (SessionClaims
 	if err != nil {
 		return SessionClaims{}, ErrInvalidSession
 	}
-	expiresAt := time.Unix(expSec, 0).UTC()
-	if now.After(expiresAt) {
+	if now.After(time.Unix(expSec, 0)) {
 		return SessionClaims{}, ErrInvalidSession
 	}
-	return SessionClaims{
-		UserID:    parts[0],
-		IssuedAt:  time.UnixMicro(iatMicro).UTC(),
-		ExpiresAt: expiresAt,
-	}, nil
+	return SessionClaims{UserID: parts[0], Version: version}, nil
 }

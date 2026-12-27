@@ -1,6 +1,15 @@
+-- The share lock makes this wait for a DisableUser that is still running, and
+-- makes a later DisableUser wait for this row, so it can revoke the token.
 -- name: InsertAPIToken :one
+WITH enabled_user AS (
+    SELECT "user".id FROM "user"
+    WHERE "user".id = sqlc.arg('user_id') AND disabled_at IS NULL
+    FOR SHARE
+)
 INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT sqlc.arg('id')::text, enabled_user.id, sqlc.arg('name')::text, sqlc.arg('token_hash')::text,
+    sqlc.arg('token_prefix')::text, sqlc.arg('created_at')::timestamp
+FROM enabled_user
 RETURNING id;
 
 -- name: GetAPITokenByHash :one

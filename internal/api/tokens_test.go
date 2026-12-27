@@ -31,8 +31,8 @@ func TestTokenCRUDOwnership(t *testing.T) {
 
 	u1 := dbtest.SeedUser(t, ctx, pool)
 	u2 := dbtest.SeedUser(t, ctx, pool)
-	s1 := "Cookie: benchdb_session=" + sessions.Sign(u1, time.Now().UTC().Add(time.Hour))
-	s2 := "Cookie: benchdb_session=" + sessions.Sign(u2, time.Now().UTC().Add(time.Hour))
+	s1 := "Cookie: benchdb_session=" + sessions.Sign(u1, 0, time.Now().UTC().Add(time.Hour))
+	s2 := "Cookie: benchdb_session=" + sessions.Sign(u2, 0, time.Now().UTC().Add(time.Hour))
 
 	// Mint as u1.
 	resp := tapi.Post("/api/tokens", s1, map[string]any{"name": "ci"})
@@ -96,7 +96,7 @@ func TestCreateTokenRejectsEmptyName(t *testing.T) {
 	api.NewTokenHandler(store, auth.New("static-op", false, store, sessions)).Register(tapi)
 
 	u := dbtest.SeedUser(t, ctx, pool)
-	s := "Cookie: benchdb_session=" + sessions.Sign(u, time.Now().UTC().Add(time.Hour))
+	s := "Cookie: benchdb_session=" + sessions.Sign(u, 0, time.Now().UTC().Add(time.Hour))
 
 	// Authenticated user, empty name -> 422.
 	resp := tapi.Post("/api/tokens", s, map[string]any{"name": ""})

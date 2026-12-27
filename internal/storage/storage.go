@@ -541,13 +541,14 @@ type MarkAlertDeliveryFailedParams struct {
 // User is the subset of a "user" row the auth layer reads: identity and
 // lifecycle fields for sessions and tokens, never the password hash.
 type User struct {
-	ID                 string
-	Email              string
-	Name               string
-	DisabledAt         *time.Time
-	SessionsValidAfter *time.Time
-	OIDCIssuer         *string
-	OIDCSubject        *string
+	ID         string
+	Email      string
+	Name       string
+	DisabledAt *time.Time
+	// SessionVersion is the only version whose session cookies are accepted.
+	SessionVersion int64
+	OIDCIssuer     *string
+	OIDCSubject    *string
 }
 
 // BenchmarkResult is a stored result row read by primary key, with its foreign

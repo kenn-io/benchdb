@@ -44,7 +44,7 @@ type pendingLogin struct {
 type UserStore interface {
 	auth.UserLookup
 	ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error)
-	InvalidateUserSessions(ctx context.Context, userID string, validAfter time.Time) error
+	RevokeUserSessions(ctx context.Context, userID string) error
 	CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error)
 }
 
@@ -153,7 +153,7 @@ func (h *AuthHandler) cliStart(ctx context.Context, in *cliStartInput) (*loginOu
 	if err := validateLoopbackRedirect(in.RedirectURI); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if user, ok := h.sessionUser(ctx, in.Session); ok {
+	if user, err := h.sessionUser(ctx, in.Session); err == nil {
 		return h.redirectToLoopback(ctx, in.RedirectURI, in.State, user.ID)
 	}
 	if h.oidc == nil {
@@ -165,7 +165,7 @@ func (h *AuthHandler) cliStart(ctx context.Context, in *cliStartInput) (*loginOu
 	})
 }
 
-func (h *AuthHandler) sessionUser(ctx context.Context, session string) (storage.User, bool) {
+func (h *AuthHandler) sessionUser(ctx context.Context, session string) (storage.User, error) {
 	var users auth.UserLookup
 	if h.users != nil {
 		users = h.users
@@ -240,16 +240,6 @@ func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*c
 	if !ok {
 		return nil, huma.Error400BadRequest("invalid or expired code")
 	}
-	user, err := h.users.GetUserByID(ctx, userID)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil, huma.Error400BadRequest("invalid or expired code")
-		}
-		return nil, err
-	}
-	if user.DisabledAt != nil {
-		return nil, huma.Error403Forbidden("account is disabled")
-	}
 	name := in.Body.Name
 	if name == "" {
 		name = "cli token"
@@ -262,6 +252,9 @@ func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*c
 	id, err := h.users.CreateAPIToken(ctx, storage.InsertAPITokenParams{
 		UserID: userID, Name: name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: now,
 	})
+	if errors.Is(err, storage.ErrUserDisabled) {
+		return nil, huma.Error403Forbidden("account is disabled")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -324,11 +317,9 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 		}
 		return nil, err // unexpected: huma maps to 500
 	}
-	issuedAt := time.Now().UTC().Truncate(time.Microsecond)
-	if user.SessionsValidAfter != nil && !issuedAt.After(*user.SessionsValidAfter) {
-		issuedAt = user.SessionsValidAfter.Add(time.Microsecond)
-	}
-	session := h.sessions.SignAt(user.ID, issuedAt, issuedAt.Add(auth.SessionMaxAge))
+	// The version was read with the enabled-account check, so disabling the
+	// account from here on ends this session too.
+	session := h.sessions.Sign(user.ID, user.SessionVersion, time.Now().UTC().Add(auth.SessionMaxAge))
 	sessionCookie := h.cookie(auth.SessionCookieName, session, int(auth.SessionMaxAge.Seconds()), "/")
 	if pend.CLIRedirect != "" {
 		code, err := h.codes.Issue(ctx, user.ID)
@@ -359,10 +350,14 @@ type logoutOutput struct {
 }
 
 func (h *AuthHandler) logout(ctx context.Context, in *logoutInput) (*logoutOutput, error) {
-	if user, ok := h.sessionUser(ctx, in.Session); ok && h.users != nil {
-		if err := h.users.InvalidateUserSessions(ctx, user.ID, time.Now().UTC()); err != nil {
-			return nil, err
-		}
+	user, err := h.sessionUser(ctx, in.Session)
+	if err == nil && h.users != nil {
+		err = h.users.RevokeUserSessions(ctx, user.ID)
+	}
+	// Keep the cookie when the session could not be ended, so that the person
+	// sees the failure and can try again.
+	if err != nil && !errors.Is(err, auth.ErrUnauthorized) {
+		return nil, err
 	}
 	return &logoutOutput{SetCookie: h.expire(auth.SessionCookieName, "/")}, nil
 }
@@ -382,7 +377,8 @@ type capabilitiesOutput struct {
 }
 
 func (h *AuthHandler) capabilities(ctx context.Context, in *capabilitiesInput) (*capabilitiesOutput, error) {
-	_, signedIn := h.sessionUser(ctx, in.Session)
+	_, err := h.sessionUser(ctx, in.Session)
+	signedIn := err == nil
 	out := &capabilitiesOutput{}
 	out.Body.SignedIn = signedIn
 	out.Body.AuthDisabled = h.authDisabled
@@ -405,8 +401,8 @@ type meOutput struct {
 }
 
 func (h *AuthHandler) me(ctx context.Context, in *meInput) (*meOutput, error) {
-	user, ok := h.sessionUser(ctx, in.Session)
-	if !ok {
+	user, err := h.sessionUser(ctx, in.Session)
+	if err != nil {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
 	out := &meOutput{}
