@@ -63,8 +63,9 @@ provides browsing, comparison, and regression analysis.
 
 Follow [Kit's OKF profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md)
 for Markdown. Stage new pages, then run `make docs-frontmatter` before committing.
-For substantive edits, update `generated.by` and `generated.at`. Leave the
-legal notice in `NOTICE.md` unchanged.
+A page without a complete header fails the check. For substantive edits, update
+`generated.by` and `generated.at`; an old edit time only causes a warning. Leave
+`NOTICE.md` and `CONTRIBUTING.md` without a header.
 
 ## CI runners
 
