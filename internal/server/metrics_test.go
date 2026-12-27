@@ -128,6 +128,35 @@ func TestMetricsNotInOpenAPI(t *testing.T) {
 	assert.NotContains(t, string(spec), "/metrics")
 }
 
+func TestMetricsRejectsPercentEncodedPaths(t *testing.T) {
+	authHandler := api.NewAuthHandler(nil, nil, auth.NewSessionSigner(""), auth.NewSigner(""), false, "", api.NewCodeStore(), false)
+
+	t.Run("root base path", func(t *testing.T) {
+		handler := newHandler(nil, auth.New("", true, nil, nil), commit.LocalProvider{}, authHandler, testAssets(), nil)
+		for _, target := range []string{"/%6detrics", "/%6Detrics", "/metric%73"} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+			assert.Equal(t, http.StatusNotFound, rec.Code, "target %s", target)
+			assert.NotContains(t, rec.Body.String(), "benchdb_up")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("prefixed base path", func(t *testing.T) {
+		handler := newHandler(nil, auth.New("", true, nil, nil), commit.LocalProvider{}, authHandler, testAssets(), nil, "https://example.com/tools/bench")
+		for _, target := range []string{"/tools/bench/%6detrics", "/tools/%62ench/metrics"} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+			assert.Equal(t, http.StatusNotFound, rec.Code, "target %s", target)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/tools/bench/metrics", nil))
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+}
+
 type fakeUnknownCommitProvider struct {
 	count int64
 }

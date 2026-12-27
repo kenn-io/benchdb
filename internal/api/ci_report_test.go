@@ -181,6 +181,8 @@ func TestCIReportReportsEachSidesUnitWhenUnitsDiffer(t *testing.T) {
 	seedResult(t, tapi, seedOpts{runID: "contender", sha: "c2", ts: day(2), unit: "s", data: []float64{0.0001304}})
 
 	report := decodeCIReport(t, tapi.Get("/api/ci/report?run_ids=contender&baseline_run_ids=baseline"))
+	assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+	assert.Equal(t, "benchmark results are not comparable", report.StatusReason)
 	require.Len(t, report.Runs, 1)
 	require.Len(t, report.Runs[0].Comparisons, 1)
 	row := report.Runs[0].Comparisons[0]

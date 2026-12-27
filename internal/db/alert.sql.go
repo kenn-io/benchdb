@@ -12,6 +12,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceAlertDeliveryCursor = `-- name: AdvanceAlertDeliveryCursor :exec
+INSERT INTO alert_delivery_cursor AS c (channel, target, last_seq)
+VALUES ($1, $2, $3)
+ON CONFLICT (channel, target) DO UPDATE SET last_seq = excluded.last_seq
+WHERE c.last_seq < excluded.last_seq
+`
+
+type AdvanceAlertDeliveryCursorParams struct {
+	Channel string
+	Target  string
+	LastSeq int64
+}
+
+// Never moves back, so an overlapping run with a smaller limit cannot undo
+// another's progress.
+func (q *Queries) AdvanceAlertDeliveryCursor(ctx context.Context, arg AdvanceAlertDeliveryCursorParams) error {
+	_, err := q.db.Exec(ctx, advanceAlertDeliveryCursor, arg.Channel, arg.Target, arg.LastSeq)
+	return err
+}
+
 const claimAlertRule = `-- name: ClaimAlertRule :one
 UPDATE alert_rule
 SET evaluation_lease_until = $1, evaluation_lease_token = $2
@@ -284,6 +304,34 @@ func (q *Queries) ExtendAlertRuleLease(ctx context.Context, arg ExtendAlertRuleL
 	return result.RowsAffected(), nil
 }
 
+const getAlertDeliveryProgress = `-- name: GetAlertDeliveryProgress :one
+SELECT
+  coalesce((
+    SELECT c.last_seq FROM alert_delivery_cursor c
+    WHERE c.channel = $1 AND c.target = $2
+  ), 0)::bigint AS last_seq,
+  coalesce((SELECT max(e.seq) FROM alert_event e), 0)::bigint AS newest_seq
+`
+
+type GetAlertDeliveryProgressParams struct {
+	Channel string
+	Target  string
+}
+
+type GetAlertDeliveryProgressRow struct {
+	LastSeq   int64
+	NewestSeq int64
+}
+
+// How far a target has queued, and the newest event. max(seq) reads one index
+// entry however many events are stored.
+func (q *Queries) GetAlertDeliveryProgress(ctx context.Context, arg GetAlertDeliveryProgressParams) (GetAlertDeliveryProgressRow, error) {
+	row := q.db.QueryRow(ctx, getAlertDeliveryProgress, arg.Channel, arg.Target)
+	var i GetAlertDeliveryProgressRow
+	err := row.Scan(&i.LastSeq, &i.NewestSeq)
+	return i, err
+}
+
 const getAlertRule = `-- name: GetAlertRule :one
 SELECT id, user_id, name, repository, baseline, threshold, threshold_z, run_reason, enabled, state, created_at, updated_at, last_evaluated_at, report_start_at, evaluation_lease_until, evaluation_lease_token, confirm_runs, regression_streaks FROM alert_rule WHERE id = $1
 `
@@ -314,49 +362,39 @@ func (q *Queries) GetAlertRule(ctx context.Context, id string) (AlertRule, error
 	return i, err
 }
 
-const insertAlertDelivery = `-- name: InsertAlertDelivery :one
+const insertAlertDeliveries = `-- name: InsertAlertDeliveries :execrows
 INSERT INTO alert_delivery (
   id, event_id, channel, target, status, attempt_count, created_at, updated_at
 )
-VALUES (
-  $1, $2, $3, $4, 'pending', 0, $5, $5
-)
+SELECT
+  ids.id, events.event_id, $1, $2,
+  'pending', 0, $3, $3
+FROM unnest($4::text[]) WITH ORDINALITY AS ids(id, ord)
+JOIN unnest($5::text[]) WITH ORDINALITY AS events(event_id, ord) USING (ord)
+ORDER BY ord
 ON CONFLICT (event_id, channel, target) DO NOTHING
-RETURNING id, event_id, channel, target, status, attempt_count, last_attempt_at, next_attempt_at, delivered_at, last_error, created_at, updated_at
 `
 
-type InsertAlertDeliveryParams struct {
-	ID        string
-	EventID   string
+type InsertAlertDeliveriesParams struct {
 	Channel   string
 	Target    string
 	CreatedAt time.Time
+	Ids       []string
+	EventIds  []string
 }
 
-func (q *Queries) InsertAlertDelivery(ctx context.Context, arg InsertAlertDeliveryParams) (AlertDelivery, error) {
-	row := q.db.QueryRow(ctx, insertAlertDelivery,
-		arg.ID,
-		arg.EventID,
+func (q *Queries) InsertAlertDeliveries(ctx context.Context, arg InsertAlertDeliveriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAlertDeliveries,
 		arg.Channel,
 		arg.Target,
 		arg.CreatedAt,
+		arg.Ids,
+		arg.EventIds,
 	)
-	var i AlertDelivery
-	err := row.Scan(
-		&i.ID,
-		&i.EventID,
-		&i.Channel,
-		&i.Target,
-		&i.Status,
-		&i.AttemptCount,
-		&i.LastAttemptAt,
-		&i.NextAttemptAt,
-		&i.DeliveredAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertAlertEvent = `-- name: InsertAlertEvent :one
@@ -370,7 +408,7 @@ SELECT
   $7, $8, $9
 FROM alert_rule r
 WHERE r.id = $10
-RETURNING id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository
+RETURNING id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository, seq
 `
 
 type InsertAlertEventParams struct {
@@ -412,6 +450,7 @@ func (q *Queries) InsertAlertEvent(ctx context.Context, arg InsertAlertEventPara
 		&i.Summary,
 		&i.CreatedAt,
 		&i.Repository,
+		&i.Seq,
 	)
 	return i, err
 }
@@ -504,7 +543,7 @@ func (q *Queries) InsertAlertScoredRun(ctx context.Context, arg InsertAlertScore
 }
 
 const listAlertEventsByRule = `-- name: ListAlertEventsByRule :many
-SELECT id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository FROM alert_event
+SELECT id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository, seq FROM alert_event
 WHERE rule_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $2
@@ -536,6 +575,7 @@ func (q *Queries) ListAlertEventsByRule(ctx context.Context, arg ListAlertEvents
 			&i.Summary,
 			&i.CreatedAt,
 			&i.Repository,
+			&i.Seq,
 		); err != nil {
 			return nil, err
 		}
@@ -635,6 +675,18 @@ func (q *Queries) ListEnabledAlertRules(ctx context.Context) ([]AlertRule, error
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAlertEventWrites = `-- name: LockAlertEventWrites :exec
+LOCK TABLE alert_event IN SHARE MODE
+`
+
+// Waits for transactions that are writing events and holds off new ones. An
+// insert takes its table lock before it draws a seq, so once this lock is held
+// every seq drawn so far is committed or will never appear.
+func (q *Queries) LockAlertEventWrites(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAlertEventWrites)
+	return err
 }
 
 const lockAlertRuleForPending = `-- name: LockAlertRuleForPending :one
@@ -800,47 +852,47 @@ func (q *Queries) ReleaseAlertRule(ctx context.Context, arg ReleaseAlertRulePara
 }
 
 const selectAlertEventsWithoutDelivery = `-- name: SelectAlertEventsWithoutDelivery :many
-SELECT e.id, e.rule_id, e.kind, e.status, e.status_reason, e.run_id, e.commit_sha, e.report_url, e.summary, e.created_at, e.repository FROM alert_event e
-WHERE NOT EXISTS (
-  SELECT 1
-  FROM alert_delivery d
-  WHERE d.event_id = e.id
-    AND d.channel = $1
-    AND d.target = $2
-)
-  AND ($1 NOT IN ('github-check', 'github-comment') OR e.repository = $2)
-ORDER BY e.created_at ASC, e.id ASC
-LIMIT $3::int
+SELECT e.id, e.seq FROM alert_event e
+WHERE e.seq > $1
+  AND NOT EXISTS (
+    SELECT 1
+    FROM alert_delivery d
+    WHERE d.event_id = e.id
+      AND d.channel = $2
+      AND d.target = $3
+  )
+  AND ($2 NOT IN ('github-check', 'github-comment') OR e.repository = $3)
+ORDER BY e.seq
+LIMIT $4::int
 `
 
 type SelectAlertEventsWithoutDeliveryParams struct {
-	Channel string
-	Target  string
-	Limit   int32
+	AfterSeq int64
+	Channel  string
+	Target   string
+	Limit    int32
 }
 
-func (q *Queries) SelectAlertEventsWithoutDelivery(ctx context.Context, arg SelectAlertEventsWithoutDeliveryParams) ([]AlertEvent, error) {
-	rows, err := q.db.Query(ctx, selectAlertEventsWithoutDelivery, arg.Channel, arg.Target, arg.Limit)
+type SelectAlertEventsWithoutDeliveryRow struct {
+	ID  string
+	Seq int64
+}
+
+func (q *Queries) SelectAlertEventsWithoutDelivery(ctx context.Context, arg SelectAlertEventsWithoutDeliveryParams) ([]SelectAlertEventsWithoutDeliveryRow, error) {
+	rows, err := q.db.Query(ctx, selectAlertEventsWithoutDelivery,
+		arg.AfterSeq,
+		arg.Channel,
+		arg.Target,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AlertEvent{}
+	items := []SelectAlertEventsWithoutDeliveryRow{}
 	for rows.Next() {
-		var i AlertEvent
-		if err := rows.Scan(
-			&i.ID,
-			&i.RuleID,
-			&i.Kind,
-			&i.Status,
-			&i.StatusReason,
-			&i.RunID,
-			&i.CommitSha,
-			&i.ReportUrl,
-			&i.Summary,
-			&i.CreatedAt,
-			&i.Repository,
-		); err != nil {
+		var i SelectAlertEventsWithoutDeliveryRow
+		if err := rows.Scan(&i.ID, &i.Seq); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -854,7 +906,7 @@ func (q *Queries) SelectAlertEventsWithoutDelivery(ctx context.Context, arg Sele
 const selectAlertRunsToScore = `-- name: SelectAlertRunsToScore :many
 SELECT
   cr.run_id,
-  (cr.report->>'commit_sha')::text AS commit_sha,
+  cr.commit_sha::text AS commit_sha,
   cr.evaluated_at,
   coalesce((cr.evaluated_at, cr.run_id COLLATE "C") < (
     SELECT s.finalized_at, s.run_id COLLATE "C" FROM alert_scored_run s
@@ -863,15 +915,17 @@ SELECT
     LIMIT 1
   ), false)::boolean AS late
 FROM alert_rule r
-JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
+JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.repository = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
 WHERE r.id = $1
   AND r.report_start_at IS NOT NULL
   AND cr.evaluated_at >= r.report_start_at
-  AND cr.report->>'commit_sha' IS NOT NULL
-  AND (r.run_reason IS NULL OR EXISTS (
-    SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-    WHERE run->>'run_reason' = r.run_reason
+  AND cr.commit_sha IS NOT NULL
+  AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+  AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
     SELECT 1 FROM alert_scored_run s WHERE s.rule_id = r.id AND s.run_id = cr.run_id
@@ -898,7 +952,9 @@ type SelectAlertRunsToScoreRow struct {
 // counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 // report that becomes visible late is still recorded. It is late when a run
 // ordered after it, by finalize time and then run ID, was already scored, so
-// its outcome is out of date.
+// its outcome is out of date. Without a run reason, a rule whose baseline follows
+// the default branch leaves out runs whose commit is known to be elsewhere. They
+// are not recorded, so they cannot make a run on the default branch late.
 func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRunsToScoreParams) ([]SelectAlertRunsToScoreRow, error) {
 	rows, err := q.db.Query(ctx, selectAlertRunsToScore, arg.RuleID, arg.RowLimit)
 	if err != nil {
@@ -929,11 +985,13 @@ UPDATE alert_rule r
 SET report_start_at = (
   SELECT max(cr.evaluated_at)
   FROM ci_run_report cr
-  WHERE cr.evaluation = 1 AND cr.report->>'repository' = r.repository
-    AND cr.report->>'commit_sha' IS NOT NULL
-    AND (r.run_reason IS NULL OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-      WHERE run->>'run_reason' = r.run_reason
+  WHERE cr.evaluation = 1 AND cr.repository = r.repository
+    AND cr.commit_sha IS NOT NULL
+    AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+    AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+      SELECT 1 FROM commit c
+      WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+        AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
     ))
 )
 WHERE r.id = $1 AND r.report_start_at IS NULL
@@ -942,8 +1000,8 @@ RETURNING id, user_id, name, repository, baseline, threshold, threshold_z, run_r
 
 // Starts a rule at the finalize time of its newest finalized run, before it
 // scores anything, so history is not replayed and a failed first score is
-// retried rather than passed over by a newer run. A rule with no finalized
-// run stays unstarted.
+// retried rather than passed over by a newer run. It considers the same runs as
+// SelectAlertRunsToScore. A rule with no such run stays unstarted.
 func (q *Queries) StartAlertRule(ctx context.Context, id string) (AlertRule, error) {
 	row := q.db.QueryRow(ctx, startAlertRule, id)
 	var i AlertRule
@@ -1073,7 +1131,7 @@ inserted_event AS (
     $17, $18, $19,
     $20, $2
   FROM updated_rule
-  RETURNING id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository
+  RETURNING id, rule_id, kind, status, status_reason, run_id, commit_sha, report_url, summary, created_at, repository, seq
 )
 SELECT
   updated_rule.id AS rule_id,

@@ -155,17 +155,19 @@ LIMIT $2;
 -- name: StartAlertRule :one
 -- Starts a rule at the finalize time of its newest finalized run, before it
 -- scores anything, so history is not replayed and a failed first score is
--- retried rather than passed over by a newer run. A rule with no finalized
--- run stays unstarted.
+-- retried rather than passed over by a newer run. It considers the same runs as
+-- SelectAlertRunsToScore. A rule with no such run stays unstarted.
 UPDATE alert_rule r
 SET report_start_at = (
   SELECT max(cr.evaluated_at)
   FROM ci_run_report cr
-  WHERE cr.evaluation = 1 AND cr.report->>'repository' = r.repository
-    AND cr.report->>'commit_sha' IS NOT NULL
-    AND (r.run_reason IS NULL OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-      WHERE run->>'run_reason' = r.run_reason
+  WHERE cr.evaluation = 1 AND cr.repository = r.repository
+    AND cr.commit_sha IS NOT NULL
+    AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+    AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+      SELECT 1 FROM commit c
+      WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+        AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
     ))
 )
 WHERE r.id = $1 AND r.report_start_at IS NULL
@@ -178,10 +180,12 @@ RETURNING *;
 -- counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 -- report that becomes visible late is still recorded. It is late when a run
 -- ordered after it, by finalize time and then run ID, was already scored, so
--- its outcome is out of date.
+-- its outcome is out of date. Without a run reason, a rule whose baseline follows
+-- the default branch leaves out runs whose commit is known to be elsewhere. They
+-- are not recorded, so they cannot make a run on the default branch late.
 SELECT
   cr.run_id,
-  (cr.report->>'commit_sha')::text AS commit_sha,
+  cr.commit_sha::text AS commit_sha,
   cr.evaluated_at,
   coalesce((cr.evaluated_at, cr.run_id COLLATE "C") < (
     SELECT s.finalized_at, s.run_id COLLATE "C" FROM alert_scored_run s
@@ -190,15 +194,17 @@ SELECT
     LIMIT 1
   ), false)::boolean AS late
 FROM alert_rule r
-JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
+JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.repository = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
 WHERE r.id = sqlc.arg('rule_id')
   AND r.report_start_at IS NOT NULL
   AND cr.evaluated_at >= r.report_start_at
-  AND cr.report->>'commit_sha' IS NOT NULL
-  AND (r.run_reason IS NULL OR EXISTS (
-    SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-    WHERE run->>'run_reason' = r.run_reason
+  AND cr.commit_sha IS NOT NULL
+  AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+  AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
     SELECT 1 FROM alert_scored_run s WHERE s.rule_id = r.id AND s.run_id = cr.run_id
@@ -265,28 +271,55 @@ WHERE id = $1 AND evaluation_lease_token = $2;
 -- name: DeleteAlertScoredRuns :exec
 DELETE FROM alert_scored_run WHERE rule_id = $1;
 
+-- name: GetAlertDeliveryProgress :one
+-- How far a target has queued, and the newest event. max(seq) reads one index
+-- entry however many events are stored.
+SELECT
+  coalesce((
+    SELECT c.last_seq FROM alert_delivery_cursor c
+    WHERE c.channel = sqlc.arg('channel') AND c.target = sqlc.arg('target')
+  ), 0)::bigint AS last_seq,
+  coalesce((SELECT max(e.seq) FROM alert_event e), 0)::bigint AS newest_seq;
+
+-- name: LockAlertEventWrites :exec
+-- Waits for transactions that are writing events and holds off new ones. An
+-- insert takes its table lock before it draws a seq, so once this lock is held
+-- every seq drawn so far is committed or will never appear.
+LOCK TABLE alert_event IN SHARE MODE;
+
 -- name: SelectAlertEventsWithoutDelivery :many
-SELECT e.* FROM alert_event e
-WHERE NOT EXISTS (
-  SELECT 1
-  FROM alert_delivery d
-  WHERE d.event_id = e.id
-    AND d.channel = sqlc.arg('channel')
-    AND d.target = sqlc.arg('target')
-)
+SELECT e.id, e.seq FROM alert_event e
+WHERE e.seq > sqlc.arg('after_seq')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM alert_delivery d
+    WHERE d.event_id = e.id
+      AND d.channel = sqlc.arg('channel')
+      AND d.target = sqlc.arg('target')
+  )
   AND (sqlc.arg('channel') NOT IN ('github-check', 'github-comment') OR e.repository = sqlc.arg('target'))
-ORDER BY e.created_at ASC, e.id ASC
+ORDER BY e.seq
 LIMIT sqlc.arg('limit')::int;
 
--- name: InsertAlertDelivery :one
+-- name: InsertAlertDeliveries :execrows
 INSERT INTO alert_delivery (
   id, event_id, channel, target, status, attempt_count, created_at, updated_at
 )
-VALUES (
-  $1, $2, $3, $4, 'pending', 0, $5, $5
-)
-ON CONFLICT (event_id, channel, target) DO NOTHING
-RETURNING *;
+SELECT
+  ids.id, events.event_id, sqlc.arg('channel'), sqlc.arg('target'),
+  'pending', 0, sqlc.arg('created_at'), sqlc.arg('created_at')
+FROM unnest(sqlc.arg('ids')::text[]) WITH ORDINALITY AS ids(id, ord)
+JOIN unnest(sqlc.arg('event_ids')::text[]) WITH ORDINALITY AS events(event_id, ord) USING (ord)
+ORDER BY ord
+ON CONFLICT (event_id, channel, target) DO NOTHING;
+
+-- name: AdvanceAlertDeliveryCursor :exec
+-- Never moves back, so an overlapping run with a smaller limit cannot undo
+-- another's progress.
+INSERT INTO alert_delivery_cursor AS c (channel, target, last_seq)
+VALUES (sqlc.arg('channel'), sqlc.arg('target'), sqlc.arg('last_seq'))
+ON CONFLICT (channel, target) DO UPDATE SET last_seq = excluded.last_seq
+WHERE c.last_seq < excluded.last_seq;
 
 -- name: ClaimPendingAlertDeliveries :many
 -- Atomically claim due deliveries so overlapping deliver runs never select the

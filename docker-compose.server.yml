@@ -1,6 +1,7 @@
 services:
   db:
     image: library/postgres:15.19-alpine
+    user: postgres
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: postgres

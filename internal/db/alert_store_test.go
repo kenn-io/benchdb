@@ -3,11 +3,11 @@ package db_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -649,6 +649,151 @@ func TestGitHubAlertDeliveryOutboxFiltersByEventRepository(t *testing.T) {
 			assert.Equal(t, 2, enqueued, "generic channels should still enqueue every alert event for the target")
 		})
 	}
+}
+
+// alertDeliveryFixture creates a rule and returns functions that store an event
+// for it, queue deliveries to a webhook target, and list the events queued for
+// that target in the order a deliver run would send them.
+func alertDeliveryFixture(t *testing.T) (
+	pool *pgxpool.Pool,
+	createEvent func(st *db.Store, at time.Time) string,
+	enqueue func(target string, limit int32) (int, error),
+	queued func(target string) []string,
+) {
+	t.Helper()
+	st, pool, ctx := newTestStore(t)
+	created := time.Date(2026, 6, 18, 9, 0, 0, 0, time.UTC)
+	rule, err := st.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+		UserID: dbtest.SeedUser(t, ctx, pool), Name: "Arrow nightly", Repository: ciReportRepo,
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 5,
+		Enabled: true, CreatedAt: created, ConfirmRuns: 2,
+	})
+	require.NoError(t, err)
+	createEvent = func(st *db.Store, at time.Time) string {
+		t.Helper()
+		event, err := st.CreateAlertEvent(ctx, storage.InsertAlertEventParams{
+			RuleID: rule.ID, Kind: storage.AlertEventKindOpened, Status: string(service.CIReportStatusFailure),
+			StatusReason: "regressions detected", ReportURL: "/ci/report",
+			Summary: []byte(`{"regressions":1}`), CreatedAt: at,
+		})
+		require.NoError(t, err)
+		return event.ID
+	}
+	enqueue = func(target string, limit int32) (int, error) {
+		return st.EnqueueAlertDeliveries(ctx, storage.EnqueueAlertDeliveriesParams{
+			Channel: service.AlertDeliveryChannelWebhook, Target: target, Limit: limit, CreatedAt: created,
+		})
+	}
+	queued = func(target string) []string {
+		t.Helper()
+		deliveries, err := st.ClaimPendingAlertDeliveries(ctx, storage.ClaimPendingAlertDeliveriesParams{
+			Channel: service.AlertDeliveryChannelWebhook, Target: target,
+			Now: created, LeaseUntil: created, Limit: 100,
+		})
+		require.NoError(t, err)
+		ids := make([]string, 0, len(deliveries))
+		for _, delivery := range deliveries {
+			ids = append(ids, delivery.EventID)
+		}
+		return ids
+	}
+	return pool, createEvent, enqueue, queued
+}
+
+func TestEnqueueAlertDeliveriesKeepsEventThatCommitsLate(t *testing.T) {
+	const target = "https://hooks.example/benchdb"
+	pool, createEvent, enqueue, queued := alertDeliveryFixture(t)
+	ctx := t.Context()
+	at := time.Date(2026, 6, 18, 9, 0, 0, 0, time.UTC)
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+	late := createEvent(db.NewStore(tx), at)
+	early := createEvent(db.NewStore(pool), at.Add(time.Minute))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := enqueue(target, 100)
+		done <- err
+	}()
+	// Commit the older event only once the run has finished or is waiting for it.
+	finished := false
+	require.Eventually(t, func() bool {
+		select {
+		case err := <-done:
+			finished = true
+			return assert.NoError(t, err)
+		default:
+		}
+		var waiting bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+		)`).Scan(&waiting)
+		return assert.NoError(t, err) && waiting
+	}, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, tx.Commit(ctx))
+	if !finished {
+		require.NoError(t, <-done)
+	}
+
+	_, err = enqueue(target, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{late, early}, queued(target))
+}
+
+func TestEnqueueAlertDeliveriesResumesAfterFullBatch(t *testing.T) {
+	const target = "https://hooks.example/benchdb"
+	pool, createEvent, enqueue, queued := alertDeliveryFixture(t)
+	st := db.NewStore(pool)
+	at := time.Date(2026, 6, 18, 9, 0, 0, 0, time.UTC)
+	var events []string
+	for i := range 5 {
+		events = append(events, createEvent(st, at.Add(time.Duration(i)*time.Minute)))
+	}
+
+	for _, want := range []int{2, 2, 1, 0} {
+		enqueued, err := enqueue(target, 2)
+		require.NoError(t, err)
+		assert.Equal(t, want, enqueued)
+	}
+	// An evaluator with a slow clock stores an event dated before the others.
+	events = append(events, createEvent(st, at.Add(-time.Hour)))
+	enqueued, err := enqueue(target, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 1, enqueued)
+	assert.Equal(t, events, queued(target))
+
+	const newTarget = "https://hooks.example/other"
+	enqueued, err = enqueue(newTarget, 100)
+	require.NoError(t, err)
+	assert.Equal(t, 6, enqueued, "a new target gets every stored event")
+	assert.Equal(t, events, queued(newTarget))
+}
+
+func TestEnqueueAlertDeliveriesOverlappingRunsQueueEachEventOnce(t *testing.T) {
+	const target = "https://hooks.example/benchdb"
+	pool, createEvent, enqueue, queued := alertDeliveryFixture(t)
+	st := db.NewStore(pool)
+	at := time.Date(2026, 6, 18, 9, 0, 0, 0, time.UTC)
+	var events []string
+	for i := range 20 {
+		events = append(events, createEvent(st, at.Add(time.Duration(i)*time.Minute)))
+	}
+
+	enqueued := make([]int, 4)
+	errs := make([]error, 4)
+	var wg sync.WaitGroup
+	for run := range enqueued {
+		wg.Go(func() { enqueued[run], errs[run] = enqueue(target, int32(5*(run+1))) })
+	}
+	wg.Wait()
+	total := 0
+	for run, err := range errs {
+		require.NoError(t, err)
+		total += enqueued[run]
+	}
+	assert.Equal(t, len(events), total)
+	assert.ElementsMatch(t, events, queued(target))
 }
 
 func TestClaimPendingAlertDeliveriesNeverClaimsRowTwice(t *testing.T) {

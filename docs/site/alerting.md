@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Alerting
+description: Configure scheduled alert rules and evaluate and deliver their events.
+generated: {by: unknown/claude-opus-5-5, at: "2026-11-29T21:33:13Z"}
+---
 # Alerting
 
 This page explains BenchDB's scheduled alerts. It covers alert rules, how
@@ -23,7 +29,7 @@ rule:
 | `threshold` | no | `5` | Pairwise percent-change threshold. Must be greater than zero. |
 | `threshold_z` | no | `2` | Lookback z-score threshold. Must be greater than zero. |
 | `confirm_runs` | no | `2` | Consecutive scored runs a benchmark must regress in before the rule opens. 1 to 10. |
-| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter. |
+| `run_reason` | no | none | Only consider results with this run reason. A blank value means no filter by reason; see [Which runs a rule scores](#which-runs-a-rule-scores). |
 | `enabled` | no | `true` | The evaluator skips disabled rules. |
 
 BenchDB also returns `id`, `user_id`, `state` (`inactive` or `open`),
@@ -36,6 +42,22 @@ clears `last_evaluated_at`. Changing only `name` or `enabled` keeps the state.
 
 Signed-in users can create rules, see their state, delete rules, and view
 recent events on the `/account` page.
+
+### Which runs a rule scores
+
+A rule with a `run_reason` scores every run that has it. Without one, the
+baseline decides:
+
+- `fork_point` rules score pull request runs. A run on the default branch has no
+  fork point, so it is skipped.
+- `parent` and `latest_default` rules follow the default branch. They leave out a
+  run whose commit is known to be on another branch. A fast pull request that
+  lacks a slow commit therefore neither ends its streak nor resolves the rule.
+
+BenchDB decides which branch a commit is on when it first gets a result for it.
+If you benchmark a commit in a merge queue and `main` then moves to that same
+commit, it stays a branch commit. Set a `run_reason` on such a repository's
+rules.
 
 ## Rules from a file
 
@@ -191,7 +213,9 @@ clean run resolves it, with an event for each. The rule records each run it
 scores, with its finalize time, in the same transaction as the state change,
 so a run is scored once. A report can become visible after a newer run was
 already scored. Its outcome is out of date, so the evaluator records it as
-`late` without changing the rule. If building a report fails, the run stays
+`late` without changing the rule. A run whose report needs more stored results than
+[one request may read](api-and-sdk.md#benchmarks-series-and-history) is recorded
+as skipped, because a retry would fail the same way. If building a report fails for another reason, the run stays
 unscored and is retried on the next pass. So does a run whose report is
 `action_required` only because its commit metadata or ancestry has not
 arrived yet (`unknown_parent`, `unknown_fork_point`, `unknown_latest_default`,
@@ -246,7 +270,9 @@ benchdb admin alerts deliver --format json
 Each run does the following for its channel and target:
 
 1. Creates a pending delivery row for each event that has none yet, up to
-   `--limit`.
+   `--limit`, in one transaction. BenchDB saves how far each target has queued,
+   so a run reads only newer events. A new target starts at the first stored
+   event.
 2. Claims due rows one at a time with `FOR UPDATE SKIP LOCKED`, and sets
    `next_attempt_at` to now plus `--retry-after` before sending.
 3. Marks a successful send as `delivered`.
@@ -257,7 +283,8 @@ Delivery rows are unique per event, channel, and target. Rerunning the command
 never resends a delivered event. Overlapping runs never claim the same row. If
 a run crashes mid-send, the row becomes due again after `--retry-after`. The
 CLI requires `--retry-after` to be greater than `--timeout` so a send cannot
-outlast its claim.
+outlast its claim. Deleting a delivery row by hand does not queue its event
+again.
 
 The summary on stdout has `enqueued`, `attempted`, `delivered`, and `failed`
 counts. It never includes the database URL or target URL. Each failed send
@@ -291,8 +318,17 @@ platform.
 
 The webhook channel is the default. It sends a `POST` with
 `Content-Type: application/json` and `User-Agent: benchdb-alert-delivery`. Any
-status outside 2xx counts as a failed send. The body has the delivery id,
-channel, and alert event:
+status outside 2xx counts as a failed send. BenchDB follows a 307 or 308
+redirect. A 301, 302, or 303 counts as a failed send, because the redirected
+request would not carry the alert.
+
+Configure the final URL, one that answers the `POST` itself with a 2xx status.
+BenchDB retries a failed send without a limit. A receiver that handles the alert
+and then redirects therefore gets the same alert again after every
+`--retry-after`. If you cannot change such a receiver, put a relay that answers
+2xx in front of it.
+
+The body has the delivery id, channel, and alert event:
 
 ```json
 {

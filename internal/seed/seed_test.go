@@ -34,6 +34,29 @@ func TestSeedIdempotent(t *testing.T) {
 	assert.Equal(t, count1, count2, "result count changed across runs")
 }
 
+func TestSeededDashboardShowsItsSuite(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	require.NoError(t, seed.Dashboard(ctx, store))
+
+	dashboards, err := service.NewDashboards(store).List(ctx)
+	require.NoError(t, err)
+	require.Len(t, dashboards, 1)
+	section := dashboards[0].Sections[0]
+	for _, machine := range dashboards[0].Machines {
+		trends, err := service.NewReader(store).Trends(ctx, service.TrendQuery{
+			Repository: dashboards[0].Repository, Hardware: machine, Names: append(section.Benchmarks, section.Total),
+		})
+		require.NoError(t, err)
+		require.Len(t, trends.Series, 9, machine)
+		steps := map[string]int{}
+		for _, series := range trends.Series {
+			steps[series.Name] = len(series.Steps)
+		}
+		assert.Positive(t, steps["queries-q03"], "%s: the change that a query is meant to show", machine)
+	}
+}
+
 func TestDevTokenCreatesUserOwnedToken(t *testing.T) {
 	pool, ctx := dbtest.NewPool(t)
 	store := db.NewStore(pool)

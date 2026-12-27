@@ -46,7 +46,7 @@ func isReaperStarting(err error) bool {
 // unchanged for the caller to fail on. op must release anything a failed
 // attempt created.
 func retryReaperRace[T any](
-	ctx context.Context, t *testing.T, what string, op func() (T, error),
+	ctx context.Context, t testing.TB, what string, op func() (T, error),
 ) (T, error) {
 	t.Helper()
 	policy := backoff.NewExponentialBackOff()

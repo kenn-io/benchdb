@@ -49,6 +49,7 @@ func TestSelectCIReportCandidateRows(t *testing.T) {
 		{RunID: "run-b", CommitID: commitA, HistoryFingerprint: "wrong-run", ResultTimestamp: ciReportTime(15)},
 		{RunID: "run-a", HistoryFingerprint: "commitless", ResultTimestamp: ciReportTime(16)},
 		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-a", ResultTimestamp: ciReportTime(17), Error: []byte(`{"message":"benchmark failed"}`)},
+		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-errored-only", ResultTimestamp: ciReportTime(18), Error: []byte(`{"message":"benchmark failed"}`)},
 	} {
 		row.RunTags = []byte(`{}`)
 		row.CommitRepoURL = ciReportRepo
@@ -63,9 +64,10 @@ func TestSelectCIReportCandidateRows(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []storage.CIReportCandidateRow{
-		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-a", ResultTimestamp: ciReportTime(17)},
-		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-b", ResultTimestamp: ciReportTime(12)},
-		{RunID: "run-b", CommitID: commitB, HistoryFingerprint: "fp-c", ResultTimestamp: ciReportTime(13)},
+		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-a", ResultTimestamp: ciReportTime(17), UsableTimestamp: new(ciReportTime(11))},
+		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-b", ResultTimestamp: ciReportTime(12), UsableTimestamp: new(ciReportTime(12))},
+		{RunID: "run-a", CommitID: commitA, HistoryFingerprint: "fp-errored-only", ResultTimestamp: ciReportTime(18), UsableTimestamp: nil},
+		{RunID: "run-b", CommitID: commitB, HistoryFingerprint: "fp-c", ResultTimestamp: ciReportTime(13), UsableTimestamp: new(ciReportTime(13))},
 	}, rows)
 	rows, err = st.SelectCIReportCandidateRows(ctx, nil)
 	require.NoError(t, err)
@@ -393,6 +395,72 @@ func TestSelectCIReportRows(t *testing.T) {
 	assert.JSONEq(t, `{"message":"boom"}`, string(contenderError.Error))
 	require.NotNil(t, contenderError.CommitSha)
 	assert.Equal(t, "contender", *contenderError.CommitSha)
+}
+
+func TestSelectCIReportRowsPrefersNonErroredBaseline(t *testing.T) {
+	st, _, ctx := newTestStore(t)
+	seed := newCIReportSeed(t, st, ctx)
+	baseTS := ciReportTime(1)
+	headTS := ciReportTime(2)
+	baseCommit := insertCIReportCommit(t, st, ctx, ciReportRepo, "base", "", "base", &baseTS, "base")
+	headCommit := insertCIReportCommit(t, st, ctx, ciReportRepo, "head", "base", "base", &headTS, "head")
+
+	for _, fp := range []string{"fp-later-error", "fp-tie-error", "fp-error-only"} {
+		insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+			RunID: "run-head", RunTags: []byte(`{}`), CommitID: headCommit, CommitRepoURL: ciReportRepo,
+			HistoryFingerprint: fp, ResultTimestamp: ciReportTime(10), Unit: new("s"), Data: []*float64{new(20.0)},
+		})
+	}
+
+	insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-later-error", ResultTimestamp: ciReportTime(1), Unit: new("s"), Data: []*float64{new(10.0)},
+	})
+	goodLatest := insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-later-error", ResultTimestamp: ciReportTime(2), Unit: new("s"), Data: []*float64{new(11.0)},
+	})
+	insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-later-error", ResultTimestamp: ciReportTime(3), Error: []byte(`{"message":"network lost"}`),
+	})
+
+	goodTie := insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-tie-error", ResultTimestamp: ciReportTime(4), Unit: new("s"), Data: []*float64{new(12.0)},
+	})
+	insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-tie-error", ResultTimestamp: ciReportTime(4), Error: []byte(`{"message":"tie failed"}`),
+	})
+
+	insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-error-only", ResultTimestamp: ciReportTime(5), Error: []byte(`{"message":"earlier failure"}`),
+	})
+	failedLatest := insertCIReportResult(t, st, ctx, seed, ciResultSeed{
+		RunID: "run-base", RunTags: []byte(`{}`), CommitID: baseCommit, CommitRepoURL: ciReportRepo,
+		HistoryFingerprint: "fp-error-only", ResultTimestamp: ciReportTime(6), Error: []byte(`{"message":"later failure"}`),
+	})
+
+	rows, err := st.SelectCIReportRows(ctx,
+		[]storage.CIReportRunKey{{RunID: "run-head", CommitID: headCommit}},
+		[]storage.CIReportRunKey{{RunID: "run-base", CommitID: baseCommit}},
+	)
+	require.NoError(t, err)
+	byRun := ciReportRowsByRun(rows)
+
+	laterErr := ciReportOnlyRowForFingerprint(t, byRun["run-base"], "fp-later-error")
+	assert.Equal(t, goodLatest, laterErr.ResultID, "latest good measurement beats a later failed measurement")
+	assert.Nil(t, laterErr.Error)
+
+	tieErr := ciReportOnlyRowForFingerprint(t, byRun["run-base"], "fp-tie-error")
+	assert.Equal(t, goodTie, tieErr.ResultID, "good measurement beats a failed measurement at the same timestamp")
+	assert.Nil(t, tieErr.Error)
+
+	errOnly := ciReportOnlyRowForFingerprint(t, byRun["run-base"], "fp-error-only")
+	assert.Equal(t, failedLatest, errOnly.ResultID, "when only failed measurements exist, the latest failed row is surfaced")
+	assert.NotNil(t, errOnly.Error)
 }
 
 func newCIReportSeed(t *testing.T, st *db.Store, ctx context.Context) ciReportSeed {
