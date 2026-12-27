@@ -104,6 +104,10 @@ line. An array entry that BenchDB cannot read ends that file: its line has the
 error, and later entries are not sent. See
 [Submitting results](submitting-results.md) for the payload shape.
 
+If the server answers that a client sends too many requests, the CLI waits as
+long as the server asks and sends the result again, for up to 5 minutes. The
+limit is `BENCHDB_RATE_LIMIT_RPS` in [Operations](operations.md#configuration).
+
 ### `benchdb results get`
 
 Fetch one result as JSON:

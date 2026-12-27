@@ -174,6 +174,11 @@ func (l *ipRateLimiter) entryFor(key netip.Addr, now time.Time) *clientBuckets {
 		return l.overflow
 	}
 	entry := l.newClientBuckets(now)
+	if l.overflow != nil {
+		// The client may have just used the shared allowance, so moving to its
+		// own must not hand it a second burst.
+		*entry = *l.overflow
+	}
 	l.buckets[key] = entry
 	return entry
 }

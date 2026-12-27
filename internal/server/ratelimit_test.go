@@ -163,6 +163,33 @@ func TestRateLimitNormalizesIPv6To64AndBoundsMemory(t *testing.T) {
 	})
 }
 
+func TestRateLimitLeavingSharedAllowanceDoesNotRestoreBurst(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	limiter := newIPRateLimiter(RateLimitConfig{RequestsPerSecond: 1, Burst: 5, MaxEntries: 1})
+	tracked := netip.MustParseAddr("198.51.100.1")
+	client := netip.MustParseAddr("198.51.100.2")
+	burst := func(at time.Time) (allowed int) {
+		for range 10 {
+			if ok, _ := limiter.allow(client, true, at); ok {
+				allowed++
+			}
+		}
+		return allowed
+	}
+
+	ok, _ := limiter.allow(tracked, true, now)
+	require.True(t, ok)
+	// The only slot is taken, so the client uses the shared allowance.
+	ok, _ = limiter.allow(client, true, now)
+	require.True(t, ok)
+	assert.Equal(t, 5, burst(now.Add(4900*time.Millisecond)))
+	require.NotContains(t, limiter.buckets, client)
+	// The next cleanup frees the slot 100 ms later. The client moves to it with
+	// what was left, not with a second burst.
+	assert.Equal(t, 0, burst(now.Add(5*time.Second)))
+	assert.Contains(t, limiter.buckets, client)
+}
+
 func TestRateLimitRetainsEntriesUntilFullReplenishment(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 
