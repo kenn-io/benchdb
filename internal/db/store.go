@@ -778,6 +778,19 @@ func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string
 	return id, err
 }
 
+// FullCommitSHA returns the full SHA of the only stored commit that starts with
+// prefix, or storage.ErrNotFound when there is none or more than one.
+func (s *Store) FullCommitSHA(ctx context.Context, prefix, repository string) (string, error) {
+	found, err := s.q.SelectFullCommitSHAs(ctx, SelectFullCommitSHAsParams{Prefix: prefix, Repository: repository})
+	if err != nil {
+		return "", err
+	}
+	if len(found) != 1 {
+		return "", storage.ErrNotFound
+	}
+	return found[0], nil
+}
+
 // SelectUnknownCommitRepairCandidates returns commit rows that still need Git
 // metadata repair. Repository and cursor values are matched exactly as supplied.
 func (s *Store) SelectUnknownCommitRepairCandidates(

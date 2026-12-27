@@ -309,6 +309,9 @@ func loadConfig() (config, error) {
 		if err != nil {
 			return config{}, fmt.Errorf("parse BENCHDB_GITHUB_TIMEOUT %q: %w", v, err)
 		}
+		if d <= 0 {
+			return config{}, fmt.Errorf("BENCHDB_GITHUB_TIMEOUT %q must be greater than zero", v)
+		}
 		githubTimeout = d
 	}
 	githubClient, err := commitauth.Load()

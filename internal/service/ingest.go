@@ -325,7 +325,11 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, nil
 	}
 	repoURL := commit.NormalizeRepoURL(req.GitHub.Repository)
-	id, err := i.store.GetCommitID(ctx, req.GitHub.Commit, repoURL)
+	sha, err := fullCommitSHA(ctx, i.store, repoURL, req.GitHub.Commit)
+	if err != nil {
+		return nil, err
+	}
+	id, err := i.store.GetCommitID(ctx, sha, repoURL)
 	if err == nil {
 		return &id, nil
 	}
@@ -366,6 +370,23 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, fmt.Errorf("get-or-create commit: %w", err)
 	}
 	return &created, nil
+}
+
+// fullCommitSHA returns the full SHA when sha is the shortened SHA of one known
+// commit of the repository, and sha itself otherwise.
+func fullCommitSHA(ctx context.Context, store storage.Store, repository, sha string) (string, error) {
+	prefix, ok := commit.AbbreviatedSHA(sha)
+	if !ok {
+		return sha, nil
+	}
+	full, err := store.FullCommitSHA(ctx, prefix, repository)
+	if errors.Is(err, storage.ErrNotFound) {
+		return sha, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up shortened commit: %w", err)
+	}
+	return full, nil
 }
 
 // maxClockSkew is how far ahead of the server a result's timestamp may be.

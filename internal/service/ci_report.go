@@ -402,13 +402,23 @@ func (r *CIReporter) selectCIReportRuns(ctx context.Context, q CIReportQuery) (c
 
 func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) (ciReportRunSelection, error) {
 	repository := commit.NormalizeRepoURL(q.Repository)
-	sha := strings.TrimSpace(q.CommitSHA)
-	out := ciReportRunSelection{
-		repository: repository, commitSHA: &sha, commitSelector: true,
+	asked := strings.TrimSpace(q.CommitSHA)
+	sha, err := fullCommitSHA(ctx, r.store, repository, asked)
+	if err != nil {
+		return ciReportRunSelection{}, err
 	}
 	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	if err == nil && len(rows) == 0 && sha != asked {
+		// Results can also be stored under the shortened SHA, when GitHub was
+		// not asked or could not answer.
+		sha = asked
+		rows, err = r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	}
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
+	}
+	out := ciReportRunSelection{
+		repository: repository, commitSHA: &sha, commitSelector: true,
 	}
 	if len(q.RunIDs) == 0 {
 		out.runs = rows

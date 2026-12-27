@@ -83,11 +83,13 @@ func TestLoadConfigArchiveDirectories(t *testing.T) {
 	assert.Equal(t, 3, cfg.archive.Readers)
 }
 
-func TestLoadConfigRejectsInvalidArchiveResources(t *testing.T) {
+func TestLoadConfigRejectsInvalidLimits(t *testing.T) {
 	for _, tc := range []struct{ name, value string }{
 		{"BENCHDB_DUCKDB_THREADS", "two"},
 		{"BENCHDB_DUCKDB_READERS", "0"},
 		{"BENCHDB_DUCKDB_MEMORY_MB", "-1"},
+		{"BENCHDB_GITHUB_TIMEOUT", "0s"},
+		{"BENCHDB_GITHUB_TIMEOUT", "-1s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateLoadConfigEnv(t)

@@ -1,6 +1,16 @@
 -- name: GetCommitByShaRepo :one
 SELECT id FROM commit WHERE sha = $1 AND repository = $2;
 
+-- name: SelectFullCommitSHAs :many
+-- The range lets the unique index serve the lookup; "g" sorts after every
+-- hexadecimal digit. Two rows are enough to tell that the prefix is ambiguous.
+SELECT sha FROM commit
+WHERE sha >= sqlc.arg('prefix')::text AND sha < sqlc.arg('prefix')::text || 'g'
+  AND starts_with(sha, sqlc.arg('prefix')::text)
+  AND length(sha) >= 40
+  AND repository = sqlc.arg('repository')
+LIMIT 2;
+
 -- name: InsertCommit :one
 INSERT INTO commit (
   id, sha, parent, repository, message, author_name,
