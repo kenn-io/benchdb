@@ -660,30 +660,36 @@ func TestShortenedCommitJoinsDefaultBranchHistory(t *testing.T) {
 	}
 }
 
-func TestCIReportFindsResultsStoredUnderShortenedCommit(t *testing.T) {
+// TestRunStaysTogetherWhenFullCommitBecomesKnown covers a commit that was stored
+// under its shortened SHA because GitHub was not asked or did not answer.
+func TestRunStaysTogetherWhenFullCommitBecomesKnown(t *testing.T) {
 	ing, store, _, ctx := newIngester(t)
 	const sha = "02addad336ba19a654f9c857ede546331be7b631"
-	ciSubmit(t, ing, ctx, "short-run", sha[:9], 10)
-	// The full commit became known later, as when a backfill stores it.
+	first := ciSubmit(t, ing, ctx, "run", sha[:9], 10)
 	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
 	require.NoError(t, err)
+	second := ciSubmit(t, ing, ctx, "run", sha[:9], 11)
 
-	query := service.CIReportQuery{Repository: testRepo, CommitSHA: sha[:9]}
-	reporter := service.NewCIReporter(store, "")
-	report, err := reporter.Report(ctx, query)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"short-run"}, report.SelectedRunIDs)
+	ids := make([]*string, 0, 2)
+	for _, id := range []string{first.ID, second.ID} {
+		row, err := store.GetBenchmarkResultByID(ctx, id)
+		require.NoError(t, err)
+		ids = append(ids, row.CommitID)
+	}
+	require.NotNil(t, ids[0])
+	assert.Equal(t, ids[0], ids[1])
 
-	// Runs under the full SHA must not hide the earlier one.
-	ciSubmit(t, ing, ctx, "full-run", sha, 10)
-	report, err = reporter.Report(ctx, query)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"short-run", "full-run"}, report.SelectedRunIDs)
-	query.RunIDs = []string{"short-run"}
-	report, err = reporter.Report(ctx, query)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"short-run"}, report.SelectedRunIDs)
-	assert.Empty(t, report.MissingRunIDs)
+	for _, query := range []service.CIReportQuery{
+		{Repository: testRepo, CommitSHA: sha[:9]},
+		{RunIDs: []string{"run"}},
+	} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, query)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"run"}, report.SelectedRunIDs)
+		assert.Equal(t, 2, report.Summary.ContenderResults)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha[:9], *report.CommitSHA)
+	}
 }
 
 // TestSubmitWithGitHubProviderEndToEnd drives the full Leaf 2 path: enrichment

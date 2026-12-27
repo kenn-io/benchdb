@@ -325,11 +325,16 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, nil
 	}
 	repoURL := commit.NormalizeRepoURL(req.GitHub.Repository)
-	sha, err := fullCommitSHA(ctx, i.store, repoURL, req.GitHub.Commit)
-	if err != nil {
-		return nil, err
+	// A commit stored exactly as sent comes first. Otherwise, one run could be
+	// split between it and the full SHA when that becomes known later.
+	id, err := i.store.GetCommitID(ctx, req.GitHub.Commit, repoURL)
+	if errors.Is(err, storage.ErrNotFound) {
+		var sha string
+		if sha, err = fullCommitSHA(ctx, i.store, repoURL, req.GitHub.Commit); err != nil {
+			return nil, err
+		}
+		id, err = i.store.GetCommitID(ctx, sha, repoURL)
 	}
-	id, err := i.store.GetCommitID(ctx, sha, repoURL)
 	if err == nil {
 		return &id, nil
 	}
