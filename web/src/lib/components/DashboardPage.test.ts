@@ -107,6 +107,21 @@ describe("DashboardPage", () => {
     expect(within(q1).getAllByRole("img")).toHaveLength(2);
   });
 
+  it("shows a machine's label in place of its name", async () => {
+    const answer = GET.getMockImplementation()!;
+    GET.mockImplementation(async (path: string, config: never) => {
+      const res = await answer(path, config);
+      return path === "/api/dashboards/db" ? { ...res, data: { ...definition, machine_labels: { "bench-01": "16-core server" } } } : res;
+    });
+    const page = render(DashboardPage, { props: { route: saved({ machines: ["bench-01", "bench-02"] }) } });
+    const queries = await screen.findByRole("region", { name: "Queries" });
+    await fireEvent.click(within(await within(queries).findByRole("region", { name: "Changes on 16-core server" })).getByRole("button", { name: "Show" }));
+    expect(text(within(queries).getByRole("article", { name: "q1" }))).toContain("16-core server 1 s");
+    expect(text(screen.getByRole("region", { name: "Commit" }))).toContain("total on 16-core server 3 s");
+    expect(text(page.container)).toContain("bench-02");
+    expect(page.container.innerHTML.replaceAll(/href="[^"]*"/g, "")).not.toContain("bench-01");
+  });
+
   it("fits the y axis to the values", async () => {
     render(DashboardPage, { props: { route: saved() } });
     const q1 = await within(await screen.findByRole("region", { name: "Queries" })).findByRole("article", { name: "q1" });

@@ -34,13 +34,18 @@ func TestDashboardNormalizeNamesTheField(t *testing.T) {
 		"no repository":           {func(d *Dashboard) { d.Repository = "" }, "repository must be a URL"},
 		"repository without host": {func(d *Dashboard) { d.Repository = "org/repo" }, `got "org/repo"`},
 		"machine twice":           {func(d *Dashboard) { d.Machines = []string{"m1", "m1"} }, "machines[1]"},
-		"too many commits":        {func(d *Dashboard) { d.Commits = 1001 }, "commits must be between 1 and 1000"},
-		"no sections":             {func(d *Dashboard) { d.Sections = nil }, "sections must have 1"},
-		"section without title":   {func(d *Dashboard) { d.Sections[0].Title = "" }, "sections[0] needs a title"},
-		"section title twice":     {func(d *Dashboard) { d.Sections = append(d.Sections, d.Sections[0]) }, `the title "Queries"`},
-		"section without names":   {func(d *Dashboard) { d.Sections[0].Benchmarks = nil }, `section "Queries": benchmarks`},
-		"empty benchmark name":    {func(d *Dashboard) { d.Sections[0].Benchmarks = []string{""} }, "a benchmark name is empty"},
-		"total with a star":       {func(d *Dashboard) { d.Sections[0].Total = "db-*" }, "total names one benchmark"},
+		"label of a machine that is not listed": {func(d *Dashboard) {
+			d.Machines, d.MachineLabels = []string{"m1"}, map[string]string{"m2": "Laptop"}
+		}, `machines does not list "m2"`},
+		"empty label":           {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": " "} }, `the label of "m1"`},
+		"same label twice":      {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": "Laptop", "m2": "Laptop "} }, `"m1" and "m2" have the same label`},
+		"too many commits":      {func(d *Dashboard) { d.Commits = 1001 }, "commits must be between 1 and 1000"},
+		"no sections":           {func(d *Dashboard) { d.Sections = nil }, "sections must have 1"},
+		"section without title": {func(d *Dashboard) { d.Sections[0].Title = "" }, "sections[0] needs a title"},
+		"section title twice":   {func(d *Dashboard) { d.Sections = append(d.Sections, d.Sections[0]) }, `the title "Queries"`},
+		"section without names": {func(d *Dashboard) { d.Sections[0].Benchmarks = nil }, `section "Queries": benchmarks`},
+		"empty benchmark name":  {func(d *Dashboard) { d.Sections[0].Benchmarks = []string{""} }, "a benchmark name is empty"},
+		"total with a star":     {func(d *Dashboard) { d.Sections[0].Total = "db-*" }, "total names one benchmark"},
 	} {
 		d := validDashboard()
 		tt.change(&d)

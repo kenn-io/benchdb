@@ -29,6 +29,7 @@
     repository,
     section,
     machines,
+    labelOf,
     commits,
     view,
     cursor,
@@ -39,6 +40,8 @@
     repository: string;
     section: DashboardSection;
     machines: string[];
+    /** What the page calls a machine. */
+    labelOf: (machine: string) => string;
     commits: number;
     view: DashboardView;
     cursor: Cursor | null;
@@ -76,7 +79,7 @@
 
   const data = $derived(buildSection(section, trends, view.base, withEnded));
   const shown = $derived(data.machines.filter((machine) => machine.newestAt !== null));
-  const without = $derived(data.machines.filter((machine) => machine.newestAt === null).map((machine) => machine.name));
+  const without = $derived(data.machines.filter((machine) => machine.newestAt === null).map((machine) => labelOf(machine.name)));
   const ended = $derived(Math.max(0, ...data.machines.map((machine) => machine.ended)));
   const colors = $derived(machineColors(machines, resolvedTheme()));
   const span = $derived(view.range === "same" ? ratioSpan(shown.flatMap((machine) => machine.rows)) : null);
@@ -128,7 +131,7 @@
 
 {#snippet chart(row: SectionRow, machine: SectionMachine, height: number)}
   <div class="reading">
-    {#if shown.length > 1}<span class="machine"><span class="swatch" style:background={colors.get(machine.name)}></span>{machine.name}</span>{/if}
+    {#if shown.length > 1}<span class="machine"><span class="swatch" style:background={colors.get(machine.name)}></span>{labelOf(machine.name)}</span>{/if}
     <span class="value numeric" class:at-cursor={cursor !== null}>{valueOf(row)}</span>
     {#if cursor === null && row.changePercent !== null}
       <span class="change numeric {row.changeStatus}">{percent(row.changePercent)}{#if row.changeStatus !== ""}<span class="sr-only"> {row.changeStatus}</span>{/if}</span>
@@ -149,7 +152,7 @@
     {#each shown as machine (machine.name)}
       {@const newest = data.commits[machine.newestAt!]!}
       <p class="summary">
-        <span class="swatch" style:background={colors.get(machine.name)}></span>{machine.name}
+        <span class="swatch" style:background={colors.get(machine.name)}></span>{labelOf(machine.name)}
         · newest result <time datetime={newest.timestamp} title={newest.timestamp}>{relativeTime(newest.timestamp)}</time>
         · {plural(machine.measuredCommits, "commit")}{machine.olderCommits ? ", older ones left out" : ""}
         {#if moved(machine, "regressed") > 0}· <span class="regressed">{moved(machine, "regressed")} regressed</span>{/if}
@@ -168,7 +171,7 @@
   {:else if loading && trends.length === 0}
     <div class="panel state-panel loading-panel" aria-live="polite"><p>Loading…</p></div>
   {:else if shown.length === 0}
-    <div class="panel state-panel empty-panel"><p>No results on {machines.join(" or ")}</p></div>
+    <div class="panel state-panel empty-panel"><p>No results on {machines.map(labelOf).join(" or ")}</p></div>
   {:else}
     <div class="lead" class:without-total={!hasTotal}>
       {#if hasTotal}
@@ -185,8 +188,8 @@
       {/if}
       {#each shown as machine (machine.name)}
         {@const events = sectionEvents(machine)}
-        <div class="panel events" role="region" aria-label="Changes on {machine.name}">
-          <h3>Changes{shown.length > 1 ? ` on ${machine.name}` : ""}</h3>
+        <div class="panel events" role="region" aria-label="Changes on {labelOf(machine.name)}">
+          <h3>Changes{shown.length > 1 ? ` on ${labelOf(machine.name)}` : ""}</h3>
           {#if events.length === 0}<p class="quiet">None</p>{/if}
           <ol>
             {#each events as event (event.at)}
@@ -221,7 +224,7 @@
           <h3>{@render link(rows.find((row) => row !== undefined)!, label)}</h3>
           <div class="charts">
             {#each shown as machine, i (machine.name)}
-              <div>{#if rows[i] !== undefined}{@render chart(rows[i], machine, 140)}{:else}<p class="quiet">No results on {machine.name}</p>{/if}</div>
+              <div>{#if rows[i] !== undefined}{@render chart(rows[i], machine, 140)}{:else}<p class="quiet">No results on {labelOf(machine.name)}</p>{/if}</div>
             {/each}
           </div>
         </article>

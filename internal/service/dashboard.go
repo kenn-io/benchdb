@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ const (
 	maxDashboardSections = 50
 	maxSectionBenchmarks = 50
 	maxDashboardText     = 2000
+	maxMachineLabel      = 100
 )
 
 var dashboardNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`)
@@ -27,13 +29,15 @@ var dashboardNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-
 // Dashboard defines a page of related benchmarks. The YAML file that people
 // write and the JSON that the API takes have the same fields.
 type Dashboard struct {
-	Name        string             `json:"name" yaml:"name" doc:"Names the dashboard in its address: lowercase letters, digits, and hyphens."`
-	Title       string             `json:"title,omitempty" yaml:"title,omitempty" doc:"Heading of the page. Defaults to the name."`
-	Description string             `json:"description,omitempty" yaml:"description,omitempty" doc:"One or two sentences below the heading."`
-	Repository  string             `json:"repository" yaml:"repository" doc:"URL of the repository whose results it shows."`
-	Machines    []string           `json:"machines,omitempty" yaml:"machines,omitempty" doc:"Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results."`
-	Commits     int                `json:"commits,omitzero" yaml:"commits,omitempty" doc:"How many of the newest commits the page shows at first. Defaults to 500."`
-	Sections    []DashboardSection `json:"sections" yaml:"sections" nullable:"false" doc:"Groups of benchmarks, from top to bottom."`
+	Name        string   `json:"name" yaml:"name" doc:"Names the dashboard in its address: lowercase letters, digits, and hyphens."`
+	Title       string   `json:"title,omitempty" yaml:"title,omitempty" doc:"Heading of the page. Defaults to the name."`
+	Description string   `json:"description,omitempty" yaml:"description,omitempty" doc:"One or two sentences below the heading."`
+	Repository  string   `json:"repository" yaml:"repository" doc:"URL of the repository whose results it shows."`
+	Machines    []string `json:"machines,omitempty" yaml:"machines,omitempty" doc:"Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results."`
+	// MachineLabels is about what readers see. Queries and addresses use the hardware names.
+	MachineLabels map[string]string  `json:"machine_labels,omitempty" yaml:"machine_labels,omitempty" doc:"What the page calls a machine, by hardware name. The page shows the hardware name of any other machine."`
+	Commits       int                `json:"commits,omitzero" yaml:"commits,omitempty" doc:"How many of the newest commits the page shows at first. Defaults to 500."`
+	Sections      []DashboardSection `json:"sections" yaml:"sections" nullable:"false" doc:"Groups of benchmarks, from top to bottom."`
 }
 
 // DashboardSection is one group of benchmarks, such as the queries of a suite.
@@ -77,6 +81,21 @@ func (d *Dashboard) Normalize() error {
 		if strings.TrimSpace(machine) == "" || slices.Contains(d.Machines[:i], machine) {
 			return invalid("machines[%d] is empty or listed twice: %q", i, machine)
 		}
+	}
+	labeled := make(map[string]string, len(d.MachineLabels))
+	for _, machine := range slices.Sorted(maps.Keys(d.MachineLabels)) {
+		label := strings.TrimSpace(d.MachineLabels[machine])
+		if label == "" || len(label) > maxMachineLabel {
+			return invalid("machine_labels: the label of %q must have 1 to %d characters", machine, maxMachineLabel)
+		}
+		if len(d.Machines) > 0 && !slices.Contains(d.Machines, machine) {
+			return invalid("machine_labels: machines does not list %q", machine)
+		}
+		if other, ok := labeled[label]; ok {
+			return invalid("machine_labels: %q and %q have the same label", other, machine)
+		}
+		labeled[label] = machine
+		d.MachineLabels[machine] = label
 	}
 	if d.Commits < 0 || d.Commits > trendCommitsMax {
 		return invalid("commits must be between 1 and %d", trendCommitsMax)
