@@ -599,7 +599,7 @@ export interface CreateTokenOutputBody {
 }
 
 /**
- * What the page calls a machine, by hardware name. The page shows the hardware name of any other machine.
+ * What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
  */
 export type DashboardMachineLabels = {[key: string]: string};
 
@@ -619,7 +619,7 @@ export interface Dashboard {
   commits?: number;
   /** One or two sentences below the heading. */
   description?: string;
-  /** What the page calls a machine, by hardware name. The page shows the hardware name of any other machine. */
+  /** What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name. */
   machine_labels?: DashboardMachineLabels;
   /**
      * Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
@@ -637,7 +637,7 @@ export interface Dashboard {
 }
 
 /**
- * What the page calls a machine, by hardware name. The page shows the hardware name of any other machine.
+ * What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
  */
 export type SavedDashboardMachineLabels = {[key: string]: string};
 
@@ -648,7 +648,7 @@ export interface SavedDashboard {
   commits?: number;
   /** One or two sentences below the heading. */
   description?: string;
-  /** What the page calls a machine, by hardware name. The page shows the hardware name of any other machine. */
+  /** What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name. */
   machine_labels?: SavedDashboardMachineLabels;
   /**
      * Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.

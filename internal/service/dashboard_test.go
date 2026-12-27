@@ -44,9 +44,12 @@ func TestDashboardNormalizeNamesTheField(t *testing.T) {
 		"machine twice":           {func(d *Dashboard) { d.Machines = []string{"m1", "m1"} }, "machines[1]"},
 		"label of a machine that is not listed": {func(d *Dashboard) {
 			d.Machines, d.MachineLabels = []string{"m1"}, map[string]string{"m2": "Laptop"}
-		}, `machines does not list "m2"`},
-		"empty label":      {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": " "} }, `the label of "m1"`},
-		"same label twice": {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": "Laptop", "m2": "Laptop "} }, `both "m1" and "m2" as "Laptop"`},
+		}, `machines has to list "m2"`},
+		"empty label": {func(d *Dashboard) { d.Machines, d.MachineLabels = []string{"m1"}, map[string]string{"m1": " "} }, `the label of "m1"`},
+		"same label twice": {func(d *Dashboard) {
+			d.Machines, d.MachineLabels = []string{"m1", "m2"}, map[string]string{"m1": "Laptop", "m2": "Laptop "}
+		}, `both "m1" and "m2" as "Laptop"`},
+		"label without a list of machines": {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": "Laptop"} }, `machines has to list "m1"`},
 		"label that is another machine's name": {func(d *Dashboard) {
 			d.Machines, d.MachineLabels = []string{"m1", "m2"}, map[string]string{"m1": "m2"}
 		}, `both "m2" and "m1" as "m2"`},

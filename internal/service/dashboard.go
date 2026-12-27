@@ -35,7 +35,7 @@ type Dashboard struct {
 	Repository  string   `json:"repository" yaml:"repository" doc:"URL of the repository whose results it shows."`
 	Machines    []string `json:"machines,omitempty" yaml:"machines,omitempty" doc:"Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results."`
 	// MachineLabels is about what readers see. Queries and addresses use the hardware names.
-	MachineLabels map[string]string  `json:"machine_labels,omitempty" yaml:"machine_labels,omitempty" doc:"What the page calls a machine, by hardware name. The page shows the hardware name of any other machine."`
+	MachineLabels map[string]string  `json:"machine_labels,omitempty" yaml:"machine_labels,omitempty" doc:"What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name."`
 	Commits       int                `json:"commits,omitzero" yaml:"commits,omitempty" doc:"How many of the newest commits the page shows at first. Defaults to 500."`
 	Sections      []DashboardSection `json:"sections" yaml:"sections" nullable:"false" doc:"Groups of benchmarks, from top to bottom."`
 }
@@ -83,7 +83,7 @@ func (d *Dashboard) Normalize() error {
 		}
 	}
 	// A machine without a label shows its name, which no other machine's label may repeat.
-	shown := make(map[string]string, len(d.Machines)+len(d.MachineLabels))
+	shown := make(map[string]string, len(d.Machines))
 	for _, machine := range d.Machines {
 		if _, ok := d.MachineLabels[machine]; !ok {
 			shown[machine] = machine
@@ -94,8 +94,8 @@ func (d *Dashboard) Normalize() error {
 		if label == "" || len(label) > maxMachineLabel {
 			return invalid("machine_labels: the label of %q must have 1 to %d characters", machine, maxMachineLabel)
 		}
-		if len(d.Machines) > 0 && !slices.Contains(d.Machines, machine) {
-			return invalid("machine_labels: machines does not list %q", machine)
+		if !slices.Contains(d.Machines, machine) {
+			return invalid("machine_labels: machines has to list %q", machine)
 		}
 		if other, ok := shown[label]; ok {
 			return invalid("machine_labels: the page would show both %q and %q as %q", other, machine, label)

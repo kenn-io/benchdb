@@ -113,8 +113,10 @@ machine_labels:
 
 The label replaces the name everywhere on the dashboard, so a screenshot or a
 talk shows only the label. It does not hide the name: the page's address, other
-pages, and the API still have it. A machine without a label keeps its name. The
-page has to show a different name for each machine.
+pages, and the API still have it.
+
+`machines` has to list every machine that gets a label. A machine without one
+keeps its name. The page has to show a different name for each machine.
 
 ## Keep the file next to the benchmarks
 
