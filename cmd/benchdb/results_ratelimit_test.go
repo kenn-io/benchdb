@@ -36,7 +36,9 @@ func TestSubmitBodyWaitsOutRateLimit(t *testing.T) {
 				client, err := benchdb.NewHTTPClient("http://benchdb.example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					tries++
 					sent, err := io.ReadAll(r.Body)
-					assert.NoError(t, err)
+					if err != nil {
+						return nil, err
+					}
 					assert.Equal(t, payload, string(sent), "every try sends the whole result")
 					status, body, header := http.StatusCreated, `{"id":"res-1","history_fingerprint":"fp"}`, http.Header{"Content-Type": {"application/json"}}
 					if tries <= tc.refusals {
