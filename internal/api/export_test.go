@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"go.kenn.io/benchdb/internal/auth"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 // SignPendingForTest signs a pending-login cookie value so tests in other
@@ -24,9 +25,10 @@ func SignPendingCLIForTest(secret, state, nonce, verifier, cliRedirect, cliState
 	return auth.NewSigner(secret).Sign(blob)
 }
 
-// IssueCLICodeForTest issues a one-time CLI code for a user.
+// IssueCLICodeForTest issues a one-time CLI code for a user whose sessions have
+// never been ended.
 func (h *AuthHandler) IssueCLICodeForTest(userID string) string {
-	code, err := h.codes.Issue(context.Background(), userID)
+	code, err := h.codes.Issue(context.Background(), storage.Login{UserID: userID})
 	if err != nil {
 		panic(err)
 	}

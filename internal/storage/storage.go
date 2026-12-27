@@ -28,8 +28,12 @@ var ErrConflict = errors.New("storage: entity conflict")
 // ErrRunFinalized rejects new measurements after a report seals the run.
 var ErrRunFinalized = errors.New("benchmark run is finalized")
 
-// ErrUserDisabled rejects authentication and token minting for disabled accounts.
+// ErrUserDisabled rejects sign-in for disabled accounts.
 var ErrUserDisabled = errors.New("user account is disabled")
+
+// ErrLoginEnded rejects token minting when the account was disabled or signed
+// out after the login was checked.
+var ErrLoginEnded = errors.New("user account is disabled or the login has ended")
 
 // ErrEmailConflict rejects binding a new OIDC subject to an email already owned
 // by another account.
@@ -256,10 +260,19 @@ type APIToken struct {
 	RevokedAt   *time.Time
 }
 
-// InsertAPITokenParams is the columns for minting a token row. The adapter
-// generates the primary key; revoked_at and last_used_at start NULL.
+// Login is proof that a person's access was checked: their account, and its
+// session version at that moment. It stops being valid when the account is
+// disabled or signed out, because both raise the version.
+type Login struct {
+	UserID         string
+	SessionVersion int64
+}
+
+// InsertAPITokenParams is the columns for minting a token row, and the login
+// that asks for it. The adapter generates the primary key; revoked_at and
+// last_used_at start NULL.
 type InsertAPITokenParams struct {
-	UserID      string
+	Login
 	Name        string
 	TokenHash   string
 	TokenPrefix string
@@ -549,6 +562,12 @@ type User struct {
 	SessionVersion int64
 	OIDCIssuer     *string
 	OIDCSubject    *string
+}
+
+// Login returns a login for the account as it was when u was read. The caller
+// must have checked that the account is enabled.
+func (u User) Login() Login {
+	return Login{UserID: u.ID, SessionVersion: u.SessionVersion}
 }
 
 // BenchmarkResult is a stored result row read by primary key, with its foreign

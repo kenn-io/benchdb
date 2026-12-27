@@ -422,11 +422,12 @@ type CiRunReport struct {
 }
 
 type CliLoginCode struct {
-	CodeHash   string
-	UserID     string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	RedeemedAt *time.Time
+	CodeHash       string
+	UserID         string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	RedeemedAt     *time.Time
+	SessionVersion int64
 }
 
 type Commit struct {

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -436,18 +438,13 @@ func TestOIDCBindsIssuerAndSubjectAndRejectsReassignedEmail(t *testing.T) {
 	cb3 := tapi.Get("/api/auth/callback?state=st-3&code=c3", "Cookie: benchdb_pending="+pending3)
 	assert.Equal(t, http.StatusForbidden, cb3.Code, cb3.Body.String())
 
-	// Disabling Alice One purges pending CLI login codes, blocks exchange of
-	// any raced code, and blocks new OIDC logins.
+	// Disabling Alice One ends the CLI login and blocks new OIDC logins.
 	code := h.IssueCLICodeForTest(firstUser.ID)
 	_, _, err = store.DisableUserByEmail(ctx, "alice@example.com", time.Now().UTC())
 	require.NoError(t, err)
 
 	ex := tapi.Post("/api/auth/cli-exchange", map[string]any{"code": code, "name": "laptop"})
-	assert.Equal(t, http.StatusBadRequest, ex.Code, "pending code is deleted when user is disabled")
-
-	racedCode := h.IssueCLICodeForTest(firstUser.ID)
-	ex = tapi.Post("/api/auth/cli-exchange", map[string]any{"code": racedCode, "name": "laptop"})
-	assert.Equal(t, http.StatusForbidden, ex.Code, "disabled user cannot redeem even a raced code")
+	assert.Equal(t, http.StatusForbidden, ex.Code)
 
 	pending4 := api.SignPendingForTest(testSessionSecret, "st-4", "nc-4", "vf-4")
 	iss.SetNextIDToken(map[string]any{"nonce": "nc-4", "sub": "sub-alice-1", "email": "alice@example.com", "name": "Alice One"})
@@ -455,11 +452,12 @@ func TestOIDCBindsIssuerAndSubjectAndRejectsReassignedEmail(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, cb4.Code)
 }
 
-// hookedUserStore lets a test fail the account lookup or act right after a
-// login has been matched to its account.
+// hookedUserStore lets a test fail the account lookup, or act right after an
+// account has been read or a login has been matched to its account.
 type hookedUserStore struct {
 	*db.Store
 	lookupErr     error
+	afterLookup   func()
 	afterResolved func()
 }
 
@@ -467,7 +465,19 @@ func (s hookedUserStore) GetUserByID(ctx context.Context, id string) (storage.Us
 	if s.lookupErr != nil {
 		return storage.User{}, s.lookupErr
 	}
-	return s.Store.GetUserByID(ctx, id)
+	user, err := s.Store.GetUserByID(ctx, id)
+	if s.afterLookup != nil {
+		s.afterLookup()
+	}
+	return user, err
+}
+
+func (s hookedUserStore) GetAPITokenAndUserByHash(ctx context.Context, hash string) (storage.APIToken, storage.User, error) {
+	token, user, err := s.Store.GetAPITokenAndUserByHash(ctx, hash)
+	if s.afterLookup != nil {
+		s.afterLookup()
+	}
+	return token, user, err
 }
 
 func (s hookedUserStore) ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error) {
@@ -527,22 +537,92 @@ func TestDisablingDuringLoginEndsThatSession(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, me.Code, "re-enabling the account must not revive the session")
 }
 
-func TestEnablingAccountDropsEarlierCLICodes(t *testing.T) {
+// TestDisablingDuringTokenRequestEndsIt pins that a request which was accepted
+// before its account was disabled cannot produce an API token, even when the
+// account is enabled again before the request finishes.
+func TestDisablingDuringTokenRequestEndsIt(t *testing.T) {
+	type request struct {
+		api            humatest.TestAPI
+		session, token string
+	}
+	exchange := func(t *testing.T, r request, redirect *httptest.ResponseRecorder) int {
+		t.Helper()
+		require.Equal(t, http.StatusFound, redirect.Code, redirect.Body.String())
+		location, err := url.Parse(redirect.Header().Get("Location"))
+		require.NoError(t, err)
+		require.Equal(t, "127.0.0.1", location.Hostname())
+		return r.api.Post("/api/auth/cli-exchange", map[string]any{"code": location.Query().Get("code"), "name": "laptop"}).Code
+	}
+	cases := map[string]func(t *testing.T, r request) int{
+		"CLI login with a session": func(t *testing.T, r request) int {
+			return exchange(t, r, r.api.Get("/api/auth/cli-start?redirect_uri=http://127.0.0.1:5000/callback&state=s",
+				"Cookie: benchdb_session="+r.session))
+		},
+		"CLI login through the provider": func(t *testing.T, r request) int {
+			pending := api.SignPendingCLIForTest(testSessionSecret, "st", "nc", "vf", "http://127.0.0.1:5000/callback", "s")
+			return exchange(t, r, r.api.Get("/api/auth/callback?state=st&code=c", "Cookie: benchdb_pending="+pending))
+		},
+		"new token with a session": func(_ *testing.T, r request) int {
+			return r.api.Post("/api/tokens", map[string]any{"name": "ci"}, "Cookie: benchdb_session="+r.session).Code
+		},
+		"new token with a token": func(_ *testing.T, r request) int {
+			return r.api.Post("/api/tokens", map[string]any{"name": "ci"}, "Authorization: Bearer "+r.token).Code
+		},
+	}
+	for name, send := range cases {
+		t.Run(name, func(t *testing.T) {
+			pool, ctx := dbtest.NewPool(t)
+			store := db.NewStore(pool)
+			uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
+			require.NoError(t, err)
+			tok, err := auth.GenerateToken()
+			require.NoError(t, err)
+			_, err = store.CreateAPIToken(ctx, storage.InsertAPITokenParams{
+				UserID: uid, Name: "old", TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: time.Now().UTC(),
+			})
+			require.NoError(t, err)
+
+			var once sync.Once
+			toggle := func() {
+				once.Do(func() {
+					_, _, err := store.DisableUserByEmail(ctx, "dev@example.com", time.Now().UTC())
+					require.NoError(t, err)
+					_, err = store.EnableUserByEmail(ctx, "dev@example.com")
+					require.NoError(t, err)
+				})
+			}
+			users := hookedUserStore{Store: store, afterResolved: toggle, afterLookup: toggle}
+			iss := oidctestsupport.New(t)
+			iss.SetNextIDToken(map[string]any{"nonce": "nc", "sub": "sub-dev", "email": "dev@example.com", "name": "Dev"})
+			tapi := registerAuth(t, newHookedAuthHandler(t, iss, users))
+			sessions := auth.NewSessionSigner(testSessionSecret)
+			api.NewTokenHandler(store, auth.New("", false, users, sessions)).Register(tapi)
+
+			status := send(t, request{
+				api: tapi, session: sessions.Sign(uid, 0, time.Now().UTC().Add(time.Hour)), token: tok.Plaintext,
+			})
+			assert.Equal(t, http.StatusForbidden, status)
+			tokens, err := store.ListAPITokensByUser(ctx, uid)
+			require.NoError(t, err)
+			assert.Len(t, tokens, 1, "only the token from before the account was disabled")
+		})
+	}
+}
+
+func TestCLILoginWorksAfterAccountIsEnabledAgain(t *testing.T) {
 	h, store, ctx := newAuthHandler(t, oidctestsupport.New(t))
 	tapi := registerAuth(t, h)
 	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
 	require.NoError(t, err)
-
 	_, _, err = store.DisableUserByEmail(ctx, "dev@example.com", time.Now().UTC())
 	require.NoError(t, err)
-	// A login that was already under way gets its code after the disable.
-	early := h.IssueCLICodeForTest(uid)
-	_, err = store.EnableUserByEmail(ctx, "dev@example.com")
+	user, err := store.EnableUserByEmail(ctx, "dev@example.com")
 	require.NoError(t, err)
 
-	exchange := func(code string) int {
-		return tapi.Post("/api/auth/cli-exchange", map[string]any{"code": code, "name": "laptop"}).Code
-	}
-	assert.Equal(t, http.StatusBadRequest, exchange(early))
-	assert.Equal(t, http.StatusOK, exchange(h.IssueCLICodeForTest(uid)))
+	session := auth.NewSessionSigner(testSessionSecret).Sign(uid, user.SessionVersion, time.Now().UTC().Add(time.Hour))
+	start := tapi.Get("/api/auth/cli-start?redirect_uri=http://127.0.0.1:5000/callback&state=s", "Cookie: benchdb_session="+session)
+	location, err := url.Parse(start.Header().Get("Location"))
+	require.NoError(t, err)
+	resp := tapi.Post("/api/auth/cli-exchange", map[string]any{"code": location.Query().Get("code"), "name": "laptop"})
+	assert.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 }

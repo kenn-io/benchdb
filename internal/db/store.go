@@ -219,8 +219,8 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID string) error {
 }
 
 // DisableUserByEmail disables the user with the given email, ends their
-// sessions, revokes all active API tokens, and clears unredeemed CLI login
-// codes in one transaction.
+// sessions and CLI logins, and revokes all active API tokens in one
+// transaction.
 func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.Time) (storage.User, int64, error) {
 	nowUTC := now.UTC().Truncate(time.Microsecond)
 	var user storage.User
@@ -242,9 +242,6 @@ func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.T
 			RevokedAt: &nowUTC,
 		})
 		if err != nil {
-			return err
-		}
-		if err := q.DeleteUserCLILoginCodes(ctx, existing.ID); err != nil {
 			return err
 		}
 		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
@@ -274,7 +271,7 @@ func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.Us
 			return err
 		}
 		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
-		return q.DeleteUserCLILoginCodes(ctx, existing.ID)
+		return nil
 	})
 	return user, err
 }
@@ -305,26 +302,27 @@ func (s *Store) DeleteExpiredCLILoginCodes(ctx context.Context, now time.Time) e
 }
 
 // InsertCLILoginCode stores the hash of a short-lived one-time CLI login code.
-func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash, userID string, createdAt, expiresAt time.Time) error {
+func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash string, login storage.Login, createdAt, expiresAt time.Time) error {
 	return s.q.InsertCLILoginCode(ctx, InsertCLILoginCodeParams{
-		CodeHash:  codeHash,
-		UserID:    userID,
-		CreatedAt: createdAt,
-		ExpiresAt: expiresAt,
+		CodeHash:       codeHash,
+		UserID:         login.UserID,
+		SessionVersion: login.SessionVersion,
+		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 	})
 }
 
 // RedeemCLILoginCode marks an unexpired CLI login code as used and returns its
-// user id. ok is false when the code is unknown, expired, or already redeemed.
-func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (string, bool, error) {
-	userID, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
+// login. ok is false when the code is unknown, expired, or already redeemed.
+func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (storage.Login, bool, error) {
+	row, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return storage.Login{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return storage.Login{}, false, err
 	}
-	return userID, true, nil
+	return storage.Login{UserID: row.UserID, SessionVersion: row.SessionVersion}, true, nil
 }
 
 func (s *Store) CreateAlertRule(ctx context.Context, p storage.InsertAlertRuleParams) (storage.AlertRule, error) {
@@ -1553,19 +1551,19 @@ func seriesBrowseRecentCommitLimit(p storage.SeriesListParams) int32 {
 }
 
 // CreateAPIToken mints an api_token row with a generated id and returns the
-// id. last_used_at and revoked_at start NULL. A disabled account gets
-// storage.ErrUserDisabled.
+// id. last_used_at and revoked_at start NULL. It returns
+// storage.ErrLoginEnded when p.Login is no longer valid.
 func (s *Store) CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error) {
 	id, err := genID()
 	if err != nil {
 		return "", err
 	}
 	id, err = s.q.InsertAPIToken(ctx, InsertAPITokenParams{
-		ID: id, UserID: p.UserID, Name: p.Name,
+		ID: id, UserID: p.UserID, SessionVersion: p.SessionVersion, Name: p.Name,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: p.CreatedAt,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", storage.ErrUserDisabled
+		return "", storage.ErrLoginEnded
 	}
 	return id, err
 }
@@ -1582,6 +1580,20 @@ func (s *Store) GetAPITokenByHash(ctx context.Context, tokenHash string) (storag
 		return storage.APIToken{}, err
 	}
 	return apiTokenFromRow(row), nil
+}
+
+// GetAPITokenAndUserByHash returns the token row with the given hash and its
+// account, both read at the same moment, or storage.ErrNotFound.
+func (s *Store) GetAPITokenAndUserByHash(ctx context.Context, tokenHash string) (storage.APIToken, storage.User, error) {
+	row, err := s.q.GetAPITokenAndUserByHash(ctx, tokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.APIToken{}, storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.APIToken{}, storage.User{}, err
+	}
+	return apiTokenFromRow(row.ApiToken), userFromRow(row.ApiToken.UserID, row.Email, row.UserName,
+		row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
 // ListAPITokensByUser returns a user's tokens, newest first (secrets included

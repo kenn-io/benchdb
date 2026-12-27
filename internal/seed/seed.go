@@ -135,6 +135,7 @@ func Run(ctx context.Context, store storage.Store) (Summary, error) {
 // satisfies it.
 type DevTokenStore interface {
 	GetOrCreateUserByEmail(ctx context.Context, email, name, password string) (string, error)
+	GetUserByID(ctx context.Context, id string) (storage.User, error)
 	GetAPITokenByHash(ctx context.Context, tokenHash string) (storage.APIToken, error)
 	CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error)
 }
@@ -167,8 +168,12 @@ func DevToken(ctx context.Context, store DevTokenStore, plaintext string) (prefi
 	if err != nil {
 		return "", fmt.Errorf("get-or-create dev user: %w", err)
 	}
+	user, err := store.GetUserByID(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("read dev user: %w", err)
+	}
 	if _, err := store.CreateAPIToken(ctx, storage.InsertAPITokenParams{
-		UserID:      userID,
+		Login:       user.Login(),
 		Name:        "dev seed token",
 		TokenHash:   hash,
 		TokenPrefix: prefix,

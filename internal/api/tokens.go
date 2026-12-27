@@ -112,10 +112,10 @@ func (h *TokenHandler) create(ctx context.Context, in *createTokenInput) (*creat
 	}
 	now := time.Now().UTC()
 	id, err := h.store.CreateAPIToken(ctx, storage.InsertAPITokenParams{
-		UserID: p.UserID, Name: in.Body.Name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: now,
+		Login: p.Login, Name: in.Body.Name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: now,
 	})
-	if errors.Is(err, storage.ErrUserDisabled) {
-		return nil, huma.Error403Forbidden("account is disabled")
+	if errors.Is(err, storage.ErrLoginEnded) {
+		return nil, huma.Error403Forbidden(loginEndedMessage)
 	}
 	if err != nil {
 		return nil, err

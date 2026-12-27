@@ -10,6 +10,47 @@ import (
 	"time"
 )
 
+const getAPITokenAndUserByHash = `-- name: GetAPITokenAndUserByHash :one
+SELECT api_token.id, api_token.user_id, api_token.name, api_token.token_hash, api_token.token_prefix, api_token.created_at, api_token.last_used_at, api_token.revoked_at, "user".email, "user".name AS user_name,
+    "user".disabled_at, "user".session_version, "user".oidc_issuer, "user".oidc_subject
+FROM api_token
+JOIN "user" ON "user".id = api_token.user_id
+WHERE api_token.token_hash = $1
+`
+
+type GetAPITokenAndUserByHashRow struct {
+	ApiToken       ApiToken
+	Email          string
+	UserName       string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+// One statement, so the token and its account are read at the same moment.
+func (q *Queries) GetAPITokenAndUserByHash(ctx context.Context, tokenHash string) (GetAPITokenAndUserByHashRow, error) {
+	row := q.db.QueryRow(ctx, getAPITokenAndUserByHash, tokenHash)
+	var i GetAPITokenAndUserByHashRow
+	err := row.Scan(
+		&i.ApiToken.ID,
+		&i.ApiToken.UserID,
+		&i.ApiToken.Name,
+		&i.ApiToken.TokenHash,
+		&i.ApiToken.TokenPrefix,
+		&i.ApiToken.CreatedAt,
+		&i.ApiToken.LastUsedAt,
+		&i.ApiToken.RevokedAt,
+		&i.Email,
+		&i.UserName,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
 const getAPITokenByHash = `-- name: GetAPITokenByHash :one
 SELECT id, user_id, name, token_hash, token_prefix, created_at, last_used_at, revoked_at FROM api_token WHERE token_hash = $1
 `
@@ -54,6 +95,7 @@ const insertAPIToken = `-- name: InsertAPIToken :one
 WITH enabled_user AS (
     SELECT "user".id FROM "user"
     WHERE "user".id = $6 AND disabled_at IS NULL
+      AND session_version = $7
     FOR SHARE
 )
 INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at)
@@ -64,16 +106,19 @@ RETURNING id
 `
 
 type InsertAPITokenParams struct {
-	ID          string
-	Name        string
-	TokenHash   string
-	TokenPrefix string
-	CreatedAt   time.Time
-	UserID      string
+	ID             string
+	Name           string
+	TokenHash      string
+	TokenPrefix    string
+	CreatedAt      time.Time
+	UserID         string
+	SessionVersion int64
 }
 
-// The share lock makes this wait for a DisableUser that is still running, and
-// makes a later DisableUser wait for this row, so it can revoke the token.
+// The caller passes the session version it saw when it checked the person's
+// access. No row comes back when the account was disabled or signed out since
+// then. The share lock makes this wait for a DisableUser that is still running,
+// and makes a later DisableUser wait for this row, so it can revoke the token.
 func (q *Queries) InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertAPIToken,
 		arg.ID,
@@ -82,6 +127,7 @@ func (q *Queries) InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) 
 		arg.TokenPrefix,
 		arg.CreatedAt,
 		arg.UserID,
+		arg.SessionVersion,
 	)
 	var id string
 	err := row.Scan(&id)

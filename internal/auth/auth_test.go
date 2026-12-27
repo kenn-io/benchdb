@@ -95,8 +95,8 @@ func (erroringTokenStore) GetUserByID(context.Context, string) (storage.User, er
 	return storage.User{}, errors.New("connection refused")
 }
 
-func (erroringTokenStore) GetAPITokenByHash(context.Context, string) (storage.APIToken, error) {
-	return storage.APIToken{}, errors.New("connection refused")
+func (erroringTokenStore) GetAPITokenAndUserByHash(context.Context, string) (storage.APIToken, storage.User, error) {
+	return storage.APIToken{}, storage.User{}, errors.New("connection refused")
 }
 
 func (erroringTokenStore) TouchAPITokenLastUsed(context.Context, string, time.Time) error {

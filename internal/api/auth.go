@@ -52,6 +52,10 @@ type UserStore interface {
 // column for OIDC users; password login is retired, so it is never checked.
 const oidcMarkerPassword = "!"
 
+// loginEndedMessage answers a request for an API token whose login was ended
+// while the request was under way.
+const loginEndedMessage = "account is disabled or this login has ended; sign in again"
+
 // AuthHandler serves the OIDC login flow and session identity endpoints. A nil
 // oidc client means OIDC is not configured: login/callback return 501, while
 // logout and users/me still work off the session cookie alone.
@@ -154,7 +158,7 @@ func (h *AuthHandler) cliStart(ctx context.Context, in *cliStartInput) (*loginOu
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if user, err := h.sessionUser(ctx, in.Session); err == nil {
-		return h.redirectToLoopback(ctx, in.RedirectURI, in.State, user.ID)
+		return h.redirectToLoopback(ctx, in.RedirectURI, in.State, user.Login())
 	}
 	if h.oidc == nil {
 		return nil, huma.Error501NotImplemented("OIDC is not configured")
@@ -175,8 +179,8 @@ func (h *AuthHandler) sessionUser(ctx context.Context, session string) (storage.
 
 // redirectToLoopback issues a one-time code and 302s to the CLI's loopback
 // callback with code+state. It also clears any stale pending cookie.
-func (h *AuthHandler) redirectToLoopback(ctx context.Context, redirectURI, state, userID string) (*loginOutput, error) {
-	code, err := h.codes.Issue(ctx, userID)
+func (h *AuthHandler) redirectToLoopback(ctx context.Context, redirectURI, state string, login storage.Login) (*loginOutput, error) {
+	code, err := h.codes.Issue(ctx, login)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +237,7 @@ type cliExchangeOutput struct {
 }
 
 func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*cliExchangeOutput, error) {
-	userID, ok, err := h.codes.Redeem(ctx, in.Body.Code)
+	login, ok, err := h.codes.Redeem(ctx, in.Body.Code)
 	if err != nil {
 		return nil, err
 	}
@@ -250,10 +254,10 @@ func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*c
 	}
 	now := time.Now().UTC()
 	id, err := h.users.CreateAPIToken(ctx, storage.InsertAPITokenParams{
-		UserID: userID, Name: name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: now,
+		Login: login, Name: name, TokenHash: tok.Hash, TokenPrefix: tok.Prefix, CreatedAt: now,
 	})
-	if errors.Is(err, storage.ErrUserDisabled) {
-		return nil, huma.Error403Forbidden("account is disabled")
+	if errors.Is(err, storage.ErrLoginEnded) {
+		return nil, huma.Error403Forbidden(loginEndedMessage)
 	}
 	if err != nil {
 		return nil, err
@@ -318,11 +322,11 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 		return nil, err // unexpected: huma maps to 500
 	}
 	// The version was read with the enabled-account check, so disabling the
-	// account from here on ends this session too.
+	// account from here on ends this session, and the CLI login below, too.
 	session := h.sessions.Sign(user.ID, user.SessionVersion, time.Now().UTC().Add(auth.SessionMaxAge))
 	sessionCookie := h.cookie(auth.SessionCookieName, session, int(auth.SessionMaxAge.Seconds()), "/")
 	if pend.CLIRedirect != "" {
-		code, err := h.codes.Issue(ctx, user.ID)
+		code, err := h.codes.Issue(ctx, user.Login())
 		if err != nil {
 			return nil, err
 		}

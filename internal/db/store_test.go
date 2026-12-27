@@ -642,7 +642,7 @@ func TestCreateAPITokenWaitsForDisableInProgress(t *testing.T) {
 
 	require.NoError(t, disabling.Commit(ctx))
 	_, err = store.CreateAPIToken(ctx, params)
-	assert.ErrorIs(t, err, storage.ErrUserDisabled)
+	assert.ErrorIs(t, err, storage.ErrLoginEnded)
 }
 
 // TestAPITokenRoundTrip mints a token row and reads it back by hash, asserting

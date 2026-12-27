@@ -19,31 +19,24 @@ func (q *Queries) DeleteExpiredCLILoginCodes(ctx context.Context, expiresAt time
 	return err
 }
 
-const deleteUserCLILoginCodes = `-- name: DeleteUserCLILoginCodes :exec
-DELETE FROM cli_login_code WHERE user_id = $1 AND redeemed_at IS NULL
-`
-
-func (q *Queries) DeleteUserCLILoginCodes(ctx context.Context, userID string) error {
-	_, err := q.db.Exec(ctx, deleteUserCLILoginCodes, userID)
-	return err
-}
-
 const insertCLILoginCode = `-- name: InsertCLILoginCode :exec
-INSERT INTO cli_login_code (code_hash, user_id, created_at, expires_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO cli_login_code (code_hash, user_id, session_version, created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertCLILoginCodeParams struct {
-	CodeHash  string
-	UserID    string
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	CodeHash       string
+	UserID         string
+	SessionVersion int64
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
 }
 
 func (q *Queries) InsertCLILoginCode(ctx context.Context, arg InsertCLILoginCodeParams) error {
 	_, err := q.db.Exec(ctx, insertCLILoginCode,
 		arg.CodeHash,
 		arg.UserID,
+		arg.SessionVersion,
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
@@ -56,7 +49,7 @@ SET redeemed_at = $2
 WHERE code_hash = $1
   AND redeemed_at IS NULL
   AND expires_at >= $2
-RETURNING user_id
+RETURNING user_id, session_version
 `
 
 type RedeemCLILoginCodeParams struct {
@@ -64,9 +57,14 @@ type RedeemCLILoginCodeParams struct {
 	RedeemedAt *time.Time
 }
 
-func (q *Queries) RedeemCLILoginCode(ctx context.Context, arg RedeemCLILoginCodeParams) (string, error) {
+type RedeemCLILoginCodeRow struct {
+	UserID         string
+	SessionVersion int64
+}
+
+func (q *Queries) RedeemCLILoginCode(ctx context.Context, arg RedeemCLILoginCodeParams) (RedeemCLILoginCodeRow, error) {
 	row := q.db.QueryRow(ctx, redeemCLILoginCode, arg.CodeHash, arg.RedeemedAt)
-	var user_id string
-	err := row.Scan(&user_id)
-	return user_id, err
+	var i RedeemCLILoginCodeRow
+	err := row.Scan(&i.UserID, &i.SessionVersion)
+	return i, err
 }

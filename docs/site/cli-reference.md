@@ -394,9 +394,9 @@ benchdb admin users disable --email former@example.com
 | `--email` | none, required | Email address of the user to disable. |
 | `--format` | `text` | Output format: `text` or `json`. |
 
-In one database transaction, the command marks the account disabled, invalidates
-all existing browser sessions for that user, revokes all active API tokens, and
-deletes any pending CLI login codes. Disabled accounts cannot sign in through
+In one database transaction, the command marks the account disabled, ends all
+of that user's browser sessions and unfinished CLI logins, and revokes all
+active API tokens. Disabled accounts cannot sign in through
 OIDC or mint tokens until re-enabled.
 
 ### `benchdb admin users enable`
