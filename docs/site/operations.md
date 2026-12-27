@@ -653,8 +653,13 @@ already pass it.
 The image is based on [distroless](https://github.com/GoogleContainerTools/distroless)
 Debian and runs as UID and GID `65532`. It has no shell, package manager, or
 wget, so `docker exec` and `kubectl exec` can run only `benchdb` itself. To look
-at the archive files, mount the volume in another container. Use the built-in
-health command in an exec-form health check:
+at the archive files, mount the volume in another container.
+
+The account's home directory is `/home/nonroot`. Mount shared AWS config and
+credentials files in `/home/nonroot/.aws`, or point `AWS_CONFIG_FILE` and
+`AWS_SHARED_CREDENTIALS_FILE` at them.
+
+Use the built-in health command in an exec-form health check:
 
 ```yaml
 healthcheck:
