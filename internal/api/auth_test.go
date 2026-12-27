@@ -526,3 +526,23 @@ func TestDisablingDuringLoginEndsThatSession(t *testing.T) {
 	me := tapi.Get("/api/users/me", "Cookie: benchdb_session="+cookies[0].Value)
 	assert.Equal(t, http.StatusUnauthorized, me.Code, "re-enabling the account must not revive the session")
 }
+
+func TestEnablingAccountDropsEarlierCLICodes(t *testing.T) {
+	h, store, ctx := newAuthHandler(t, oidctestsupport.New(t))
+	tapi := registerAuth(t, h)
+	uid, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Dev", "!")
+	require.NoError(t, err)
+
+	_, _, err = store.DisableUserByEmail(ctx, "dev@example.com", time.Now().UTC())
+	require.NoError(t, err)
+	// A login that was already under way gets its code after the disable.
+	early := h.IssueCLICodeForTest(uid)
+	_, err = store.EnableUserByEmail(ctx, "dev@example.com")
+	require.NoError(t, err)
+
+	exchange := func(code string) int {
+		return tapi.Post("/api/auth/cli-exchange", map[string]any{"code": code, "name": "laptop"}).Code
+	}
+	assert.Equal(t, http.StatusBadRequest, exchange(early))
+	assert.Equal(t, http.StatusOK, exchange(h.IssueCLICodeForTest(uid)))
+}

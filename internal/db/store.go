@@ -257,20 +257,26 @@ func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.T
 }
 
 // EnableUserByEmail clears disabled_at for the user with the given email.
-// Previously revoked tokens and invalidated sessions stay revoked.
+// Previously revoked tokens and ended sessions stay that way, and a CLI login
+// that began before the account was enabled has to start again.
 func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.User, error) {
-	existing, err := s.q.GetUserRowByEmail(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return storage.User{}, storage.ErrNotFound
-	}
-	if err != nil {
-		return storage.User{}, err
-	}
-	row, err := s.q.EnableUser(ctx, existing.ID)
-	if err != nil {
-		return storage.User{}, err
-	}
-	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+	var user storage.User
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.EnableUser(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		return q.DeleteUserCLILoginCodes(ctx, existing.ID)
+	})
+	return user, err
 }
 
 func userFromRow(id, email, name string, disabledAt *time.Time, sessionVersion int64, issuer, subject *string) storage.User {
