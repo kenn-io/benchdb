@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Operations
+description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
+generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
+---
 # Operations
 
 This page is for operators who deploy and run a BenchDB server. It covers
@@ -59,7 +65,9 @@ Startup also enforces these rules:
   `BENCHDB_SESSION_SECRET`.
 - GitHub commit metadata uses either `GITHUB_API_TOKEN` or all three
   `BENCHDB_COMMIT_GITHUB_APP_*` settings, never both. With neither, BenchDB
-  builds commit rows from the result payload without calling GitHub. Those rows
+  builds commit rows from the result payload without calling GitHub. A commit
+  counts as on the default branch unless its result sets `github.branch` or
+  `github.pr_number`. Those rows
   have no message or author, and the result timestamp stands in for the commit
   time.
 - Anyone who can open BenchDB can read the commit subjects, authors, and dates

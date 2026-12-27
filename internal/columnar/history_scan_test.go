@@ -14,7 +14,8 @@ import (
 )
 
 // unrelatedDimensions is how many info and commit rows no request references.
-const unrelatedDimensions = 20000
+// It exceeds what all lookups of one test fetch together.
+const unrelatedDimensions = 100
 
 // lookbackHistory drops what a lookback read leaves out from the rows of the
 // PostgreSQL query that serves as its reference.
@@ -33,7 +34,7 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	require.NoError(t, err)
 	baseline, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.BaselineResultID)
 	require.NoError(t, err)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	want, err := pg.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
 	require.NoError(t, err)

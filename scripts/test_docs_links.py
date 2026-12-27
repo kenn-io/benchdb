@@ -123,6 +123,19 @@ class DocsLinksTest(unittest.TestCase):
         ):
             validate_docs_links([docs])
 
+    def test_accepts_frontmatter_before_title(self) -> None:
+        docs = self.make_docs()
+        page = docs / "metadata.md"
+        page.write_text("---\ntitle: Example\n---\n# Title\n", encoding="utf-8")
+        validate_docs_links([page])
+
+    def test_rejects_frontmatter_without_title(self) -> None:
+        docs = self.make_docs()
+        page = docs / "metadata.md"
+        page.write_text("---\ntitle: Example\n---\nBody\n", encoding="utf-8")
+        with self.assertRaisesRegex(DocsLinkError, r"metadata\.md: first non-empty line must be an H1 title"):
+            validate_docs_links([page])
+
     def test_rejects_markdown_page_without_top_level_title(self) -> None:
         docs = self.make_docs()
         (docs / "untitled.md").write_text("## Untitled\n\nBody\n", encoding="utf-8")

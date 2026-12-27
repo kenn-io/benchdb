@@ -144,6 +144,7 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		compareCommand(stdout),
 		seriesCommand(stdout),
 		trendsCommand(stdout),
+		dashboardsCommand(stdout),
 		historyCommand(stdout),
 		ciCommand(stdout),
 		openAPICommand(stdout),

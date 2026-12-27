@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Upgrading BenchDB
+description: Upgrade or roll back a server while preserving its database and archive.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-29T20:15:48Z"}
+---
 # Upgrading BenchDB
 
 This page is for operators moving a BenchDB server to a newer version. It
