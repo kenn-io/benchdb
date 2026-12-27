@@ -24,7 +24,8 @@ match both values, so the submitted payloads must agree with the report:
 
 - `github.commit` must equal the SHA passed to `--commit`.
 - `github.repository` must normalize to the repository passed to
-  `--repository`.
+  `--repository`. BenchDB removes credentials and trailing slashes and rewrites
+  `git@github.com:`, but `project` and `project.git` do not match.
 
 A common mistake is to stamp payloads with a merge commit and report on the head
 commit. Results with a different commit, or with no commit, leave the report

@@ -99,6 +99,14 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	if err := validateCommit(req.GitHub.Commit); err != nil {
 		return nil, err
 	}
+	// An unset CI variable leaves these blank instead of absent. Results of
+	// unrelated jobs would then share one run or belong to no project.
+	if strings.TrimSpace(req.RunID) == "" {
+		return nil, &ValidationError{Message: "run_id must not be blank"}
+	}
+	if strings.TrimSpace(commit.NormalizeRepoURL(req.GitHub.Repository)) == "" {
+		return nil, &ValidationError{Message: "github.repository must not be blank"}
+	}
 	if req.Error.Present && req.Error.Null {
 		return nil, &ValidationError{Message: "error: null is not allowed; omit the field or send an object"}
 	}
