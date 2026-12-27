@@ -133,9 +133,13 @@ share the same commits from left to right.
   percentage.
 - **A triangle** marks a [lasting change](regression-analysis.md#lasting-changes):
   green for better, red for worse.
-- **Changes** lists the commits with lasting changes, newest first, with links
-  to GitHub. **Commits since the last result** shows every commit that can be
-  the cause when some of them were not measured.
+- **Changes** lists the lasting changes, newest first, with links to GitHub. An
+  entry names a commit only if it must be the cause: the commit before it was
+  measured too. Otherwise, the entry says between which two measured commits the
+  change lies, and how many commits can be the cause. The earlier of the two is
+  not one of them, the later one is. To find the commit, measure those in
+  between. Changes in different ranges get an entry each. Without a number,
+  BenchDB does not know every commit in the range.
 - **Point at a chart** to read every chart at the same commit. Click to keep
   that commit. The arrow keys then move to the next one, and links open the
   result or compare it with the one before. With the keyboard, use **Choose a

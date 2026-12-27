@@ -8564,6 +8564,9 @@ type TrendStep struct {
 	// Before Level before the step.
 	Before float64 `json:"before"`
 
+	// Candidates Number of commits after previous_commit, up to and including commit. With 1, commit is the cause. Null if BenchDB does not know every commit between the two.
+	Candidates *int64 `json:"candidates"`
+
 	// ChangePercent Positive means a higher value.
 	ChangePercent float64 `json:"change_percent"`
 

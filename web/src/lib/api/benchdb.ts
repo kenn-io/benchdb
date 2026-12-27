@@ -1349,6 +1349,11 @@ export interface TrendStep {
   after: number;
   /** Level before the step. */
   before: number;
+  /**
+     * Number of commits after previous_commit, up to and including commit. With 1, commit is the cause. Null if BenchDB does not know every commit between the two.
+     * @nullable
+     */
+  candidates: number | null;
   /** Positive means a higher value. */
   change_percent: number;
   /** Index into commits of the first result at the new level. */

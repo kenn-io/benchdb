@@ -21,6 +21,7 @@
   import { machineColors } from "../machine-colors";
   import { interceptNavClick, navigate, type DashboardView } from "../router";
   import { resolvedTheme } from "../theme.svelte";
+  import CommitName from "./CommitName.svelte";
   import CommitTitle from "./CommitTitle.svelte";
   import DashboardChart from "./DashboardChart.svelte";
 
@@ -189,13 +190,22 @@
           <h3>Changes{shown.length > 1 ? ` on ${machine.name}` : ""}</h3>
           {#if events.length === 0}<p class="quiet">None</p>{/if}
           <ol>
-            {#each events as event (event.at)}
+            {#each events as event (`${event.previousAt} ${event.at}`)}
               {@const commit = data.commits[event.at]!}
               {@const before = data.commits[event.previousAt]!}
-              {@const between = event.previousAt < event.at ? githubLink(repository, "compare", `${before.sha}...${commit.sha}`) : null}
+              {@const range = event.previousAt < event.at ? githubLink(repository, "compare", `${before.sha}...${commit.sha}`) : null}
+              {@const hasStep = event.total !== null || event.changes.length > 0}
               {@const about = event.total !== null || event.changes.length === 0 ? (machine.total ?? machine.rows[0]!) : event.changes[0]!}
               <li>
-                <p class="title"><CommitTitle {repository} title={commit.title} /></p>
+                <p class="title">
+                  {#if event.candidates === 1}
+                    <CommitTitle {repository} title={commit.title} />
+                  {:else if hasStep}
+                    Between <CommitName {repository} commit={before} /> and <CommitName {repository} {commit} />
+                  {:else}
+                    From <CommitName {repository} {commit} /> on
+                  {/if}
+                </p>
                 <p>
                   {#if event.total !== null}<span class={event.total.status}>total {percent(event.total.changePercent)}</span>{/if}
                   {#if count(event.changes, "regressed") > 0}<span class="regressed">{count(event.changes, "regressed")} regressed</span>{/if}
@@ -205,7 +215,11 @@
                 {#if event.newSeries > 0}<p class="new-series">New history: {event.changedContext.join(", ")}</p>{/if}
                 <p class="links">
                   <button type="button" class="link" onclick={() => onpick(cursorAt(event.at, about))}>Show</button>
-                  {#if between !== null}<a href={between} target="_blank" rel="noreferrer">Commits since the last result</a>{/if}
+                  {#if hasStep && event.candidates !== 1 && range !== null}
+                    <a href={range} target="_blank" rel="noreferrer">{event.candidates === null ? "Commits in this range" : plural(event.candidates, "commit")}</a>
+                  {:else if hasStep && event.candidates !== null && event.candidates > 1}
+                    <span class="quiet">{plural(event.candidates, "commit")}</span>
+                  {/if}
                 </p>
               </li>
             {/each}

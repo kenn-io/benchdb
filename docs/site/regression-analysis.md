@@ -128,7 +128,10 @@ ends and the next begins. A step
 
 A step names two commits. The change came after `previous_commit`, the last
 result at the old level, and no later than `commit`, the first result at the new
-one. If commits between them were not measured, any of them can be the cause.
+one. `candidates` is the number of commits that can be the cause: 1 if the two
+follow each other, and more if commits between them were not measured. It is
+`null` if BenchDB does not know every commit in between. For repositories on
+GitHub, BenchDB reads the missing ones itself.
 
 Each commit counts once. If it has several results, the middle one by value
 counts, or the better of the two in the middle. The search skips zeros and

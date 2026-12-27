@@ -25,6 +25,8 @@ export interface SectionStep {
   at: number;
   /** The last result at the old level. */
   previousAt: number;
+  /** How many commits after previousAt, up to at, can be the cause, or null when unknown. */
+  candidates: number | null;
   changePercent: number;
   status: ChangeStatus;
 }
@@ -75,11 +77,14 @@ export interface SectionEventChange {
   status: ChangeStatus;
 }
 
-/** SectionEvent is a commit at which something moved, or at which new series start. */
+/** SectionEvent is a range of commits in which something moved, or at whose end new
+ * series start. Changes that lie in different ranges are different events. */
 export interface SectionEvent {
   at: number;
   /** Any commit after this one, up to at, can be the cause. */
   previousAt: number;
+  /** How many commits that are. With 1, the commit at the end is the cause. Null when unknown. */
+  candidates: number | null;
   total: SectionEventChange | null;
   /** Largest change first, without the total. */
   changes: SectionEventChange[];
@@ -215,6 +220,7 @@ function buildRow(key: string, label: string, series: TrendSeries[], at: number[
     steps: one.steps.map((step) => ({
       at: at[step.commit]!,
       previousAt: at[step.previous_commit]!,
+      candidates: step.candidates,
       changePercent: step.change_percent,
       status: step.status,
     })),
@@ -264,15 +270,13 @@ export function sortByChange(rows: readonly SectionRow[]): SectionRow[] {
   return [...rows].sort((a, b) => Math.abs(b.changePercent ?? 0) - Math.abs(a.changePercent ?? 0));
 }
 
-/** sectionEvents lists the commits at which a machine's benchmarks moved, newest first. */
+/** sectionEvents lists the ranges of commits in which a machine's benchmarks moved, newest first. */
 export function sectionEvents(machine: SectionMachine): SectionEvent[] {
-  const events = new Map<number, SectionEvent>();
-  const eventAt = (at: number, previousAt: number): SectionEvent => {
-    const event = events.get(at) ?? {
-      at, previousAt, total: null, changes: [], newSeries: 0, changedContext: [],
-    };
-    event.previousAt = Math.min(event.previousAt, previousAt);
-    events.set(at, event);
+  const events = new Map<string, SectionEvent>();
+  const eventIn = (previousAt: number, at: number): SectionEvent => {
+    const key = `${previousAt} ${at}`;
+    const event = events.get(key) ?? { at, previousAt, candidates: null, total: null, changes: [], newSeries: 0, changedContext: [] };
+    events.set(key, event);
     return event;
   };
   for (const row of machine.total === null ? machine.rows : [machine.total, ...machine.rows]) {
@@ -280,14 +284,15 @@ export function sectionEvents(machine: SectionMachine): SectionEvent[] {
     byStart.forEach((piece, i) => {
       for (const step of piece.steps) {
         const change = { key: row.key, label: row.label, changePercent: step.changePercent, status: step.status };
-        const event = eventAt(step.at, step.previousAt);
+        const event = eventIn(step.previousAt, step.at);
+        event.candidates = step.candidates;
         if (row === machine.total) event.total = change;
         else event.changes.push(change);
       }
       const previous = byStart[i - 1];
       const start = piece.points[0]?.at;
       if (previous === undefined || start === undefined) return;
-      const event = eventAt(start, previous.points.filter((point) => point.at < start).at(-1)?.at ?? start);
+      const event = eventIn(previous.points.filter((point) => point.at < start).at(-1)?.at ?? start, start);
       event.newSeries += 1;
       event.changedContext = [...new Set([...event.changedContext, ...changedKeys(previous.context, piece.context)])].sort();
     });
@@ -295,7 +300,7 @@ export function sectionEvents(machine: SectionMachine): SectionEvent[] {
   for (const event of events.values()) {
     event.changes.sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
   }
-  return [...events.values()].sort((a, b) => b.at - a.at);
+  return [...events.values()].sort((a, b) => b.at - a.at || b.previousAt - a.previousAt);
 }
 
 function changedKeys(before: Record<string, unknown>, after: Record<string, unknown>): string[] {

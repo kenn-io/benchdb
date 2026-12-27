@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,6 +19,8 @@ import (
 const (
 	trendCommitsDefault = 500
 	trendCommitsMax     = 1000
+	// trendCandidatesMax bounds the walk through the history behind one step.
+	trendCandidatesMax = 1000
 )
 
 // ErrTooManySeries reports a trend request with too many series in its answer.
@@ -77,6 +80,7 @@ type TrendPoint struct {
 type TrendStep struct {
 	Commit         int     `json:"commit" doc:"Index into commits of the first result at the new level."`
 	PreviousCommit int     `json:"previous_commit" doc:"Index into commits of the last result at the old level. Any commit after it, up to and including commit, can be the cause."`
+	Candidates     *int    `json:"candidates" doc:"Number of commits after previous_commit, up to and including commit. With 1, commit is the cause. Null if BenchDB does not know every commit between the two."`
 	Before         float64 `json:"before" doc:"Level before the step."`
 	After          float64 `json:"after" doc:"Level after the step."`
 	ChangePercent  float64 `json:"change_percent" doc:"Positive means a higher value."`
@@ -128,11 +132,43 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 			out.Series = append(out.Series, series)
 		}
 	}
+	if err := r.countCandidates(ctx, out); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out.Series, func(a, b TrendSeries) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Points[0].Commit, b.Points[0].Commit),
 			cmp.Compare(a.HistoryFingerprint, b.HistoryFingerprint))
 	})
 	return out, nil
+}
+
+// countCandidates finds out how many commits can be the cause of each step. The
+// measured commits do not show it: those between them have no result.
+func (r *Reader) countCandidates(ctx context.Context, trends *Trends) error {
+	rangeOf := func(step TrendStep) storage.CommitRange {
+		return storage.CommitRange{Earlier: trends.Commits[step.PreviousCommit].Sha, Later: trends.Commits[step.Commit].Sha}
+	}
+	wanted := make(map[storage.CommitRange]struct{})
+	for _, series := range trends.Series {
+		for _, step := range series.Steps {
+			wanted[rangeOf(step)] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	counts, err := r.store.CountCommitsBetween(ctx, trends.Repository, slices.Collect(maps.Keys(wanted)), trendCandidatesMax)
+	if err != nil {
+		return fmt.Errorf("count commits behind steps: %w", err)
+	}
+	for _, series := range trends.Series {
+		for i, step := range series.Steps {
+			if count, ok := counts[rangeOf(step)]; ok {
+				series.Steps[i].Candidates = &count
+			}
+		}
+	}
+	return nil
 }
 
 // trendSeries lists the series whose benchmark name matches one of the query's.

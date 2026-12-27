@@ -31,6 +31,32 @@ WHERE NOT EXISTS (
 )
 LIMIT 1;
 
+-- name: CountCommitsBetween :many
+-- Follows the parents of each later commit to its earlier one and counts the
+-- steps: the commits after the earlier one, up to and including the later one.
+-- A pair has no row if a commit on the way is not stored, if the earlier one is
+-- not an ancestor, or if more than depth_limit commits lie between them.
+-- The empty text leaves only the index on sha. Right after a large import, the
+-- planner would else scan the whole repository for each commit.
+WITH RECURSIVE pair AS (
+  SELECT earlier.sha AS earlier, later.sha AS later
+  FROM unnest(sqlc.arg('earlier')::text[]) WITH ORDINALITY AS earlier(sha, ord)
+  JOIN unnest(sqlc.arg('later')::text[]) WITH ORDINALITY AS later(sha, ord) USING (ord)
+), chain AS (
+  SELECT pair.earlier, pair.later, pair.later AS sha, 0::integer AS depth
+  FROM pair
+
+  UNION ALL
+
+  SELECT chain.earlier, chain.later, c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.sha = chain.sha AND c.repository || '' = sqlc.arg('repository')::text
+  WHERE chain.sha <> chain.earlier AND c.parent <> '' AND chain.depth < sqlc.arg('depth_limit')::integer
+)
+SELECT chain.earlier::text AS earlier, chain.later::text AS later, chain.depth::integer AS commits
+FROM chain
+WHERE chain.sha = chain.earlier;
+
 -- name: SelectRepositories :many
 -- Repositories that still have benchmark results in hot storage, the backlog,
 -- or the archive. run_membership counts every live result and drops a run's
