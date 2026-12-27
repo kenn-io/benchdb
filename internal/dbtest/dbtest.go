@@ -16,12 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"go.kenn.io/benchdb/internal/db"
 )
+
+// asPostgres starts the image as the user its entrypoint would switch to.
+var asPostgres = testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "postgres" })
 
 var sharedServer struct {
 	mu            sync.Mutex
@@ -51,7 +55,7 @@ func Main(m *testing.M) {
 
 // NewPool returns an isolated database with the BenchDB schema. Copies share
 // archive_dataset.id; use NewEmptyPool and db.Migrate for a distinct dataset.
-func NewPool(t *testing.T) (*pgxpool.Pool, context.Context) {
+func NewPool(t testing.TB) (*pgxpool.Pool, context.Context) {
 	return newPool(t, "benchdb")
 }
 
@@ -60,7 +64,7 @@ func NewEmptyPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	return newPool(t, "template0")
 }
 
-func newPool(t *testing.T, template string) (*pgxpool.Pool, context.Context) {
+func newPool(t testing.TB, template string) (*pgxpool.Pool, context.Context) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping Postgres-backed test in -short mode")
@@ -73,7 +77,7 @@ func newPool(t *testing.T, template string) (*pgxpool.Pool, context.Context) {
 	if sharedServer.config == nil {
 		var container *postgres.PostgresContainer
 		container, startErr = retryReaperRace(serverCtx, t, "start Postgres", func() (*postgres.PostgresContainer, error) {
-			started, err := postgres.Run(serverCtx, Postgres15Image,
+			started, err := postgres.Run(serverCtx, Postgres15Image, asPostgres,
 				postgres.WithDatabase("benchdb"), postgres.WithUsername("postgres"),
 				postgres.WithPassword("postgres"), postgres.BasicWaitStrategies())
 			if err != nil {
@@ -158,7 +162,7 @@ func newPool(t *testing.T, template string) (*pgxpool.Pool, context.Context) {
 }
 
 // DropDatabaseOnCleanup removes a test-owned database after its pool closes.
-func DropDatabaseOnCleanup(t *testing.T, config *pgx.ConnConfig, name string) {
+func DropDatabaseOnCleanup(t testing.TB, config *pgx.ConnConfig, name string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
@@ -179,7 +183,7 @@ var userSeq atomic.Int64
 // SeedUser inserts a minimal user row (the FK target for api_token and,
 // later, sessions) and returns its id. The password column is NOT NULL in the
 // frozen schema; the marker value is unusable for login by construction.
-func SeedUser(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+func SeedUser(t testing.TB, ctx context.Context, pool *pgxpool.Pool) string {
 	t.Helper()
 	n := userSeq.Add(1)
 	id := fmt.Sprintf("testuser%024d", n)

@@ -577,40 +577,65 @@ func (s *Store) SelectAlertRuns(
 	return out, nil
 }
 
+// EnqueueAlertDeliveries queues up to p.Limit events the target has no delivery
+// for, oldest first, and returns how many it queued. It starts after the
+// target's saved cursor. Events can commit out of order, so the cursor moves
+// only while event writers are locked out; a run with nothing new takes no
+// lock.
 func (s *Store) EnqueueAlertDeliveries(
 	ctx context.Context,
 	p storage.EnqueueAlertDeliveriesParams,
 ) (int, error) {
-	rows, err := s.q.SelectAlertEventsWithoutDelivery(ctx, SelectAlertEventsWithoutDeliveryParams{
-		Channel: p.Channel,
-		Target:  p.Target,
-		Limit:   p.Limit,
+	target := GetAlertDeliveryProgressParams{Channel: p.Channel, Target: p.Target}
+	progress, err := s.q.GetAlertDeliveryProgress(ctx, target)
+	if err != nil {
+		return 0, err
+	}
+	if progress.NewestSeq <= progress.LastSeq {
+		return 0, nil
+	}
+	var enqueued int64
+	err = s.inTx(ctx, func(q *Queries) error {
+		if err := q.LockAlertEventWrites(ctx); err != nil {
+			return err
+		}
+		progress, err := q.GetAlertDeliveryProgress(ctx, target)
+		if err != nil {
+			return err
+		}
+		events, err := q.SelectAlertEventsWithoutDelivery(ctx, SelectAlertEventsWithoutDeliveryParams{
+			AfterSeq: progress.LastSeq, Channel: p.Channel, Target: p.Target, Limit: p.Limit,
+		})
+		if err != nil {
+			return err
+		}
+		ids := make([]string, len(events))
+		eventIDs := make([]string, len(events))
+		for i, event := range events {
+			if ids[i], err = genID(); err != nil {
+				return err
+			}
+			eventIDs[i] = event.ID
+		}
+		enqueued, err = q.InsertAlertDeliveries(ctx, InsertAlertDeliveriesParams{
+			Ids: ids, EventIds: eventIDs, Channel: p.Channel, Target: p.Target, CreatedAt: p.CreatedAt,
+		})
+		if err != nil {
+			return err
+		}
+		// A full batch may leave events behind it, so stop at its last one.
+		lastSeq := progress.NewestSeq
+		if len(events) > 0 && len(events) == int(p.Limit) {
+			lastSeq = events[len(events)-1].Seq
+		}
+		return q.AdvanceAlertDeliveryCursor(ctx, AdvanceAlertDeliveryCursorParams{
+			Channel: p.Channel, Target: p.Target, LastSeq: lastSeq,
+		})
 	})
 	if err != nil {
 		return 0, err
 	}
-	enqueued := 0
-	for _, row := range rows {
-		id, err := genID()
-		if err != nil {
-			return enqueued, err
-		}
-		_, err = s.q.InsertAlertDelivery(ctx, InsertAlertDeliveryParams{
-			ID:        id,
-			EventID:   row.ID,
-			Channel:   p.Channel,
-			Target:    p.Target,
-			CreatedAt: p.CreatedAt,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return enqueued, err
-		}
-		enqueued++
-	}
-	return enqueued, nil
+	return int(enqueued), nil
 }
 
 func (s *Store) ClaimPendingAlertDeliveries(
@@ -796,18 +821,17 @@ func (s *Store) UpdateUnknownCommit(ctx context.Context, p storage.UpdateUnknown
 	})
 }
 
-// LatestCommitTimestampOnBranch returns the newest commit timestamp on the
-// given branch of the repository strictly before `before`, or nil when the
-// branch has no tracked commits yet. The ancestry backfiller uses it as the
-// `since` bound.
-func (s *Store) LatestCommitTimestampOnBranch(ctx context.Context, repository, branch string, before time.Time) (*time.Time, error) {
-	ts, err := s.q.GetLatestCommitTimestampOnBranch(ctx, GetLatestCommitTimestampOnBranchParams{
-		Repository: repository, Branch: &branch, Timestamp: &before,
+// FirstMissingAncestor follows parents from sha and returns the first commit
+// that is not stored, sha itself included. It returns "" when the chain reaches
+// a commit without a parent or limit commits in a row are stored.
+func (s *Store) FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error) {
+	missing, err := s.q.GetFirstMissingAncestor(ctx, GetFirstMissingAncestorParams{
+		Repository: repository, Sha: sha, DepthLimit: limit,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	return ts, err
+	return missing, err
 }
 
 // InsertBenchmarkResult inserts a result with a freshly generated id and returns
@@ -933,6 +957,41 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 		return nil, err
 	}
 	return historyAsOfRowsFromRows(rows), nil
+}
+
+// SelectTrendSeries lists the series of one repository on one machine.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
+	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
+		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrendSeriesRow, len(rows))
+	for i, r := range rows {
+		out[i] = storage.TrendSeriesRow(r)
+	}
+	return out, nil
+}
+
+// SelectTrendRows returns the fingerprints' members at their newest commits.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
+	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
+		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
+		Commits: int64(p.Commits), Series: int64(p.Series),
+	})
+	if err != nil {
+		return storage.TrendRows{}, err
+	}
+	out := storage.TrendRows{Rows: make([]storage.HistoryRow, len(rows))}
+	for i, r := range rows {
+		out.OlderCommits = r.OlderCommits
+		out.Rows[i] = storage.HistoryRow{
+			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+		}
+	}
+	return out, nil
 }
 
 // GetResultForCompare returns one result's compare fields, or storage.ErrNotFound
@@ -1176,7 +1235,7 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 		return storage.BenchmarkList{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
+	q := New(meteredDB{DBTX: tx, budget: storage.ReadBudgetFrom(ctx)})
 	// One extra row tells whether another page follows.
 	page := p
 	page.PageSize++
@@ -1555,8 +1614,14 @@ func (s *Store) SelectCIReportCandidateRows(ctx context.Context, runs []storage.
 	}
 	out := make([]storage.CIReportCandidateRow, len(rows))
 	for i, row := range rows {
+		var usable *time.Time
+		if row.HasUsable {
+			ts := row.UsableTimestamp
+			usable = &ts
+		}
 		out[i] = storage.CIReportCandidateRow{
-			RunID: row.RunID, CommitID: row.CommitID, HistoryFingerprint: row.HistoryFingerprint, ResultTimestamp: row.ResultTimestamp,
+			RunID: row.RunID, CommitID: row.CommitID, HistoryFingerprint: row.HistoryFingerprint,
+			ResultTimestamp: row.ResultTimestamp, UsableTimestamp: usable,
 		}
 	}
 	return out, nil

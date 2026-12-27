@@ -338,8 +338,12 @@ for optional in (
     "BENCHDB_ARCHIVE_S3_REGION",
     "BENCHDB_ARCHIVE_S3_URL_STYLE",
     "BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES",
+    "BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES",
+    "BENCHDB_RATE_LIMIT_RPS",
+    "BENCHDB_RATE_LIMIT_BURST",
+    "BENCHDB_TRUSTED_PROXIES",
 ):
-    if os.environ.get(optional):
+    if os.environ.get(optional) not in (None, ""):
         keys.append(optional)
 
 json.dump(

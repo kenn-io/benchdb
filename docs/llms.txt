@@ -21,6 +21,7 @@ served as raw Markdown at `/docs/<page>.md`.
 - [Submitting results](https://benchdb.io/docs/submitting-results.md): Result JSON fields, file layout, retries, and attachments
 - [CI reporting](https://benchdb.io/docs/ci-reporting.md): Run selection, baseline modes, statuses, exit codes, and GitHub publishing
 - [Browsing and comparing](https://benchdb.io/docs/browsing-and-comparing.md): Dashboard pages, URL parameters, trends, exports, and comparisons
+- [Dashboards](https://benchdb.io/docs/dashboards.md): Define a page for a group of benchmarks, such as a query suite, in a YAML file
 - [Regression analysis](https://benchdb.io/docs/regression-analysis.md): How BenchDB decides a benchmark regressed, for CI reports and for the Benchmarks page
 - [Dashboard screenshots](https://benchdb.io/docs/dashboard-screenshots.md): Captioned screenshots of each dashboard page
 
@@ -36,7 +37,7 @@ served as raw Markdown at `/docs/<page>.md`.
 - [Production clone compatibility](https://benchdb.io/docs/prod-clone-compatibility.md): Checking a release against a read-only copy of production data
 - [Storage roadmap](https://benchdb.io/docs/storage-roadmap.md): What the storage layer does today, what is decided, and what is proposed
 - [Remote archive design](https://benchdb.io/docs/remote-archive-design.md): Proposed local/S3/GCS storage, the Kit boundary, publication, cleanup, and archive transfer; not yet implemented
-- [Contributing](https://benchdb.io/docs/contributing.md): Fork pull requests, local development, and the checks CI runs
+- [Contributing](https://benchdb.io/docs/contributing.md): Contribution policy, branch workflow, local development, and the checks CI runs
 
 ## Other
 

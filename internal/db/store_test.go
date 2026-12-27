@@ -16,7 +16,7 @@ import (
 
 // newTestStore starts an ephemeral Postgres, applies the numbered migrations,
 // and returns a Store.
-func newTestStore(t *testing.T) (*db.Store, *pgxpool.Pool, context.Context) {
+func newTestStore(t testing.TB) (*db.Store, *pgxpool.Pool, context.Context) {
 	t.Helper()
 	pool, ctx := dbtest.NewPool(t)
 	return db.NewStore(pool), pool, ctx
@@ -258,7 +258,7 @@ func TestHistorySelectsChangeAnnotations(t *testing.T) {
 	})
 	mustID(t, id, err)
 
-	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"begins_distribution_change":true}`))
+	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"begins_distribution_change":true}`), nil })
 	require.NoError(t, err)
 
 	rows, err := store.SelectHistoryForFingerprint(ctx, fp)

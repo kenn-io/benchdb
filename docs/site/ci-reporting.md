@@ -1,3 +1,9 @@
+---
+type: Guide
+title: CI reporting
+description: Generate benchmark verdicts and reports for CI pipelines and pull requests.
+generated: {by: codex/gpt-6-astra, at: "2026-10-26T18:36:33Z"}
+---
 # CI reporting
 
 This page is for CI owners who want a pass or fail benchmark verdict in their
@@ -39,8 +45,8 @@ or password login.
 - name: Collect current-attempt run IDs
   id: run_ids
   run: |
-    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | sort -u | paste -sd, -)"
-    echo "run_ids=$RUN_IDS" >> "$GITHUB_OUTPUT"
+    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | tr -d '\r' | sort -u | paste -sd, -)"
+    printf 'run_ids=%s\n' "$RUN_IDS" >> "$GITHUB_OUTPUT"
 
 - name: Submit benchmark results
   run: |
@@ -48,8 +54,9 @@ or password login.
       --server "$BENCHDB_SERVER_URL" | tee benchdb-submit.jsonl
 
 - name: Render BenchDB CI report
+  env:
+    RUN_IDS: ${{ steps.run_ids.outputs.run_ids }}
   run: |
-    RUN_IDS="${{ steps.run_ids.outputs.run_ids }}"
     set +e
     benchdb ci report \
       --server "$BENCHDB_SERVER_URL" \
@@ -129,9 +136,13 @@ starts:
 | `latest_default` | The newest default-branch commit BenchDB knows for the repository, whatever the selected commit is. Use it when no parent or fork-point run exists. |
 
 BenchDB then searches that commit and its ancestors, up to 20 commits, for
-runs with matching benchmarks. It picks the run that shares the most benchmarks
-with the contender. Ties go to a run with the same `run_reason`, then to the
-newest commit.
+runs with matching benchmarks. It picks the primary baseline run with the most
+matching benchmarks among runs that have at least one usable result. Ties go to
+a run with the same `run_reason`, then to the newest commit. Within a baseline
+run, usable results take precedence over failed ones for the same benchmark. If
+an individual benchmark failed or is absent in the primary baseline run, BenchDB
+falls back to the newest usable result for that benchmark in the same 20-commit
+ancestry without moving other benchmarks to an older commit.
 
 `fork_point` does not apply to a commit already on the default branch. Such a
 run gets a `default_branch_run` baseline error and the report is
@@ -151,8 +162,13 @@ search reached a root commit or its 20-commit limit. If the 20-commit search
 runs out, narrow the report with `--run-ids` or pass `--baseline-run-ids`. The
 code is `incomplete_ancestry` when the search stopped earlier at a commit whose
 parent is not in BenchDB yet, or at a commit known only by its SHA whose
-metadata a commit repair has not filled in. Backfilling or repairing that
-history lets the search continue.
+metadata a commit repair has not filled in.
+
+With GitHub credentials, each result for a new commit makes BenchDB fetch the
+default-branch commits it still lacks, up to that commit or its fork point. This
+runs in the background, and it also fills gaps that a failed fetch left earlier.
+Create the report again once it is done. For a commit known only by its SHA, run
+[`benchdb admin repair-commits`](operations.md#repair-unknown-commits).
 
 ## Report status and exit codes
 
@@ -166,7 +182,8 @@ BenchDB picks one status for the whole report. The first matching rule wins:
    on a default-branch commit all stop the search.
 1. `failure` when at least one row is `regressed`.
 1. `action_required` when one or more contender results have no matching
-   baseline. A regression found elsewhere in the report still wins.
+   baseline or are `not_comparable`. A regression found elsewhere in the report
+   still wins.
 1. `skipped` when every contender has a matching baseline but no row has
    enough history for lookback analysis.
 1. `success` when at least one row was analyzed and no rule above applies.
@@ -189,9 +206,9 @@ The report's `summary` counts rows:
 
 ## Rows
 
-Each row is one contender result paired with the baseline run's result for the
-same history fingerprint, when there is one. Rows are grouped by run. Each row
-names its own hardware, because one run can hold results from several
+Each row is one contender result paired with the selected baseline result for
+the same history fingerprint, when there is one. Rows are grouped by run. Each
+row names its own hardware, because one run can hold results from several
 machines.
 
 | Status | Meaning |
@@ -425,7 +442,10 @@ outcome; none counts as a clean result. Deleting source results leaves the
 snapshot intact. Use `benchdb ci report` or `GET /api/ci/report` to compare
 against a different baseline.
 
-There is no API to reset or re-evaluate a saved report. A new
+The original snapshot cannot be reset through the API. When later history
+arrives, use `POST /api/ci/reports/{run_id}/reevaluate` or
+`benchdb ci reevaluate` to append a new numbered evaluation; see
+[Reevaluating after history arrives](#reevaluating-after-history-arrives). A new
 `analysis_version` does not invalidate older reports. For corrected
 measurements, publish a new run. Correcting an existing snapshot takes an
 operator-managed database change, then a new finalization from a complete

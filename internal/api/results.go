@@ -183,9 +183,14 @@ func (h *Handler) setBaselineOverride(ctx context.Context, in *SetBaselineOverri
 		if ve, ok := errors.AsType[*service.ValidationError](err); ok {
 			return nil, huma.Error422UnprocessableEntity(ve.Message)
 		}
+		if tooLarge := tooLargeError(err); tooLarge != nil {
+			return nil, tooLarge
+		}
 		return nil, err
 	}
-	detail, err := h.reader.ResultDetail(ctx, in.ID)
+	// The change is saved. Do not fail the response because the history used up
+	// the request's read budget.
+	detail, err := h.reader.ResultDetail(storage.WithReadBudget(ctx, storage.MaxReadBytes), in.ID)
 	if err != nil {
 		if errors.Is(err, service.ErrNotFound) {
 			return nil, huma.Error404NotFound("benchmark result not found")

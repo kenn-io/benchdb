@@ -1,3 +1,9 @@
+---
+type: Instructions
+title: Review guidance
+description: Review BenchDB changes for correctness, maintainability, and user impact.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-11-01T20:31:26Z"}
+---
 # Review guidance
 
 Review agents must never assess or predict whether code compiles. Compilation
@@ -22,7 +28,8 @@ JSON results with the `benchdb` CLI. One Go binary serves the Huma API and the
 embedded Svelte dashboard. PostgreSQL holds metadata and recent results; older
 measurements move to managed Parquet files in the archive directory
 (`BENCHDB_DATA_DIR`), which DuckDB reads. Operators deploy it themselves. The
-repository is public and accepts pull requests from forks.
+repository is public. Only collaborators can open new pull requests, but older
+pull requests from forks may still be open.
 
 ## Access model
 

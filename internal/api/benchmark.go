@@ -119,12 +119,12 @@ func decodeBenchmarkCursor(token string) (*service.BenchmarkCursor, error) {
 
 type TrackHistoryInput struct {
 	BenchmarkID string `query:"benchmark_id" required:"true" pattern:"^[0-9a-f]{32}$" doc:"Benchmark identifier from /api/benchmarks."`
-	Machine     string `query:"machine" doc:"Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine."`
+	Hardware    string `query:"hardware" doc:"Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine."`
 	Repository  string `query:"repository" doc:"Filter by repository URL."`
 	Since       string `query:"since" required:"true" doc:"Inclusive lower commit time, RFC3339."`
 	Until       string `query:"until" required:"true" doc:"Inclusive upper commit time, at most 31 days after since."`
 	Unit        string `query:"unit" doc:"Omit to list the units with results in the time range. Set to list the results in that unit, newest first."`
-	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same benchmark, machine, repository, and unit."`
+	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page with the same benchmark, hardware, repository, and unit."`
 	PageSize    int    `query:"page_size" default:"100" minimum:"1" maximum:"100" doc:"Page size (max 100). Results that cannot be summarized count toward it but are left out."`
 }
 
@@ -136,13 +136,13 @@ type TrackHistoryOutput struct {
 }
 
 type pointCursor struct {
-	BenchmarkID, Machine, Repository, Unit string
-	Before                                 storage.SeriesMemberBound
+	BenchmarkID, Hardware, Repository, Unit string
+	Before                                  storage.SeriesMemberBound
 }
 
 func (cur pointCursor) matches(in *TrackHistoryInput) bool {
 	return in.Unit != "" && cur.Unit == in.Unit &&
-		cur.BenchmarkID == in.BenchmarkID && cur.Machine == in.Machine && cur.Repository == in.Repository &&
+		cur.BenchmarkID == in.BenchmarkID && cur.Hardware == in.Hardware && cur.Repository == in.Repository &&
 		!cur.Before.CommitTimestamp.IsZero() &&
 		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0
 }
@@ -161,9 +161,9 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	if in.Unit != "" && !units.Known(in.Unit) {
 		return nil, huma.Error422UnprocessableEntity("unknown unit")
 	}
-	q := storage.TrackQuery{BenchmarkID: in.BenchmarkID, Machine: in.Machine, Since: *since, Until: *until, Unit: in.Unit}
+	q := storage.TrackQuery{BenchmarkID: in.BenchmarkID, Machine: in.Hardware, Since: *since, Until: *until, Unit: in.Unit}
 	setIfNonEmpty(&q.Repository, in.Repository)
-	if in.Cursor != "" {
+	if in.Cursor != "" && in.Cursor != "null" {
 		data, err := base64.RawURLEncoding.DecodeString(in.Cursor)
 		var cur pointCursor
 		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in) {
@@ -179,7 +179,7 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out.Body.TrackPage = *page
 	if page.Next != nil {
 		data, err := json.Marshal(pointCursor{
-			BenchmarkID: in.BenchmarkID, Machine: in.Machine, Repository: in.Repository, Unit: in.Unit,
+			BenchmarkID: in.BenchmarkID, Hardware: in.Hardware, Repository: in.Repository, Unit: in.Unit,
 			Before: *page.Next,
 		})
 		if err != nil {

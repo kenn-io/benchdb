@@ -43,7 +43,7 @@ export BENCHDB_DUCKDB_EXTENSION_DIR="${BENCHDB_DUCKDB_EXTENSION_DIR:-$ROOT/.cach
 
 echo "==> start ephemeral Postgres"
 docker image inspect postgres:15.2-alpine >/dev/null 2>&1 || ${DOWNLOAD_RETRY:-} docker pull postgres:15.2-alpine
-docker run -d --name "$PG_CONTAINER" \
+docker run -d --user postgres --name "$PG_CONTAINER" \
   -e POSTGRES_USER=benchdb -e POSTGRES_PASSWORD=benchdb -e POSTGRES_DB=benchdb \
   -P postgres:15.2-alpine >/dev/null
 PG_PORT="$(docker inspect --format '{{ (index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort }}' "$PG_CONTAINER")"

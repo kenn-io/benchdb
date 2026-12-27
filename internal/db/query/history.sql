@@ -126,6 +126,73 @@ WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
   AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
 ORDER BY br.history_fingerprint, c."timestamp", br.id;
 
+-- name: SelectTrendSeries :many
+-- The series with a history member on the machine within the time bounds. It
+-- reads no measurements.
+SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+FROM benchmark_result_local br
+JOIN hardware hw ON hw.id = br.hardware_id
+JOIN "case" cs ON cs.id = br.case_id
+JOIN context ctx ON ctx.id = br.context_id
+JOIN commit c ON c.id = br.commit_id
+WHERE br.commit_repo_url = sqlc.arg('repository')
+  AND hw.name = sqlc.arg('hardware')
+  AND br.error IS NULL
+  AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+  AND c.sha = c.fork_point_sha
+  AND c."timestamp" IS NOT NULL
+  AND (sqlc.narg('since')::timestamp IS NULL OR c."timestamp" >= sqlc.narg('since'))
+  AND (sqlc.narg('until')::timestamp IS NULL OR c."timestamp" <= sqlc.narg('until'))
+ORDER BY br.history_fingerprint;
+
+-- name: SelectTrendRows :many
+-- The history members of the requested fingerprints at their newest commits,
+-- for one shared commit axis. Membership matches SelectHistoryForFingerprintsAsOf.
+-- The commits are ranked on ids alone, so measurements are read only for the
+-- commits and the series that stay. older_commits tells whether the range has
+-- more commits.
+WITH members AS (
+  SELECT br.id, br.history_fingerprint, c.sha, c.message, c."timestamp" AS commit_timestamp
+  FROM benchmark_result_local br
+  JOIN LATERAL (
+    SELECT dc.sha, split_part(dc.message, E'\n', 1) AS message, dc."timestamp"
+    FROM commit dc
+    WHERE dc.id = br.commit_id
+      AND dc.sha = dc.fork_point_sha
+      AND dc."timestamp" IS NOT NULL
+      AND (sqlc.narg('since')::timestamp IS NULL OR dc."timestamp" >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamp IS NULL OR dc."timestamp" <= sqlc.narg('until'))
+    OFFSET 0
+  ) c ON true
+  WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
+    AND br.error IS NULL
+    AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+), ranked AS (
+  SELECT id, history_fingerprint, sha, message, commit_timestamp,
+    dense_rank() OVER (ORDER BY commit_timestamp DESC, sha COLLATE "C" DESC) AS newest
+  FROM members
+), kept AS (
+  SELECT DISTINCT history_fingerprint
+  FROM ranked
+  WHERE newest <= sqlc.arg('commits')::bigint
+  ORDER BY history_fingerprint
+  LIMIT sqlc.arg('series')::bigint
+)
+SELECT
+  br.id,
+  br.history_fingerprint,
+  br.unit,
+  br.data,
+  r.sha AS commit_sha,
+  r.message AS commit_message,
+  r.commit_timestamp,
+  EXISTS (SELECT 1 FROM ranked o WHERE o.newest > sqlc.arg('commits')::bigint) AS older_commits
+FROM ranked r
+JOIN benchmark_result_local br ON br.id = r.id
+WHERE r.newest <= sqlc.arg('commits')::bigint
+  AND r.history_fingerprint IN (SELECT history_fingerprint FROM kept)
+ORDER BY br.history_fingerprint, r.commit_timestamp, br.id;
+
 -- name: SelectTrackHistory :many
 -- Discovery and points use the same membership, including the live commit
 -- date. The empty-unit branch projects only distinct unit names.

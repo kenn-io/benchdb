@@ -27,6 +27,12 @@ type AlertDelivery struct {
 	UpdatedAt     time.Time
 }
 
+type AlertDeliveryCursor struct {
+	Channel string
+	Target  string
+	LastSeq int64
+}
+
 type AlertEvent struct {
 	ID           string
 	RuleID       string
@@ -39,6 +45,7 @@ type AlertEvent struct {
 	Summary      []byte
 	CreatedAt    time.Time
 	Repository   string
+	Seq          int64
 }
 
 type AlertPendingRun struct {
@@ -409,6 +416,9 @@ type CiRunReport struct {
 	Report      []byte
 	Summary     []byte
 	Evaluation  int32
+	Repository  *string
+	CommitSha   *string
+	RunReasons  []byte
 }
 
 type CliLoginCode struct {
@@ -436,6 +446,12 @@ type Commit struct {
 type Context struct {
 	ID   string
 	Tags []byte
+}
+
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type Hardware struct {

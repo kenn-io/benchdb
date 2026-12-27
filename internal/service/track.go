@@ -53,7 +53,8 @@ func (r *Reader) TrackHistory(ctx context.Context, q storage.TrackQuery, size in
 	}
 	if len(rows) > size {
 		rows = rows[:size]
-		page.Next = &rows[size-1].SeriesMemberBound
+		// Copy the bound: a pointer into rows would keep every measurement.
+		page.Next = new(rows[size-1].SeriesMemberBound)
 	}
 	for _, row := range rows {
 		v, _, err := historySVS(&row.Unit, row.Data)

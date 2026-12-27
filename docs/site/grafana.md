@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Grafana verdicts and benchmark history
+description: Display BenchDB benchmark verdicts and one benchmark's history in a Grafana dashboard.
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-27T21:46:40Z"}
+---
 # Grafana verdicts and benchmark history
 
 Use this Grafana dashboard to check each benchmark's current verdict. It also

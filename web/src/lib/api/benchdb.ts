@@ -598,6 +598,67 @@ export interface CreateTokenOutputBody {
   token: string;
 }
 
+export interface DashboardSection {
+  /** Benchmark names. * stands for any text, as in suite-q*. Each benchmark gets a chart. */
+  benchmarks: string[];
+  /** Heading of the group. */
+  title: string;
+  /** The benchmark that sums up the group. It gets a large chart above the others. */
+  total?: string;
+}
+
+export interface Dashboard {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** How many of the newest commits the page shows at first. Defaults to 500. */
+  commits?: number;
+  /** One or two sentences below the heading. */
+  description?: string;
+  /**
+     * Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
+     * @nullable
+     */
+  machines?: string[] | null;
+  /** Names the dashboard in its address: lowercase letters, digits, and hyphens. */
+  name: string;
+  /** URL of the repository whose results it shows. */
+  repository: string;
+  /** Groups of benchmarks, from top to bottom. */
+  sections: DashboardSection[];
+  /** Heading of the page. Defaults to the name. */
+  title?: string;
+}
+
+export interface SavedDashboard {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** How many of the newest commits the page shows at first. Defaults to 500. */
+  commits?: number;
+  /** One or two sentences below the heading. */
+  description?: string;
+  /**
+     * Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
+     * @nullable
+     */
+  machines?: string[] | null;
+  /** Names the dashboard in its address: lowercase letters, digits, and hyphens. */
+  name: string;
+  /** URL of the repository whose results it shows. */
+  repository: string;
+  /** Groups of benchmarks, from top to bottom. */
+  sections: DashboardSection[];
+  /** Heading of the page. Defaults to the name. */
+  title?: string;
+  updated_at: string;
+}
+
+export interface DashboardListBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Ordered by name. */
+  dashboards: SavedDashboard[];
+}
+
 export interface ErrorDetail {
   /** Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
   location?: string;
@@ -1280,6 +1341,75 @@ export interface TrackHistoryOutputBody {
   units: string[] | null;
 }
 
+export interface TrendCommit {
+  sha: string;
+  timestamp: string;
+  /** First line of the commit message. */
+  title: string;
+}
+
+export interface TrendPoint {
+  /** Index into commits. */
+  commit: number;
+  result_id: string;
+  /** Single value summary. Of several results for the commit, the middle one. */
+  value: number;
+}
+
+export type TrendSeriesContext = { [key: string]: unknown };
+
+export type TrendSeriesTags = { [key: string]: unknown };
+
+export type TrendStepStatus = typeof TrendStepStatus[keyof typeof TrendStepStatus];
+
+
+export const TrendStepStatus = {
+  regressed: 'regressed',
+  improved: 'improved',
+} as const;
+
+export interface TrendStep {
+  /** Level after the step. */
+  after: number;
+  /** Level before the step. */
+  before: number;
+  /** Positive means a higher value. */
+  change_percent: number;
+  /** Index into commits of the first result at the new level. */
+  commit: number;
+  /** Index into commits of the last result at the old level. Any commit after it, up to and including commit, can be the cause. */
+  previous_commit: number;
+  status: TrendStepStatus;
+}
+
+export interface TrendSeries {
+  context: TrendSeriesContext;
+  history_fingerprint: string;
+  /** @nullable */
+  less_is_better: boolean | null;
+  name: string;
+  /** One value per commit, oldest first. */
+  points: TrendPoint[];
+  /** Abrupt changes of at least 3 percent that lasted for at least 4 commits, oldest first. Computed from the points in this response. */
+  steps: TrendStep[];
+  tags: TrendSeriesTags;
+  /** @nullable */
+  unit: string | null;
+}
+
+export interface Trends {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Commits with a result in any of the series, oldest first. */
+  commits: TrendCommit[];
+  hardware: string;
+  /** Older commits in the requested range were left out. */
+  older_commits: boolean;
+  repository: string;
+  /** Ordered by name, then by first commit. */
+  series: TrendSeries[];
+}
+
 /**
  * @nullable
  */
@@ -1314,7 +1444,7 @@ export type GetTrackHistoryParams = {
    */
   benchmark_id: string;
   /** Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine. */
-  machine?: string;
+  hardware?: string;
   /** Filter by repository URL. */
   repository?: string;
   /** Inclusive lower commit time, RFC3339. */
@@ -1323,7 +1453,7 @@ export type GetTrackHistoryParams = {
   until: string;
   /** Omit to list the units with results in the time range. Set to list the results in that unit, newest first. */
   unit?: string;
-  /** Pagination cursor from a previous page with the same benchmark, machine, repository, and unit. */
+  /** Pagination cursor from a previous page with the same benchmark, hardware, repository, and unit. */
   cursor?: string;
   /**
    * Page size (max 100). Results that cannot be summarized count toward it but are left out.
@@ -1391,9 +1521,15 @@ export type GetCiReportParams = {
   repository?: string;
   /** Commit SHA. */
   commit_sha?: string;
-  /** Comma-separated contender run IDs. */
+  /**
+   * Comma-separated contender run IDs.
+   * @maxLength 25600
+   */
   run_ids?: string;
-  /** Comma-separated explicit baseline run IDs, paired by position with run_ids. */
+  /**
+   * Comma-separated explicit baseline run IDs, paired by position with run_ids.
+   * @maxLength 25600
+   */
   baseline_run_ids?: string;
   /** Automatic baseline selector. */
   baseline?: GetCiReportBaseline;
@@ -1459,6 +1595,7 @@ export type ListRecentRunsParams = {
   /**
    * Number of matching runs to skip.
    * @minimum 0
+   * @maximum 10000
    */
   offset?: number;
   /** Page size (max 100). */
@@ -1478,7 +1615,7 @@ export type ListSeriesParams = {
   repository?: string;
   /** Filter by history fingerprint. */
   fingerprint?: string;
-  /** Only series with this status. */
+  /** Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null. */
   status?: ListSeriesStatus;
   /** Latest commit at or after this instant, RFC3339. */
   active_since?: string;
@@ -1499,6 +1636,36 @@ export const ListSeriesStatus = {
   stable: 'stable',
   insufficient: 'insufficient',
 } as const;
+
+export type GetTrendsParams = {
+  /**
+   * Repository URL.
+   * @minLength 1
+   */
+  repository: string;
+  /**
+   * Hardware name.
+   * @minLength 1
+   */
+  hardware: string;
+  /**
+   * Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+   * @minItems 1
+   * @maxItems 51
+   * @nullable
+   */
+  name: string[] | null;
+  /** Only commits at or after this instant, RFC3339. */
+  since?: string;
+  /** Only commits at or before this instant, RFC3339. */
+  until?: string;
+  /**
+   * Keep this many of the newest commits.
+   * @minimum 1
+   * @maximum 1000
+   */
+  commits?: number;
+};
 
 export const getBenchDB = (axiosInstance: AxiosInstance = axios) => {
 /**
@@ -2218,6 +2385,100 @@ const getCompareBenchmarkResultsUrl = (params: CompareBenchmarkResultsParams,) =
 }
 
 /**
+ * @summary List dashboards
+ */
+const listDashboards = (
+     options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<DashboardListBody>> => {
+    return axiosInstance.get(
+      `/api/dashboards`,options
+    );
+  }
+const getListDashboardsUrl = () => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/dashboards`,
+    baseURL: '',
+
+
+  });
+}
+
+/**
+ * @summary Delete a dashboard. The benchmark results stay.
+ */
+const deleteDashboard = (
+    name: string, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<void>> => {
+    return axiosInstance.delete(
+      `/api/dashboards/${encodeURIComponent(name)}`,options
+    );
+  }
+const getDeleteDashboardUrl = (name: string,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/dashboards/${encodeURIComponent(name)}`,
+    baseURL: '',
+
+
+  });
+}
+
+/**
+ * @summary Get one dashboard
+ */
+const getDashboard = (
+    name: string, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<SavedDashboard>> => {
+    return axiosInstance.get(
+      `/api/dashboards/${encodeURIComponent(name)}`,options
+    );
+  }
+const getGetDashboardUrl = (name: string,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/dashboards/${encodeURIComponent(name)}`,
+    baseURL: '',
+
+
+  });
+}
+
+/**
+ * @summary Create or replace a dashboard
+ */
+const putDashboard = (
+    name: string,
+    dashboard: NonReadonly<Dashboard>, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<SavedDashboard>> => {
+    return axiosInstance.put(
+      `/api/dashboards/${encodeURIComponent(name)}`,
+      dashboard,options
+    );
+  }
+const getPutDashboardUrl = (name: string,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/dashboards/${encodeURIComponent(name)}`,
+    baseURL: '',
+
+
+  });
+}
+
+/**
  * @summary Get a history series by fingerprint
  */
 const getHistory = (
@@ -2504,6 +2765,31 @@ const getDeleteTokenUrl = (id: string,) => {
 }
 
 /**
+ * @summary Get the history of a group of benchmarks on one machine
+ */
+const getTrends = (
+    params: GetTrendsParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<Trends>> => {
+    return axiosInstance.get(
+      `/api/trends`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getGetTrendsUrl = (params: GetTrendsParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/trends`,
+    baseURL: '',
+    params,
+
+  });
+}
+
+/**
  * @summary Current session identity
  */
 const usersMe = (
@@ -2526,7 +2812,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2556,6 +2842,10 @@ export type GetSavedRunReportResult = AxiosResponse<CIReport>
 export type FinalizeRunReportResult = AxiosResponse<RunReportSummary>
 export type ReevaluateRunReportResult = AxiosResponse<RunReportSummary>
 export type CompareBenchmarkResultsResult = AxiosResponse<CompareResult>
+export type ListDashboardsResult = AxiosResponse<DashboardListBody>
+export type DeleteDashboardResult = AxiosResponse<void>
+export type GetDashboardResult = AxiosResponse<SavedDashboard>
+export type PutDashboardResult = AxiosResponse<SavedDashboard>
 export type GetHistoryResult = AxiosResponse<HistorySeries>
 export type GetHistoryForResultResult = AxiosResponse<HistorySeries>
 export type ListMachinesResult = AxiosResponse<MachineList>
@@ -2568,4 +2858,5 @@ export type StorageStatusResult = AxiosResponse<StorageStatus>
 export type ListTokensResult = AxiosResponse<ListTokensOutputBody>
 export type CreateTokenResult = AxiosResponse<CreateTokenOutputBody>
 export type DeleteTokenResult = AxiosResponse<void>
+export type GetTrendsResult = AxiosResponse<Trends>
 export type UsersMeResult = AxiosResponse<MeOutputBody>

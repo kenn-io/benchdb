@@ -15,7 +15,17 @@ import (
 )
 
 // unrelatedDimensions is how many rows of a dimension no request references.
-const unrelatedDimensions = 20000
+// It exceeds what all lookups of one test fetch together.
+const unrelatedDimensions = 100
+
+// lookbackHistory drops what a lookback read leaves out from the rows of the
+// PostgreSQL query that serves as its reference.
+func lookbackHistory(rows []storage.HistoryRow, err error) ([]storage.HistoryRow, error) {
+	for i := range rows {
+		rows[i].RunTags, rows[i].InfoTags, rows[i].CommitMessage = nil, nil, ""
+	}
+	return rows, err
+}
 
 func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	t.Parallel()
@@ -25,14 +35,14 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	require.NoError(t, err)
 	baseline, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.BaselineResultID)
 	require.NoError(t, err)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	want, err := pg.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
 	require.NoError(t, err)
 	require.NotEmpty(t, want)
 	asOf := want[len(want)-1].CommitTimestamp
 	require.NotNil(t, asOf)
-	wantAsOf, err := pg.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf)
+	wantAsOf, err := lookbackHistory(pg.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf))
 	require.NoError(t, err)
 
 	cfg := Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1}
@@ -44,6 +54,10 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 		gotAsOf, err := store.SelectHistoryForFingerprintsAsOf(ctx, []string{baseline.HistoryFingerprint}, *asOf)
 		require.NoError(t, err)
 		assert.Equal(t, wantAsOf, gotAsOf)
+
+		store.readBytes = 1
+		_, err = store.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
+		assert.ErrorIs(t, err, storage.ErrReadTooLarge)
 	})
 	for _, table := range []string{"info", "commit"} {
 		assert.Positive(t, reads[table], "the history reads %s rows", table)
@@ -63,7 +77,7 @@ func TestTrackHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, want, 1)
 	cfg := archiveResults(t, ctx, pool, "UPDATE benchmark_result SET arrived_at='-infinity'")
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, scopeRepository)
 	_, err = pool.Exec(ctx, `INSERT INTO hardware (id,name,type,hash)
 SELECT 'hw-'||i, 'other-'||i, 'machine', md5(i::text) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)

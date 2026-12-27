@@ -121,7 +121,7 @@
                 }
               ]
             },
-            "root_selector": "if (.benchmarks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.benchmarks[] | . as $b | .machine_names[] | {__text: ([$b.name, ($b.tags | tojson), tojson, ($b.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?benchmark_id=\" + $b.benchmark_id + \"&machine=\" + @uri)}] end",
+            "root_selector": "if (.benchmarks | length) == 0 then [{__text: \"No tracks\", __value: \"ping\"}] else [.benchmarks[] | . as $b | .machine_names[] | {__text: ([$b.name, ($b.tags | tojson), tojson, ($b.repository | if startswith(\"https://github.com/\") then ltrimstr(\"https://github.com/\") else tojson end)] | join(\" · \")), __value: (\"benchmark-points?benchmark_id=\" + $b.benchmark_id + \"&hardware=\" + @uri)}] end",
             "columns": [
               {
                 "selector": "__text",

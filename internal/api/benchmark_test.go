@@ -288,7 +288,7 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	const path = "/api/benchmark-points?benchmark_id="
 	const window = "&since=2025-12-31T19:00:00-05:00&until=2026-01-02T00:00:00Z"
 	unnamed := path + benchmark.BenchmarkID + window
-	named := path + benchmark.BenchmarkID + "&machine=m1"
+	named := path + benchmark.BenchmarkID + "&hardware=m1"
 	var empty, units api.TrackHistoryOutput
 	get(unnamed+"&unit=s", &empty.Body)
 	require.Len(t, empty.Body.Points, 1)
@@ -311,6 +311,10 @@ func TestBenchmarkTrackHistory(t *testing.T) {
 	get(hardware+"&cursor="+*first.Body.NextPageCursor, &second.Body)
 	require.Len(t, second.Body.Points, 1)
 	assert.Nil(t, second.Body.NextPageCursor)
+	// A client may send back the null that marks the last page.
+	var restarted api.TrackHistoryOutput
+	get(hardware+"&cursor=null", &restarted.Body)
+	assert.Equal(t, first.Body, restarted.Body)
 	assert.Equal(t, upgrade.ID, first.Body.Points[0].ResultID)
 	assert.Equal(t, ids[2], second.Body.Points[0].ResultID)
 	assert.NotEqual(t, first.Body.Points[0].HistoryFingerprint, second.Body.Points[0].HistoryFingerprint)
