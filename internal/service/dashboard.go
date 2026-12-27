@@ -82,7 +82,13 @@ func (d *Dashboard) Normalize() error {
 			return invalid("machines[%d] is empty or listed twice: %q", i, machine)
 		}
 	}
-	labeled := make(map[string]string, len(d.MachineLabels))
+	// A machine without a label shows its name, which no other machine's label may repeat.
+	shown := make(map[string]string, len(d.Machines)+len(d.MachineLabels))
+	for _, machine := range d.Machines {
+		if _, ok := d.MachineLabels[machine]; !ok {
+			shown[machine] = machine
+		}
+	}
 	for _, machine := range slices.Sorted(maps.Keys(d.MachineLabels)) {
 		label := strings.TrimSpace(d.MachineLabels[machine])
 		if label == "" || len(label) > maxMachineLabel {
@@ -91,10 +97,10 @@ func (d *Dashboard) Normalize() error {
 		if len(d.Machines) > 0 && !slices.Contains(d.Machines, machine) {
 			return invalid("machine_labels: machines does not list %q", machine)
 		}
-		if other, ok := labeled[label]; ok {
-			return invalid("machine_labels: %q and %q have the same label", other, machine)
+		if other, ok := shown[label]; ok {
+			return invalid("machine_labels: the page would show both %q and %q as %q", other, machine, label)
 		}
-		labeled[label] = machine
+		shown[label] = machine
 		d.MachineLabels[machine] = label
 	}
 	if d.Commits < 0 || d.Commits > trendCommitsMax {

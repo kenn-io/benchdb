@@ -23,6 +23,14 @@ func TestDashboardNormalizeFillsInDefaults(t *testing.T) {
 	assert.Equal(t, "Queries", d.Sections[0].Title)
 }
 
+func TestDashboardNormalizeTakesALabelForSomeMachines(t *testing.T) {
+	t.Parallel()
+	d := validDashboard()
+	d.Machines, d.MachineLabels = []string{"m1", "m2"}, map[string]string{"m1": " Laptop "}
+	require.NoError(t, d.Normalize())
+	assert.Equal(t, map[string]string{"m1": "Laptop"}, d.MachineLabels)
+}
+
 func TestDashboardNormalizeNamesTheField(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -37,8 +45,11 @@ func TestDashboardNormalizeNamesTheField(t *testing.T) {
 		"label of a machine that is not listed": {func(d *Dashboard) {
 			d.Machines, d.MachineLabels = []string{"m1"}, map[string]string{"m2": "Laptop"}
 		}, `machines does not list "m2"`},
-		"empty label":           {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": " "} }, `the label of "m1"`},
-		"same label twice":      {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": "Laptop", "m2": "Laptop "} }, `"m1" and "m2" have the same label`},
+		"empty label":      {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": " "} }, `the label of "m1"`},
+		"same label twice": {func(d *Dashboard) { d.MachineLabels = map[string]string{"m1": "Laptop", "m2": "Laptop "} }, `both "m1" and "m2" as "Laptop"`},
+		"label that is another machine's name": {func(d *Dashboard) {
+			d.Machines, d.MachineLabels = []string{"m1", "m2"}, map[string]string{"m1": "m2"}
+		}, `both "m2" and "m1" as "m2"`},
 		"too many commits":      {func(d *Dashboard) { d.Commits = 1001 }, "commits must be between 1 and 1000"},
 		"no sections":           {func(d *Dashboard) { d.Sections = nil }, "sections must have 1"},
 		"section without title": {func(d *Dashboard) { d.Sections[0].Title = "" }, "sections[0] needs a title"},
