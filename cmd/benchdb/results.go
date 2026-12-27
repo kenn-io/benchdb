@@ -12,20 +12,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/benchdb/sdk/go/benchdb"
 )
 
 const defaultSubmitJobs = 8
-
-// rateLimitPatience is how long one result keeps trying while the server
-// answers 429. Other jobs behind the same address share the allowance.
-const rateLimitPatience = 5 * time.Minute
 
 // submitConfig is a parsed `results submit` invocation.
 type submitConfig struct {
@@ -331,8 +325,6 @@ func streamSubmitWork(
 	return stream, nil
 }
 
-// submitBody submits one result. A server over its request rate has not looked
-// at the result yet, so it waits as told and sends the result again.
 func submitBody(
 	ctx context.Context,
 	client *benchdb.Client,
@@ -340,33 +332,11 @@ func submitBody(
 	server string,
 	body submitRequestBody,
 ) (submitResultLine, error) {
-	giveUp := time.Now().Add(rateLimitPatience)
-	for {
-		line, retryAfter, err := submitBodyOnce(ctx, client, params, server, body)
-		if retryAfter <= 0 || time.Now().Add(retryAfter).After(giveUp) {
-			return line, err
-		}
-		select {
-		case <-ctx.Done():
-			return line, err
-		case <-time.After(retryAfter):
-		}
-	}
-}
-
-// submitBodyOnce also returns how long to wait before another try, or zero
-// when the outcome is final.
-func submitBodyOnce(
-	ctx context.Context,
-	client *benchdb.Client,
-	params *benchdb.SubmitResultHeaders,
-	server string,
-	body submitRequestBody,
-) (submitResultLine, time.Duration, error) {
 	result := submitResultLine{File: body.File, Index: body.Index}
 
 	resp, err := client.SubmitResultWithResponse(ctx, &benchdb.SubmitResultRequestOptions{Header: params}, func(_ context.Context, req *http.Request) error {
-		req.Body = io.NopCloser(bytes.NewReader(body.Body))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body.Body)), nil }
+		req.Body, _ = req.GetBody()
 		req.ContentLength = int64(len(body.Body))
 		req.Header.Set("Content-Type", "application/json")
 		return nil
@@ -374,7 +344,7 @@ func submitBodyOnce(
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		err = fmt.Errorf("submit to %s: %w", server, err)
 		result.Error = err.Error()
-		return result, 0, err
+		return result, err
 	}
 	if resp.JSON201 == nil {
 		err = statusError(resp.HTTPResponse, resp.Body)
@@ -382,12 +352,7 @@ func submitBodyOnce(
 		if result.Error == "" {
 			result.Error = err.Error()
 		}
-		var retryAfter time.Duration
-		if resp.StatusCode == http.StatusTooManyRequests {
-			seconds, _ := strconv.Atoi(resp.HTTPResponse.Header.Get("Retry-After"))
-			retryAfter = time.Duration(seconds) * time.Second
-		}
-		return result, retryAfter, err
+		return result, err
 	}
 
 	return submitResultLine{
@@ -396,7 +361,7 @@ func submitBodyOnce(
 		OK:                 true,
 		ID:                 resp.JSON201.ID,
 		HistoryFingerprint: resp.JSON201.HistoryFingerprint,
-	}, 0, nil
+	}, nil
 }
 
 func streamDecodeFixtureRequests(path string, yield func(submitRequestBody) error) error {

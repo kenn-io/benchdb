@@ -23,10 +23,6 @@ const (
 	DefaultRateLimitBurst = 100
 	// defaultRateLimitMaxEntries bounds memory for tracked client IP buckets.
 	defaultRateLimitMaxEntries = 10_000
-	// minHeavyRateLimitRPS keeps default heavy analytical reads responsive for
-	// dashboard browsing and CI bursts while stopping a single IP from holding
-	// all heavy read slots indefinitely.
-	minHeavyRateLimitRPS = 2.0
 	// rateLimitSweepInterval bounds how often a full bucket table is scanned
 	// for replenished entries, preventing O(maxEntries) work on every untracked
 	// request during an active high-cardinality flood.
@@ -87,24 +83,16 @@ func (b *tokenBucket) retryAfter(rps float64) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-type clientBuckets struct {
-	general  tokenBucket
-	heavy    tokenBucket
-	lastSeen time.Time
-}
-
 type ipRateLimiter struct {
 	mu             sync.Mutex
 	rps            float64
 	burst          int
-	heavyRPS       float64
-	heavyBurst     int
 	trustedProxies []netip.Prefix
 	maxEntries     int
 	lastSweep      time.Time
 	sweeps         int
-	buckets        map[netip.Addr]*clientBuckets
-	overflow       *clientBuckets
+	buckets        map[netip.Addr]*tokenBucket
+	overflow       *tokenBucket
 }
 
 func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
@@ -112,8 +100,6 @@ func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
 	if burst <= 0 {
 		burst = max(int(math.Ceil(cfg.RequestsPerSecond*5)), 1)
 	}
-	heavyRPS := min(cfg.RequestsPerSecond, max(minHeavyRateLimitRPS, cfg.RequestsPerSecond/10))
-	heavyBurst := min(burst, max(int(math.Ceil(heavyRPS*5)), 1))
 	maxEntries := cfg.MaxEntries
 	if maxEntries <= 0 {
 		maxEntries = defaultRateLimitMaxEntries
@@ -121,74 +107,52 @@ func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
 	return &ipRateLimiter{
 		rps:            cfg.RequestsPerSecond,
 		burst:          burst,
-		heavyRPS:       heavyRPS,
-		heavyBurst:     heavyBurst,
 		trustedProxies: cfg.TrustedProxies,
 		maxEntries:     maxEntries,
-		buckets:        make(map[netip.Addr]*clientBuckets),
+		buckets:        make(map[netip.Addr]*tokenBucket),
 	}
 }
 
-func (l *ipRateLimiter) allow(key netip.Addr, heavy bool, now time.Time) (bool, time.Duration) {
+func (l *ipRateLimiter) allow(key netip.Addr, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	entry := l.entryFor(key, now)
-	entry.lastSeen = now
-	entry.general.refill(l.rps, l.burst, now)
-	if !heavy {
-		if entry.general.tokens >= 1 {
-			entry.general.tokens--
-			return true, 0
-		}
-		return false, entry.general.retryAfter(l.rps)
-	}
-
-	entry.heavy.refill(l.heavyRPS, l.heavyBurst, now)
-	if entry.general.tokens >= 1 && entry.heavy.tokens >= 1 {
-		entry.general.tokens--
-		entry.heavy.tokens--
+	bucket := l.bucketFor(key, now)
+	bucket.refill(l.rps, l.burst, now)
+	if bucket.tokens >= 1 {
+		bucket.tokens--
 		return true, 0
 	}
-	return false, max(entry.general.retryAfter(l.rps), entry.heavy.retryAfter(l.heavyRPS))
+	return false, bucket.retryAfter(l.rps)
 }
 
-func (l *ipRateLimiter) entryFor(key netip.Addr, now time.Time) *clientBuckets {
-	if entry, ok := l.buckets[key]; ok {
-		return entry
+func (l *ipRateLimiter) bucketFor(key netip.Addr, now time.Time) *tokenBucket {
+	if bucket, ok := l.buckets[key]; ok {
+		return bucket
 	}
 	if len(l.buckets) >= l.maxEntries && now.Sub(l.lastSweep) >= rateLimitSweepInterval {
 		l.lastSweep = now
 		l.sweeps++
-		for k, e := range l.buckets {
-			if e.general.tokensAt(l.rps, l.burst, now) >= float64(l.burst) &&
-				e.heavy.tokensAt(l.heavyRPS, l.heavyBurst, now) >= float64(l.heavyBurst) {
+		for k, b := range l.buckets {
+			if b.tokensAt(l.rps, l.burst, now) >= float64(l.burst) {
 				delete(l.buckets, k)
 			}
 		}
 	}
+	bucket := newTokenBucket(l.burst, now)
 	if len(l.buckets) >= l.maxEntries {
 		if l.overflow == nil {
-			l.overflow = l.newClientBuckets(now)
+			l.overflow = &bucket
 		}
 		return l.overflow
 	}
-	entry := l.newClientBuckets(now)
 	if l.overflow != nil {
 		// The client may have just used the shared allowance, so moving to its
 		// own must not hand it a second burst.
-		*entry = *l.overflow
+		bucket = *l.overflow
 	}
-	l.buckets[key] = entry
-	return entry
-}
-
-func (l *ipRateLimiter) newClientBuckets(now time.Time) *clientBuckets {
-	return &clientBuckets{
-		general:  newTokenBucket(l.burst, now),
-		heavy:    newTokenBucket(l.heavyBurst, now),
-		lastSeen: now,
-	}
+	l.buckets[key] = &bucket
+	return &bucket
 }
 
 func limitRequestRate(next http.Handler, basePath string, cfg RateLimitConfig) http.Handler {
@@ -202,7 +166,7 @@ func limitRequestRate(next http.Handler, basePath string, cfg RateLimitConfig) h
 			return
 		}
 		key := clientBucketKey(r, limiter.trustedProxies)
-		ok, retryAfter := limiter.allow(key, isHeavyRead(r, basePath), time.Now())
+		ok, retryAfter := limiter.allow(key, time.Now())
 		if !ok {
 			retrySeconds := max(int(math.Ceil(retryAfter.Seconds())), 1)
 			w.Header().Set("Content-Type", "application/problem+json")

@@ -23,6 +23,11 @@ Every command that talks to a server needs `--server`, except
 `benchdb health`. Pass the server's base URL, including any path prefix such as
 `https://example.com/tools/bench`.
 
+When the server answers that a client sent too many requests, the CLI waits as
+long as the server asks and tries again, for up to 5 minutes. Operators set the
+limit with `BENCHDB_RATE_LIMIT_RPS`; see
+[Operations](operations.md#configuration).
+
 Exit codes follow one rule across commands:
 
 | Exit code | Meaning |
@@ -103,10 +108,6 @@ With more than one result, it prints one JSON line per result with `file`,
 line. An array entry that BenchDB cannot read ends that file: its line has the
 error, and later entries are not sent. See
 [Submitting results](submitting-results.md) for the payload shape.
-
-If the server answers that a client sends too many requests, the CLI waits as
-long as the server asks and sends the result again, for up to 5 minutes. The
-limit is `BENCHDB_RATE_LIMIT_RPS` in [Operations](operations.md#configuration).
 
 ### `benchdb results get`
 
