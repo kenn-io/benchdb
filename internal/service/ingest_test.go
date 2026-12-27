@@ -643,18 +643,21 @@ func TestShortenedCommitJoinsDefaultBranchHistory(t *testing.T) {
 	first := submit(sha[:9])
 	calls := len(srv.Requests())
 	submit(sha[:12])
+	submit(strings.ToUpper(sha))
 	submit(sha)
 	assert.Len(t, srv.Requests(), calls, "a known commit needs no GitHub call")
 
 	history, err := store.SelectHistoryForFingerprint(ctx, first.HistoryFingerprint)
 	require.NoError(t, err)
-	assert.Len(t, history, 3)
+	assert.Len(t, history, 4)
 
-	report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{Repository: testRepo, CommitSHA: sha[:9]})
-	require.NoError(t, err)
-	assert.Equal(t, []string{first.RunID}, report.SelectedRunIDs)
-	require.NotNil(t, report.CommitSHA)
-	assert.Equal(t, sha, *report.CommitSHA)
+	for _, asked := range []string{sha[:9], strings.ToUpper(sha)} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{Repository: testRepo, CommitSHA: asked})
+		require.NoError(t, err)
+		assert.Equal(t, []string{first.RunID}, report.SelectedRunIDs)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha, *report.CommitSHA)
+	}
 }
 
 func TestCIReportFindsResultsStoredUnderShortenedCommit(t *testing.T) {
@@ -665,9 +668,22 @@ func TestCIReportFindsResultsStoredUnderShortenedCommit(t *testing.T) {
 	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
 	require.NoError(t, err)
 
-	report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{Repository: testRepo, CommitSHA: sha[:9]})
+	query := service.CIReportQuery{Repository: testRepo, CommitSHA: sha[:9]}
+	reporter := service.NewCIReporter(store, "")
+	report, err := reporter.Report(ctx, query)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"short-run"}, report.SelectedRunIDs)
+
+	// Runs under the full SHA must not hide the earlier one.
+	ciSubmit(t, ing, ctx, "full-run", sha, 10)
+	report, err = reporter.Report(ctx, query)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"short-run", "full-run"}, report.SelectedRunIDs)
+	query.RunIDs = []string{"short-run"}
+	report, err = reporter.Report(ctx, query)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"short-run"}, report.SelectedRunIDs)
+	assert.Empty(t, report.MissingRunIDs)
 }
 
 // TestSubmitWithGitHubProviderEndToEnd drives the full Leaf 2 path: enrichment

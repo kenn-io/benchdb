@@ -407,13 +407,9 @@ func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) 
 	if err != nil {
 		return ciReportRunSelection{}, err
 	}
-	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
-	if err == nil && len(rows) == 0 && sha != asked {
-		// Results can also be stored under the shortened SHA, when GitHub was
-		// not asked or could not answer.
-		sha = asked
-		rows, err = r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
-	}
+	// Results can be stored under both spellings: the one that was sent is kept
+	// when GitHub was not asked or could not answer.
+	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha, asked})
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
 	}

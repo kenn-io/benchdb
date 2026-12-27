@@ -59,7 +59,7 @@ type Store interface {
 	// uses it to short-circuit GitHub enrichment for known commits.
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
 	// FullCommitSHA returns the full SHA of the repository's only stored commit
-	// that starts with prefix, a lowercase abbreviated SHA. None or several ->
+	// that starts with prefix, in lowercase. None or several ->
 	// ErrNotFound.
 	FullCommitSHA(ctx context.Context, prefix, repository string) (string, error)
 	InsertBenchmarkResult(ctx context.Context, p InsertBenchmarkResultParams) (string, error)

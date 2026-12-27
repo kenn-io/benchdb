@@ -372,10 +372,10 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 	return &created, nil
 }
 
-// fullCommitSHA returns the full SHA when sha is the shortened SHA of one known
-// commit of the repository, and sha itself otherwise.
+// fullCommitSHA returns the full lowercase SHA when sha is another spelling of
+// one known commit of the repository, and sha itself otherwise.
 func fullCommitSHA(ctx context.Context, store storage.Store, repository, sha string) (string, error) {
-	prefix, ok := commit.AbbreviatedSHA(sha)
+	prefix, ok := commit.SHAPrefix(sha)
 	if !ok {
 		return sha, nil
 	}

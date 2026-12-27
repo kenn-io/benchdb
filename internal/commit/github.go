@@ -26,10 +26,11 @@ var (
 	commitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 )
 
-// AbbreviatedSHA returns sha in lowercase when it looks like a shortened commit
-// SHA, such as the one from git rev-parse --short.
-func AbbreviatedSHA(sha string) (string, bool) {
-	return strings.ToLower(sha), len(sha) < 40 && commitSHAPattern.MatchString(sha)
+// SHAPrefix returns what the full lowercase SHA starts with, when sha is a
+// shortened one, as from git rev-parse --short, or has uppercase letters.
+func SHAPrefix(sha string) (string, bool) {
+	prefix := strings.ToLower(sha)
+	return prefix, (len(sha) < 40 || prefix != sha) && commitSHAPattern.MatchString(sha)
 }
 
 // BackfillJob asks the ancestry backfiller to catch up the default branch of a
