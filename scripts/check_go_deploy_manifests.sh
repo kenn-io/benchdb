@@ -18,7 +18,7 @@ export BENCHDB_DUCKDB_MEMORY_MB="1024"
 export BENCHDB_DUCKDB_READERS="1"
 unset BENCHDB_MAINTENANCE_INTERVAL BENCHDB_ARCHIVE_RETENTION BENCHDB_ANALYTICAL_READ_TIMEOUT BENCHDB_ARCHIVE_URL \
 	BENCHDB_ARCHIVE_S3_ENDPOINT BENCHDB_ARCHIVE_S3_REGION BENCHDB_ARCHIVE_S3_URL_STYLE BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES \
-	BENCHDB_ARCHIVE_COORDINATION_DB_URL
+	BENCHDB_ARCHIVE_COORDINATION_DB_URL BENCHDB_RATE_LIMIT_RPS BENCHDB_RATE_LIMIT_BURST BENCHDB_TRUSTED_PROXIES
 export BENCHDB_INTENDED_BASE_URL="https://benchdb.example.com"
 export CERTIFICATE_ARN="arn:aws:acm:us-east-1:000000000000:certificate/example"
 export DB_NAME="benchdb"
@@ -820,6 +820,20 @@ if render_secret_case "$tmp/secret-short-session.json" short_session 2>/dev/null
 fi
 if render_secret_case "$tmp/secret-missing-base-url.json" missing_base_url 2>/dev/null; then
 	record_failure "missing BENCHDB_INTENDED_BASE_URL render unexpectedly succeeded"
+fi
+
+rate_limit_config="$tmp/config-rate-limit.json"
+if (
+	export BENCHDB_RATE_LIMIT_RPS="0"
+	export BENCHDB_RATE_LIMIT_BURST="50"
+	export BENCHDB_TRUSTED_PROXIES="192.0.2.1/32"
+	render_config_manifest
+) > "$rate_limit_config"; then
+	require_contains "$rate_limit_config" '"BENCHDB_RATE_LIMIT_RPS":"0"'
+	require_contains "$rate_limit_config" '"BENCHDB_RATE_LIMIT_BURST":"50"'
+	require_contains "$rate_limit_config" '"BENCHDB_TRUSTED_PROXIES":"192.0.2.1/32"'
+else
+	record_failure "rate-limit ConfigMap render failed"
 fi
 
 if ((failures > 0)); then

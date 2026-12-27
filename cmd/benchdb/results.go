@@ -335,7 +335,8 @@ func submitBody(
 	result := submitResultLine{File: body.File, Index: body.Index}
 
 	resp, err := client.SubmitResultWithResponse(ctx, &benchdb.SubmitResultRequestOptions{Header: params}, func(_ context.Context, req *http.Request) error {
-		req.Body = io.NopCloser(bytes.NewReader(body.Body))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body.Body)), nil }
+		req.Body, _ = req.GetBody()
 		req.ContentLength = int64(len(body.Body))
 		req.Header.Set("Content-Type", "application/json")
 		return nil
