@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,34 @@ func TestUpdateChangeAnnotationsMergeAndDelete(t *testing.T) {
 	row, err := store.GetBenchmarkResultByID(ctx, res.ID)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"keep":"new","new":"val","begins_distribution_change":true}`, string(row.ChangeAnnotations))
+}
+
+func TestOverlappingChangeAnnotationUpdatesKeepEveryEdit(t *testing.T) {
+	ing, store, _, ctx := newIngester(t)
+	req := machineReq(samples(1, 2, 3), "s")
+	req.ChangeAnnotations = map[string]any{"begins_distribution_change": true}
+	res, err := ing.Submit(ctx, req)
+	require.NoError(t, err)
+
+	edits := []map[string]any{
+		{"begins_distribution_change": nil},
+		{"exclude_from_history": true},
+		{"a": 1}, {"b": 2}, {"c": 3}, {"d": 4}, {"e": 5}, {"f": 6},
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, edit := range edits {
+		wg.Go(func() {
+			<-start
+			assert.NoError(t, ing.UpdateChangeAnnotations(ctx, res.ID, edit))
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	row, err := store.GetBenchmarkResultByID(ctx, res.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"exclude_from_history":true,"a":1,"b":2,"c":3,"d":4,"e":5,"f":6}`, string(row.ChangeAnnotations))
 }
 
 func TestUpdateChangeAnnotationsEmptyBodyIsNoOp(t *testing.T) {

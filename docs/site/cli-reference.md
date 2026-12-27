@@ -1,3 +1,9 @@
+---
+type: Reference
+title: CLI reference
+description: Find BenchDB CLI commands, flags, defaults, and environment variables.
+generated: {by: unknown/claude-opus-5-5, at: "2026-11-29T21:33:13Z"}
+---
 # CLI reference
 
 This page lists every `benchdb` command with its flags, defaults, and
@@ -16,6 +22,11 @@ benchdb ci report --help
 Every command that talks to a server needs `--server`, except
 `benchdb health`. Pass the server's base URL, including any path prefix such as
 `https://example.com/tools/bench`.
+
+When the server answers that a client sent too many requests, the CLI waits as
+long as the server asks and tries again, for up to 5 minutes. Operators set the
+limit with `BENCHDB_RATE_LIMIT_RPS`; see
+[Operations](operations.md#configuration).
 
 Exit codes follow one rule across commands:
 
@@ -47,7 +58,8 @@ macOS it is `~/Library/Application Support/benchdb/credentials.json`. It maps ea
 `--server` value to a token, so the server URL must match the one used at login.
 The CLI writes the file with mode `0600`.
 
-`results get`, `compare`, and `series list` do not send a token.
+`results get`, `compare`, `series list`, `trends`, `dashboards list`, and
+`dashboards get` do not send a token.
 
 ### Database access
 
@@ -93,7 +105,9 @@ With exactly one result, the command prints one line on success:
 With more than one result, it prints one JSON line per result with `file`,
 `index` for array entries, `ok`, and either `id` and `history_fingerprint` or
 `error`. If any submission fails, the command exits `1` after printing every
-line. See [Submitting results](submitting-results.md) for the payload shape.
+line. An array entry that BenchDB cannot read ends that file: its line has the
+error, and later entries are not sent. See
+[Submitting results](submitting-results.md) for the payload shape.
 
 ### `benchdb results get`
 
@@ -142,6 +156,51 @@ benchdb series list --server URL
 | `--active-until` | none | Latest commit at or before this RFC3339 instant. |
 | `--cursor` | none | Pagination cursor from the previous page's `next_page_cursor`. |
 | `--page-size` | server default, `100` | Page size. The server caps it at 1000. |
+
+### `benchdb trends`
+
+Show how a group of benchmarks changed on one machine, as JSON:
+
+```bash
+benchdb trends --server URL --repository https://github.com/org/repo \
+  --hardware bench-01 --name 'suite-q*' --name suite-total
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. |
+| `--repository` | none, required | Repository URL. |
+| `--hardware` | none, required | Hardware name. |
+| `--name` | none, required | Benchmark name. `*` stands for any text. Repeat it for more names. |
+| `--since` | none | Only commits at or after this RFC3339 instant. |
+| `--until` | none | Only commits at or before this RFC3339 instant. |
+| `--commits` | server default, `500` | Keep this many of the newest commits, at most 1000. |
+
+Each series lists its `steps`: the lasting changes, with their size and the
+commits that can be the cause. See
+[Lasting changes](regression-analysis.md#lasting-changes).
+
+### `benchdb dashboards`
+
+Define pages of related benchmarks in YAML files.
+[Dashboards](dashboards.md) describes the file.
+
+```bash
+benchdb dashboards apply queries.yaml --server URL
+```
+
+| Command | Description |
+| --- | --- |
+| `validate FILE...` | Check files. Needs no server. |
+| `apply FILE...` | Check all files, then create each dashboard, or replace the one with the same name. |
+| `list` | Print all dashboards as JSON. |
+| `get NAME` | Print one dashboard as YAML, ready to edit and apply. |
+| `delete NAME` | Delete one dashboard. The benchmark results stay. |
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | none, required | BenchDB server base URL. Not for `validate`. |
+| `--token` | none | API token for `apply` and `delete`. |
 
 ### `benchdb history export`
 
@@ -336,7 +395,7 @@ benchdb admin repair-commits --format json
 | `--limit` | `100` | Maximum rows to inspect. |
 | `--cursor` | none | Repair cursor from a previous run. Its repository must match `--repository`. |
 | `--dry-run` | `false` | Report repairs without updating rows. |
-| `--backfill` | `false` | Queue default-branch ancestry backfill. |
+| `--backfill` | `false` | Queue ancestry backfill for the default-branch commits that a repaired commit builds on. |
 | `--backfill-timeout` | `2m0s` | How long to wait for the backfill queue to drain. |
 | `--github-timeout` | `20s` | Timeout for GitHub commit enrichment. |
 | `--format` | `text` | `text` or `json`. |
@@ -344,7 +403,9 @@ benchdb admin repair-commits --format json
 This command needs GitHub credentials. Set either `GITHUB_API_TOKEN` with at
 least one usable token, or all of `BENCHDB_COMMIT_GITHUB_APP_ID`,
 `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID`, and
-`BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE`. Setting both is an error.
+`BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE`. Setting both is an error. List
+private repositories in `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`; the
+command reports a failure for any other private repository.
 
 ### `benchdb admin archive recover-staging`
 

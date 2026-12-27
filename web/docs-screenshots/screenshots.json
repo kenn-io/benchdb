@@ -29,6 +29,12 @@
       "purpose": "Follow one benchmark over time on each machine, with outliers, steps, and its results table."
     },
     {
+      "id": "dashboard",
+      "title": "Dashboard",
+      "path": "/dashboards/queries",
+      "purpose": "See the history of every benchmark in a suite, what changed, and at which commit."
+    },
+    {
       "id": "result",
       "title": "Result",
       "path": "/results/:id",

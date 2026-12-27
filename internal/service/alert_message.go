@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/benchdb/internal/msgfmt"
 	"go.kenn.io/benchdb/internal/storage"
 )
 
@@ -31,23 +32,31 @@ func newAlertMessage(event AlertDeliveryEvent) alertMessage {
 		// An unreadable summary still leaves the repository, commit, and report.
 		_ = json.Unmarshal(event.Summary, &summary)
 	}
+	rows := make([]AlertEventRow, len(summary.Regressed))
+	for i, row := range summary.Regressed {
+		row.Name = msgfmt.SingleLine(row.Name)
+		row.Machine = msgfmt.SingleLine(row.Machine)
+		row.Unit = msgfmt.SingleLine(row.Unit)
+		row.SeriesURL = msgfmt.SafeHTTPURL(row.SeriesURL)
+		rows[i] = row
+	}
 	m := alertMessage{
 		opened:     event.Kind == storage.AlertEventKindOpened,
-		repository: shortRepository(event.Repository),
-		subject:    summary.CommitSubject,
-		rows:       summary.Regressed,
-		more:       max(cmp.Or(summary.Confirmed, summary.Regressions)-len(summary.Regressed), 0),
+		repository: msgfmt.SingleLine(shortRepository(event.Repository)),
+		subject:    msgfmt.SingleLine(summary.CommitSubject),
+		rows:       rows,
+		more:       max(cmp.Or(summary.Confirmed, summary.Regressions)-len(rows), 0),
 		counts:     alertRunCounts(summary.CIReportSummary),
 	}
 	if event.CommitSHA != nil && *event.CommitSHA != "" {
-		m.commitSHA = *event.CommitSHA
-		if spec, err := githubRepositorySpec(event.Repository); err == nil {
-			m.commitURL = "https://github.com/" + spec + "/commit/" + m.commitSHA
+		m.commitSHA = msgfmt.SingleLine(*event.CommitSHA)
+		if msgfmt.IsHexCommitSHA(m.commitSHA) {
+			if spec, err := githubRepositorySpec(event.Repository); err == nil {
+				m.commitURL = "https://github.com/" + spec + "/commit/" + m.commitSHA
+			}
 		}
 	}
-	if isAbsoluteHTTPURL(event.ReportURL) {
-		m.reportURL = event.ReportURL
-	}
+	m.reportURL = msgfmt.SafeHTTPURL(event.ReportURL)
 	return m
 }
 
@@ -109,22 +118,22 @@ func (m alertMessage) plainText() string {
 func (m alertMessage) markdown() string {
 	var b strings.Builder
 	if m.commitSHA != "" {
-		sha := "`" + m.shortSHA() + "`"
+		sha := msgfmt.MarkdownCodeSpan(m.shortSHA())
 		if m.commitURL != "" {
-			sha = fmt.Sprintf("[%s](%s)", sha, m.commitURL)
+			sha = fmt.Sprintf("[%s](%s)", sha, msgfmt.MarkdownLinkURL(m.commitURL))
 		}
 		fmt.Fprintf(&b, "Commit %s", sha)
 		if m.subject != "" {
-			fmt.Fprintf(&b, ": %s", m.subject)
+			fmt.Fprintf(&b, ": %s", msgfmt.MarkdownText(m.subject))
 		}
 		b.WriteString("\n\n")
 	}
 	for _, row := range m.rows {
-		name := "`" + row.Name + "`"
+		name := msgfmt.MarkdownCodeSpan(row.Name)
 		if row.SeriesURL != "" {
-			name = fmt.Sprintf("[%s](%s)", name, row.SeriesURL)
+			name = fmt.Sprintf("[%s](%s)", name, msgfmt.MarkdownLinkURL(row.SeriesURL))
 		}
-		fmt.Fprintf(&b, "- %s on %s: %s\n", name, row.Machine, row.change())
+		fmt.Fprintf(&b, "- %s on %s: %s\n", name, msgfmt.MarkdownText(row.Machine), row.markdownChange())
 	}
 	if m.more > 0 {
 		fmt.Fprintf(&b, "- %s\n", m.moreText())
@@ -136,7 +145,7 @@ func (m alertMessage) markdown() string {
 		fmt.Fprintf(&b, "In this run: %s\n\n", m.counts)
 	}
 	if m.reportURL != "" {
-		fmt.Fprintf(&b, "[Open BenchDB report](%s)\n", m.reportURL)
+		fmt.Fprintf(&b, "[Open BenchDB report](%s)\n", msgfmt.MarkdownLinkURL(m.reportURL))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -148,9 +157,14 @@ func (m alertMessage) slack() slackMessage {
 	}
 	header := fmt.Sprintf("%s *%s*", icon, slackEscape(truncateRunes(m.headline(), slackFieldLimit)))
 	if m.commitSHA != "" {
-		sha := "`" + m.shortSHA() + "`"
-		if m.commitURL != "" {
+		var sha string
+		switch {
+		case m.commitURL != "":
 			sha = fmt.Sprintf("<%s|%s>", m.commitURL, m.shortSHA())
+		case msgfmt.IsHexCommitSHA(m.commitSHA):
+			sha = "`" + m.shortSHA() + "`"
+		default:
+			sha = slackEscape(m.shortSHA())
 		}
 		header += "\nCommit " + sha
 		if m.subject != "" {
@@ -161,11 +175,11 @@ func (m alertMessage) slack() slackMessage {
 	lines := make([]string, 0, len(m.rows)+1)
 	for _, row := range m.rows {
 		name := slackEscape(truncateRunes(row.Name, slackFieldLimit))
-		if row.SeriesURL != "" {
-			name = fmt.Sprintf("<%s|%s>", row.SeriesURL, name)
+		if u := slackLinkURL(row.SeriesURL); u != "" {
+			name = fmt.Sprintf("<%s|%s>", u, name)
 		}
 		machine := slackEscape(truncateRunes(row.Machine, slackFieldLimit))
-		lines = append(lines, fmt.Sprintf("• %s on %s: %s", name, machine, row.change()))
+		lines = append(lines, fmt.Sprintf("• %s on %s: %s", name, machine, slackEscape(row.change())))
 	}
 	if m.more > 0 {
 		lines = append(lines, "• "+m.moreText())
@@ -175,8 +189,8 @@ func (m alertMessage) slack() slackMessage {
 	if m.counts != "" {
 		footer = append(footer, "In this run: "+m.counts)
 	}
-	if m.reportURL != "" {
-		footer = append(footer, fmt.Sprintf("<%s|Open report>", m.reportURL))
+	if u := slackLinkURL(m.reportURL); u != "" {
+		footer = append(footer, fmt.Sprintf("<%s|Open report>", u))
 	}
 	if len(footer) > 0 {
 		message.Blocks = append(message.Blocks, slackSection(strings.Join(footer, "  ·  ")))
@@ -236,17 +250,35 @@ func truncateRunes(text string, limit int) string {
 }
 
 func slackSection(text string) slackBlock {
-	return slackBlock{Type: "section", Text: slackTextBlock{Type: "mrkdwn", Text: text}}
+	return slackBlock{Type: "section", Text: slackTextBlock{Type: "mrkdwn", Text: text, Verbatim: true}}
 }
 
 func slackEscape(text string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(msgfmt.SingleLine(text))
+}
+
+func slackLinkURL(raw string) string {
+	safe := msgfmt.SafeHTTPURL(raw)
+	if safe == "" || strings.ContainsAny(safe, "<>|") {
+		return ""
+	}
+	return safe
 }
 
 // change reads like "1.53 GB/s → 1.47 GB/s (−3.6% vs recent runs)".
 func (row AlertEventRow) change() string {
 	return fmt.Sprintf("%s → %s (%s vs recent runs)",
 		formatAlertValue(row.Before, row.Unit), formatAlertValue(row.After, row.Unit),
+		signedPercent(row.PercentChange))
+}
+
+func (row AlertEventRow) markdownChange() string {
+	unit := row.Unit
+	if unit != "s" && unit != "B/s" {
+		unit = msgfmt.MarkdownText(unit)
+	}
+	return fmt.Sprintf("%s → %s (%s vs recent runs)",
+		formatAlertValue(row.Before, unit), formatAlertValue(row.After, unit),
 		signedPercent(row.PercentChange))
 }
 

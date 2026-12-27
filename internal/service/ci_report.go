@@ -257,6 +257,7 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
+	ctx = storage.EnsureReadBudget(ctx, storage.MaxReadBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err
@@ -524,6 +525,7 @@ type ciReportBaselineSelection struct {
 	contenderCommitID string
 	baselineRunID     *string
 	baselineCommitID  string
+	fallbackBaselines map[string]storage.CIReportRunKey
 	commit            *storage.CIReportCommitRow
 	commitsSkipped    []string
 	baselineError     *CIReportBaselineError
@@ -537,8 +539,43 @@ type ciReportBaselineCandidate struct {
 	commit                   storage.CIReportCommitRow
 	depth                    int
 	resultTimestamp          time.Time
+	usableTimestamp          time.Time
 	matchingFingerprintCount int
+	usableFingerprintCount   int
 	sameReason               bool
+}
+
+func hasComparableContenderRows(rows []storage.CIReportResultRow) bool {
+	for _, row := range rows {
+		if row.Error == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func ciReportFallbackRunKeys(fallbacks map[string]ciReportBaselineCandidate) map[string]storage.CIReportRunKey {
+	if len(fallbacks) == 0 {
+		return nil
+	}
+	out := make(map[string]storage.CIReportRunKey, len(fallbacks))
+	for fp, candidate := range fallbacks {
+		out[fp] = storage.CIReportRunKey{RunID: candidate.runID, CommitID: candidate.commitID}
+	}
+	return out
+}
+
+func ciReportLatestCommitTime(primary ciReportBaselineCandidate, fallbacks map[string]ciReportBaselineCandidate) *time.Time {
+	latest := primary.commit.Timestamp
+	for _, candidate := range fallbacks {
+		if candidate.commit.Timestamp == nil {
+			continue
+		}
+		if latest == nil || candidate.commit.Timestamp.After(*latest) {
+			latest = candidate.commit.Timestamp
+		}
+	}
+	return latest
 }
 
 func (r *CIReporter) selectBaselineRuns(
@@ -557,11 +594,23 @@ func (r *CIReporter) selectBaselineRuns(
 			selections[run.RunID] = selection
 			continue
 		}
+		if !hasComparableContenderRows(contendersByRun[run.RunID]) {
+			if baseline == CIReportBaselineForkPoint && knownDefaultBranchRun(run) {
+				selection.baselineError = &CIReportBaselineError{
+					Code: CIReportBaselineErrorDefaultBranchRun, Message: "contender is already on the default branch",
+					RunID: run.RunID, Baseline: baseline, CommitSHA: run.CommitSha,
+				}
+			} else {
+				selection.dependency = ciReportBaselineDependency{bounded: true, commitIDs: []string{}}
+			}
+			selections[run.RunID] = selection
+			continue
+		}
 		// A merged-main run's recorded base is tried first, so it still finds
 		// a baseline when enrichment never recorded the fork point.
 		dependency := ciReportBaselineDependency{bounded: true}
 		if baseline == CIReportBaselineForkPoint && !knownDefaultBranchRun(run) {
-			merged, ancestry, tagged, ok, err := r.mergedBaseRun(ctx, run, contendersByRun[run.RunID], derefString(run.CommitForkPointSha))
+			merged, mergedFallbacks, ancestry, tagged, ok, err := r.mergedBaseRun(ctx, run, contendersByRun[run.RunID], derefString(run.CommitForkPointSha))
 			if err != nil {
 				return nil, err
 			}
@@ -574,9 +623,10 @@ func (r *CIReporter) selectBaselineRuns(
 				runID := merged.runID
 				selection.baselineRunID = &runID
 				selection.baselineCommitID = merged.commitID
+				selection.fallbackBaselines = ciReportFallbackRunKeys(mergedFallbacks)
 				selection.commit = &merged.commit
 				selection.commitsSkipped = ciReportSkippedCommits(ancestry, merged.depth)
-				dependency.historyUntil = merged.commit.Timestamp
+				dependency.historyUntil = ciReportLatestCommitTime(merged, mergedFallbacks)
 				selection.dependency = dependency
 				selections[run.RunID] = selection
 				continue
@@ -605,7 +655,7 @@ func (r *CIReporter) selectBaselineRuns(
 			continue
 		}
 
-		candidate, ok, err := r.findBaselineRun(ctx, run, contendersByRun[run.RunID], ancestry)
+		candidate, fallbacks, ok, err := r.findBaselineRun(ctx, run, contendersByRun[run.RunID], ancestry)
 		if err != nil {
 			return nil, err
 		}
@@ -614,9 +664,10 @@ func (r *CIReporter) selectBaselineRuns(
 			runID := candidate.runID
 			selection.baselineRunID = &runID
 			selection.baselineCommitID = candidate.commitID
+			selection.fallbackBaselines = ciReportFallbackRunKeys(fallbacks)
 			selection.commit = &candidate.commit
 			selection.commitsSkipped = ciReportSkippedCommits(ancestry, candidate.depth)
-			dependency.historyUntil = candidate.commit.Timestamp
+			dependency.historyUntil = ciReportLatestCommitTime(candidate, fallbacks)
 		} else {
 			selection.baselineError = noBaselineRunError(run, baseline, ancestry)
 		}
@@ -776,24 +827,24 @@ func (r *CIReporter) mergedBaseRun(
 	run storage.CIReportRunRow,
 	contenderRows []storage.CIReportResultRow,
 	forkPointSHA string,
-) (candidate ciReportBaselineCandidate, ancestry []storage.CIReportCommitRow, tagged, ok bool, err error) {
+) (candidate ciReportBaselineCandidate, fallbacks map[string]ciReportBaselineCandidate, ancestry []storage.CIReportCommitRow, tagged, ok bool, err error) {
 	tags, err := jsonObject(run.RunTags)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, false, false, fmt.Errorf("decode run tags for %s: %w", run.RunID, err)
+		return ciReportBaselineCandidate{}, nil, nil, false, false, fmt.Errorf("decode run tags for %s: %w", run.RunID, err)
 	}
 	base, _ := tags[mergedBaseTag].(string)
 	if !fullSHA.MatchString(base) || base == forkPointSHA {
-		return ciReportBaselineCandidate{}, nil, false, false, nil
+		return ciReportBaselineCandidate{}, nil, nil, false, false, nil
 	}
 	ancestry, err = r.store.SelectCIReportBaselineAncestry(ctx, commit.NormalizeRepoURL(run.CommitRepoURL), base, CIReportBaselineAncestorLimit)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, true, false, fmt.Errorf("select ci report merged base ancestry: %w", err)
+		return ciReportBaselineCandidate{}, nil, nil, true, false, fmt.Errorf("select ci report merged base ancestry: %w", err)
 	}
 	if len(ancestry) == 0 {
-		return ciReportBaselineCandidate{}, nil, true, false, nil
+		return ciReportBaselineCandidate{}, nil, nil, true, false, nil
 	}
-	candidate, ok, err = r.findBaselineRun(ctx, run, contenderRows, ancestry)
-	return candidate, ancestry, true, ok, err
+	candidate, fallbacks, ok, err = r.findBaselineRun(ctx, run, contenderRows, ancestry)
+	return candidate, fallbacks, ancestry, true, ok, err
 }
 
 func (r *CIReporter) resolveBaselineCandidate(
@@ -846,17 +897,20 @@ func (r *CIReporter) findBaselineRun(
 	contender storage.CIReportRunRow,
 	contenderRows []storage.CIReportResultRow,
 	ancestry []storage.CIReportCommitRow,
-) (ciReportBaselineCandidate, bool, error) {
+) (ciReportBaselineCandidate, map[string]ciReportBaselineCandidate, bool, error) {
 	fingerprints := map[string]bool{}
 	for _, row := range contenderRows {
+		if row.Error != nil {
+			continue
+		}
 		fingerprints[row.HistoryFingerprint] = true
 	}
 	if len(fingerprints) == 0 {
-		return ciReportBaselineCandidate{}, false, nil
+		return ciReportBaselineCandidate{}, nil, false, nil
 	}
 
 	if len(ancestry) == 0 {
-		return ciReportBaselineCandidate{}, false, nil
+		return ciReportBaselineCandidate{}, nil, false, nil
 	}
 
 	// Search the bounded ancestry together so each commit does not open two
@@ -865,7 +919,7 @@ func (r *CIReporter) findBaselineRun(
 	repository := commit.NormalizeRepoURL(contender.CommitRepoURL)
 	runs, err := r.store.SelectCIReportRunsByCommits(ctx, repository, shas)
 	if err != nil {
-		return ciReportBaselineCandidate{}, false, fmt.Errorf("select ci report baseline runs: %w", err)
+		return ciReportBaselineCandidate{}, nil, false, fmt.Errorf("select ci report baseline runs: %w", err)
 	}
 	runsByCommit := map[string]map[string]storage.CIReportRunRow{}
 	candidateRunKeys := []storage.CIReportRunKey{}
@@ -884,14 +938,16 @@ func (r *CIReporter) findBaselineRun(
 		candidateRunKeys = append(candidateRunKeys, storage.CIReportRunKey{RunID: run.RunID, CommitID: *run.CommitID})
 	}
 	if len(candidateRunKeys) == 0 {
-		return ciReportBaselineCandidate{}, false, nil
+		return ciReportBaselineCandidate{}, nil, false, nil
 	}
 	rows, err := r.store.SelectCIReportCandidateRows(ctx, candidateRunKeys)
 	if err != nil {
-		return ciReportBaselineCandidate{}, false, fmt.Errorf("select ci report baseline candidate rows: %w", err)
+		return ciReportBaselineCandidate{}, nil, false, fmt.Errorf("select ci report baseline candidate rows: %w", err)
 	}
 	latestByRunKey := map[string]time.Time{}
+	latestUsableByRunKey := map[string]time.Time{}
 	fingerprintsByRunKey := map[string]map[string]bool{}
+	usableByRunKey := map[string]map[string]time.Time{}
 	for _, row := range rows {
 		if !fingerprints[row.HistoryFingerprint] {
 			continue
@@ -904,24 +960,35 @@ func (r *CIReporter) findBaselineRun(
 			fingerprintsByRunKey[key] = map[string]bool{}
 		}
 		fingerprintsByRunKey[key][row.HistoryFingerprint] = true
+		if row.UsableTimestamp != nil {
+			if ts, ok := latestUsableByRunKey[key]; !ok || row.UsableTimestamp.After(ts) {
+				latestUsableByRunKey[key] = *row.UsableTimestamp
+			}
+			if usableByRunKey[key] == nil {
+				usableByRunKey[key] = map[string]time.Time{}
+			}
+			usableByRunKey[key][row.HistoryFingerprint] = *row.UsableTimestamp
+		}
 	}
 	var candidates []ciReportBaselineCandidate
 	for depth, c := range ancestry {
 		for runKey, meta := range runsByCommit[c.CommitID] {
-			ts, ok := latestByRunKey[runKey]
+			usableTS, ok := latestUsableByRunKey[runKey]
 			if !ok {
 				continue
 			}
 			candidates = append(candidates, ciReportBaselineCandidate{
 				runID: meta.RunID, commitID: metaCommitID(meta), runReason: meta.RunReason, commit: c, depth: depth,
-				resultTimestamp:          ts,
+				resultTimestamp:          latestByRunKey[runKey],
+				usableTimestamp:          usableTS,
 				matchingFingerprintCount: len(fingerprintsByRunKey[runKey]),
+				usableFingerprintCount:   len(usableByRunKey[runKey]),
 				sameReason:               sameStringPtr(contender.RunReason, meta.RunReason),
 			})
 		}
 	}
 	if len(candidates) == 0 {
-		return ciReportBaselineCandidate{}, false, nil
+		return ciReportBaselineCandidate{}, nil, false, nil
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
@@ -940,6 +1007,15 @@ func (r *CIReporter) findBaselineRun(
 			}
 			return a.commit.Timestamp.After(*b.commit.Timestamp)
 		}
+		if a.depth != b.depth {
+			return a.depth < b.depth
+		}
+		if a.usableFingerprintCount != b.usableFingerprintCount {
+			return a.usableFingerprintCount > b.usableFingerprintCount
+		}
+		if !a.usableTimestamp.Equal(b.usableTimestamp) {
+			return a.usableTimestamp.After(b.usableTimestamp)
+		}
 		if !a.resultTimestamp.Equal(b.resultTimestamp) {
 			return a.resultTimestamp.After(b.resultTimestamp)
 		}
@@ -948,7 +1024,59 @@ func (r *CIReporter) findBaselineRun(
 		}
 		return a.commitID > b.commitID
 	})
-	return candidates[0], true, nil
+	primary := candidates[0]
+	primaryKey := ciReportRunKeyString(primary.runID, primary.commitID)
+	var fallbacks map[string]ciReportBaselineCandidate
+	for fp := range fingerprints {
+		if _, ok := usableByRunKey[primaryKey][fp]; ok {
+			continue
+		}
+		var best ciReportBaselineCandidate
+		var bestTS time.Time
+		found := false
+		for _, cand := range candidates {
+			candKey := ciReportRunKeyString(cand.runID, cand.commitID)
+			ts, ok := usableByRunKey[candKey][fp]
+			if !ok {
+				continue
+			}
+			if !found || ciReportFallbackBetter(cand, ts, best, bestTS) {
+				best, bestTS, found = cand, ts, true
+			}
+		}
+		if found {
+			if fallbacks == nil {
+				fallbacks = map[string]ciReportBaselineCandidate{}
+			}
+			fallbacks[fp] = best
+		}
+	}
+	return primary, fallbacks, true, nil
+}
+
+func ciReportFallbackBetter(a ciReportBaselineCandidate, aTS time.Time, b ciReportBaselineCandidate, bTS time.Time) bool {
+	if !sameTimePtr(a.commit.Timestamp, b.commit.Timestamp) {
+		if a.commit.Timestamp == nil {
+			return false
+		}
+		if b.commit.Timestamp == nil {
+			return true
+		}
+		return a.commit.Timestamp.After(*b.commit.Timestamp)
+	}
+	if a.depth != b.depth {
+		return a.depth < b.depth
+	}
+	if a.sameReason != b.sameReason {
+		return a.sameReason
+	}
+	if !aTS.Equal(bTS) {
+		return aTS.After(bTS)
+	}
+	if a.runID != b.runID {
+		return a.runID > b.runID
+	}
+	return a.commitID > b.commitID
 }
 
 // ciReportPendingComparison is a contender row with a matching baseline row,
@@ -966,14 +1094,14 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) history
 	requested := map[int64][]string{}
 	for _, comparison := range pending {
 		if at := comparison.baselineRow.CommitTimestamp; at != nil {
-			key := at.UnixNano()
+			key := at.UnixMicro()
 			requested[key] = append(requested[key], comparison.baselineRow.HistoryFingerprint)
 		}
 	}
 	loaded := map[int64]map[string][]storage.HistoryRow{}
 	return func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		asOf := *baseline.CommitTimestamp
-		key := asOf.UnixNano()
+		key := asOf.UnixMicro()
 		byFingerprint, ok := loaded[key]
 		if !ok {
 			fingerprints := requested[key]
@@ -1009,6 +1137,9 @@ func (r *CIReporter) assembleComparisons(
 		}
 		if selection.baselineRunID != nil && selection.baselineCommitID != "" {
 			baselineRunKeys[ciReportRunKeyString(*selection.baselineRunID, selection.baselineCommitID)] = true
+		}
+		for _, fallback := range selection.fallbackBaselines {
+			baselineRunKeys[ciReportRunKeyString(fallback.RunID, fallback.CommitID)] = true
 		}
 	}
 	baselineRows := map[string]map[string]storage.CIReportResultRow{}
@@ -1055,6 +1186,9 @@ func (r *CIReporter) assembleComparisons(
 			continue
 		}
 		baselineKey := ciReportRunKeyString(*selection.baselineRunID, selection.baselineCommitID)
+		if fallback, ok := selection.fallbackBaselines[row.HistoryFingerprint]; ok {
+			baselineKey = ciReportRunKeyString(fallback.RunID, fallback.CommitID)
+		}
 		baselineRow, ok := baselineRows[baselineKey][row.HistoryFingerprint]
 		if !ok {
 			comp.Status = CIReportRowStatusMissingBaseline
@@ -1285,7 +1419,7 @@ func (r *CIReport) deriveStatus() CIReportStatus {
 	if r.Summary.Regressions > 0 {
 		return CIReportStatusFailure
 	}
-	if r.Summary.MissingBaseline > 0 {
+	if r.Summary.MissingBaseline > 0 || r.Summary.NotComparable > 0 {
 		return CIReportStatusActionRequired
 	}
 	if r.Summary.Analyzed == 0 {
@@ -1310,6 +1444,8 @@ func (r *CIReport) deriveStatusReason() string {
 			return "baseline commit metadata is incomplete"
 		case r.Summary.MissingBaseline > 0:
 			return "baseline coverage is incomplete"
+		case r.Summary.NotComparable > 0:
+			return "benchmark results are not comparable"
 		default:
 			return "action required"
 		}
@@ -1430,17 +1566,24 @@ func ciReportRunKeys(rows []storage.CIReportRunRow) []storage.CIReportRunKey {
 func ciReportBaselineRunKeys(selections map[string]ciReportBaselineSelection) []storage.CIReportRunKey {
 	seen := map[string]bool{}
 	out := []storage.CIReportRunKey{}
-	for _, selection := range selections {
-		if selection.baselineRunID == nil || selection.baselineCommitID == "" {
-			continue
+	add := func(key storage.CIReportRunKey) {
+		if key.RunID == "" || key.CommitID == "" {
+			return
 		}
-		key := storage.CIReportRunKey{RunID: *selection.baselineRunID, CommitID: selection.baselineCommitID}
 		dedupe := ciReportRunKeyString(key.RunID, key.CommitID)
 		if seen[dedupe] {
-			continue
+			return
 		}
 		seen[dedupe] = true
 		out = append(out, key)
+	}
+	for _, selection := range selections {
+		if selection.baselineRunID != nil {
+			add(storage.CIReportRunKey{RunID: *selection.baselineRunID, CommitID: selection.baselineCommitID})
+		}
+		for _, fallback := range selection.fallbackBaselines {
+			add(fallback)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].RunID != out[j].RunID {

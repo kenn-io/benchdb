@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/mail"
 	"net/url"
 	"os"
@@ -499,7 +498,7 @@ func runAdminAlertsDeliverReal(
 	}
 
 	store := db.NewStore(pool)
-	client := &http.Client{Timeout: cfg.Timeout}
+	client := service.NewAlertDeliveryHTTPClient(cfg.Timeout)
 	var sender service.AlertDeliverySender
 	switch cfg.Channel {
 	case service.AlertDeliveryChannelSlack:
@@ -953,7 +952,8 @@ func writeAdminRepairSummary(stdout io.Writer, format string, summary commitrepa
 
 func writeAdminRepairWarnings(stderr io.Writer, summary commitrepair.Summary) {
 	for _, failure := range summary.Failures {
-		fmt.Fprintf(stderr, "commit repair warning: repository=%s sha=%s error=%s\n",
+		// Submitters choose these values; quoting keeps control characters off the terminal.
+		fmt.Fprintf(stderr, "commit repair warning: repository=%q sha=%q error=%q\n",
 			failure.Repository, failure.Sha, failure.Error)
 	}
 }

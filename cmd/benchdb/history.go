@@ -176,5 +176,7 @@ func formatOptionalFloat(value *float64) string {
 }
 
 func formatHistoryFloat(value float64) string {
-	return strconv.FormatFloat(value, 'g', 8, 64)
+	// The shortest text that reads back as the same number, without an exponent:
+	// integer parsers and numeric sorts misread one.
+	return strconv.FormatFloat(value, 'f', -1, 64)
 }

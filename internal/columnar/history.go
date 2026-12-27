@@ -20,9 +20,11 @@ const historyColumns = `br.id, br.history_fingerprint, br."timestamp", br.unit, 
 br.data, br.run_tags, inf.tags, br.change_annotations, br.optional_benchmark_info, hw.hash, '' AS hardware_name,
 c.sha, c.repository, c.message, c."timestamp" AS commit_timestamp`
 
-const historyJoins = ` FROM benchmark_result br
-JOIN info inf ON inf.id=br.info_id JOIN hardware hw ON hw.id=br.hardware_id
-JOIN "commit" c ON c.id=br.commit_id `
+// lookbackColumns leaves out what only a history page shows. One report can
+// read hundreds of thousands of these rows.
+const lookbackColumns = `br.id, br.history_fingerprint, br."timestamp", br.unit, br.mean,
+br.data, NULL::VARCHAR AS run_tags, NULL::VARCHAR AS info_tags, br.change_annotations, br.optional_benchmark_info,
+hw.hash, '' AS hardware_name, c.sha, c.repository, '' AS message, c."timestamp" AS commit_timestamp`
 
 func scanHistory(row rowScanner) (out storage.HistoryRow, err error) {
 	err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Timestamp, &out.Unit, &out.Mean,
@@ -32,17 +34,17 @@ func scanHistory(row rowScanner) (out storage.HistoryRow, err error) {
 }
 
 func (s *Store) SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]storage.HistoryRow, error) {
-	return s.selectHistory(ctx, []string{fingerprint}, `br.history_fingerprint=$1`, fingerprint, nil, `ORDER BY c."timestamp",br.id`)
+	return s.selectHistory(ctx, historyColumns, []string{fingerprint}, `br.history_fingerprint=$1`, fingerprint, nil, `ORDER BY c."timestamp",br.id`)
 }
 
 func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]storage.HistoryRow, error) {
-	return s.selectHistory(ctx, fingerprints, `br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`, fingerprints, &asOf,
+	return s.selectHistory(ctx, lookbackColumns, fingerprints, `br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`, fingerprints, &asOf,
 		`ORDER BY br.history_fingerprint,c."timestamp",br.id`)
 }
 
 // selectHistory reads the history of the facts matching facts, whose only
 // parameter, $1, is selected.
-func (s *Store) selectHistory(ctx context.Context, fingerprints []string, facts string, selected any, asOf *time.Time, order string) (out []storage.HistoryRow, err error) {
+func (s *Store) selectHistory(ctx context.Context, columns string, fingerprints []string, facts string, selected any, asOf *time.Time, order string) (out []storage.HistoryRow, err error) {
 	err = s.read(ctx, queryScope{Fingerprints: fingerprints}, func(ctx context.Context, q queryer) error {
 		args := []any{selected}
 		rows, err := referencedRows(ctx, q, `SELECT DISTINCT br.info_id,br.hardware_id,br.commit_id FROM benchmark_result br
@@ -55,11 +57,95 @@ WHERE br.error IS NULL AND br.commit_id IS NOT NULL AND `+facts, args, "info", "
 			where += ` AND c."timestamp"<=$2`
 			args = append(args, *asOf)
 		}
-		out, err = collectRows(ctx, q, `SELECT `+historyColumns+` FROM benchmark_result br
+		out, err = collectRows(ctx, q, `SELECT `+columns+` FROM benchmark_result br
 JOIN `+rows[0]+` inf ON inf.id=br.info_id
 JOIN `+rows[1]+` hw ON hw.id=br.hardware_id
 JOIN `+rows[2]+` c ON c.id=br.commit_id
 WHERE `+where+` `+order, args, scanHistory)
+		return err
+	})
+	return
+}
+
+// SelectTrendSeries finds the series in the summaries and among the hot results.
+// It opens no archived facts, so an archived series whose only member in the
+// time bounds left history can be listed too.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) (out []storage.TrendSeriesRow, err error) {
+	err = s.pinned(ctx, func(ctx context.Context, q *ReadSnapshot) error {
+		if err := q.seriesSummaries(ctx); err != nil {
+			return err
+		}
+		if err := q.staleSeries(ctx); err != nil {
+			return err
+		}
+		if err := q.selectFacts(ctx, queryScope{}); err != nil {
+			return err
+		}
+		commits, err := referencedRows(ctx, q, `SELECT DISTINCT commit_id FROM benchmark_result
+WHERE commit_repo_url=$1 AND error IS NULL AND commit_id IS NOT NULL`, []any{p.Repository}, "commit")
+		if err != nil {
+			return err
+		}
+		// A changed or stale summary's times say nothing, so its series stay in.
+		series := `SELECT DISTINCT found.history_fingerprint,found.case_id,found.context_id FROM (
+SELECT history_fingerprint,case_id,context_id,hardware_id FROM archive_series_catalog
+WHERE commit_repo_url=$1 AND ((point_count>0 AND ($3::TIMESTAMP IS NULL OR commit_timestamp>=$3)
+AND ($4::TIMESTAMP IS NULL OR first_commit_timestamp<=$4)) OR history_fingerprint IN (` + affectedSeriesSQL + `))
+UNION ALL SELECT br.history_fingerprint,br.case_id,br.context_id,br.hardware_id FROM benchmark_result br
+JOIN ` + commits[0] + ` c ON c.id=br.commit_id WHERE br.commit_repo_url=$1 AND ` + historyMembership + `
+AND ($3::TIMESTAMP IS NULL OR c."timestamp">=$3) AND ($4::TIMESTAMP IS NULL OR c."timestamp"<=$4)) found JOIN hardware hw ON hw.id=found.hardware_id WHERE hw.name=$2`
+		args := []any{p.Repository, p.Hardware, p.Since, p.Until}
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT case_id,context_id FROM (`+series+`)`, args, "case", "context")
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, `SELECT s.history_fingerprint,cs.name,cs.tags,ctx.tags FROM (`+series+`) s
+JOIN `+rows[0]+` cs ON cs.id=s.case_id JOIN `+rows[1]+` ctx ON ctx.id=s.context_id
+ORDER BY s.history_fingerprint`, args, func(row rowScanner) (out storage.TrendSeriesRow, err error) {
+			err = row.Scan(&out.HistoryFingerprint, &out.CaseName, &out.CaseTags, &out.ContextTags)
+			return
+		})
+		return err
+	})
+	return
+}
+
+// SelectTrendRows picks the commits and then the series first, so measurements
+// are read only for those that stay.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (out storage.TrendRows, err error) {
+	const facts = `br.error IS NULL AND json_extract(br.change_annotations, '$.exclude_from_history') IS DISTINCT FROM 'true'::JSON
+AND br.history_fingerprint IN (SELECT unnest($1::VARCHAR[]))`
+	out.Rows = []storage.HistoryRow{}
+	err = s.read(ctx, queryScope{Fingerprints: p.Fingerprints}, func(ctx context.Context, q queryer) error {
+		rows, err := referencedRows(ctx, q, `SELECT DISTINCT br.commit_id FROM benchmark_result br
+WHERE br.commit_id IS NOT NULL AND `+facts, []any{p.Fingerprints}, "commit")
+		if err != nil {
+			return err
+		}
+		commits, err := collectRows(ctx, q, `SELECT c.id FROM `+rows[0]+` c
+WHERE c.sha=c.fork_point_sha AND c."timestamp" IS NOT NULL
+AND ($1::TIMESTAMP IS NULL OR c."timestamp">=$1) AND ($2::TIMESTAMP IS NULL OR c."timestamp"<=$2)
+ORDER BY c."timestamp" DESC,c.sha DESC LIMIT $3`, []any{p.Since, p.Until, p.Commits + 1}, scanString)
+		if err != nil || len(commits) == 0 {
+			return err
+		}
+		if len(commits) > p.Commits {
+			out.OlderCommits, commits = true, commits[:p.Commits]
+		}
+		series, err := collectRows(ctx, q, `SELECT DISTINCT br.history_fingerprint FROM benchmark_result br
+WHERE br.commit_id IN (SELECT unnest($2::VARCHAR[])) AND `+facts+` ORDER BY br.history_fingerprint LIMIT $3`,
+			[]any{p.Fingerprints, commits, p.Series}, scanString)
+		if err != nil {
+			return err
+		}
+		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,string_split(c.message,chr(10))[1],c."timestamp"
+FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
+WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{series},
+			func(row rowScanner) (out storage.HistoryRow, err error) {
+				err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Unit, denseFloats{&out.Data},
+					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp)
+				return
+			})
 		return err
 	})
 	return
@@ -83,8 +169,9 @@ func referencedRows(ctx context.Context, q queryer, keys string, args []any, tab
 	for i := range values {
 		targets[i] = &values[i]
 	}
+	source := metered(ctx, rows)
 	for rows.Next() {
-		if err := rows.Scan(targets...); err != nil {
+		if err := source.Scan(targets...); err != nil {
 			return nil, err
 		}
 		for i, value := range values {
@@ -103,20 +190,75 @@ func referencedRows(ctx context.Context, q queryer, keys string, args []any, tab
 	return out, nil
 }
 
+// dimensionTables are the tables whose rows a result names by ID.
+var dimensionTables = []string{"case", "context", "info", "hardware", "commit"}
+
+// referencedQuery completes a query over the results that facts selects. In
+// template, @results stands for those results, and @case, @context, @info,
+// @hardware, and @commit for only the rows of these tables that they reference.
+// template is fixed text: a value in it could look like one of these names.
+func referencedQuery(ctx context.Context, q queryer, template, facts string, args ...any) (string, error) {
+	var tables, columns []string
+	for _, table := range dimensionTables {
+		if strings.Contains(template, "@"+table) {
+			tables, columns = append(tables, table), append(columns, table+"_id")
+		}
+	}
+	rows, err := referencedRows(ctx, q, `SELECT DISTINCT `+strings.Join(columns, ",")+` FROM (`+facts+`)`, args, tables...)
+	if err != nil {
+		return "", err
+	}
+	replace := []string{"@results", "(" + facts + ")"}
+	for i, table := range tables {
+		replace = append(replace, "@"+table, rows[i])
+	}
+	return strings.NewReplacer(replace...).Replace(template), nil
+}
+
+// readReferenced is readRows for a template that referencedQuery completes.
+// facts and template take the same args.
+func readReferenced[T any](ctx context.Context, s *Store, scope queryScope, facts, template string, args []any, scan func(rowScanner) (T, error)) (out []T, err error) {
+	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
+		query, err := referencedQuery(ctx, q, template, facts, args...)
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, q, query, args, scan)
+		return err
+	})
+	return
+}
+
+// only returns the single row of a lookup by ID, or storage.ErrNotFound.
+func only[T any](rows []T, err error) (T, error) {
+	if err == nil && len(rows) == 0 {
+		err = storage.ErrNotFound
+	}
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return rows[0], nil
+}
+
 // postgresRows reads the table's rows with the given IDs inside PostgreSQL,
 // where the primary key index serves the lookup.
 func postgresRows(table string, ids []string) string {
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	list := "NULL"
-	if len(ids) > 0 {
-		quoted := make([]string, len(ids))
-		for i, id := range ids {
-			quoted[i] = literal(id)
-		}
-		list = strings.Join(quoted, ",")
+	return `postgres_query('pg',` + literal(`SELECT * FROM public."`+table+`" WHERE id IN (`+literalList(ids)+`)`) + `)`
+}
+
+// literalList returns the values for an IN list, which cannot be empty in SQL.
+func literalList(values []string) string {
+	if len(values) == 0 {
+		return "NULL"
 	}
-	return `postgres_query('pg',` + literal(`SELECT * FROM public."`+table+`" WHERE id IN (`+list+`)`) + `)`
+	quoted := make([]string, len(values))
+	for i, value := range values {
+		quoted[i] = literal(value)
+	}
+	return strings.Join(quoted, ",")
 }
 
 // SelectHistoryForBenchmark discovers the benchmark's series from the summary
@@ -135,13 +277,20 @@ WHERE md5(case_id||commit_repo_url)=$1`, []any{benchmarkID}, scanString)
 		if err := snapshot.selectFacts(ctx, queryScope{Fingerprints: fingerprints}); err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, snapshot, `SELECT br.id,br.history_fingerprint,br."timestamp",br.unit,br.mean,
+		query, err := referencedQuery(ctx, snapshot, `SELECT br.id,br.history_fingerprint,br."timestamp",br.unit,br.mean,
 br.data,br.run_tags,inf.tags,br.change_annotations,br.optional_benchmark_info,hw.hash,hw.name,
 c.sha,c.repository,c.message,c."timestamp",br.benchmark_id,br.case_id,cs.name,cs.tags,
-ctx.tags,hw.id,hw.type,br.commit_repo_url`+historyJoins+`
-JOIN "case" cs ON cs.id=br.case_id JOIN context ctx ON ctx.id=br.context_id
-WHERE `+historyMembership+` AND br.benchmark_id=$1
-ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`, []any{benchmarkID}, scanBenchmarkHistory)
+ctx.tags,hw.id,hw.type,br.commit_repo_url FROM @results br
+JOIN @info inf ON inf.id=br.info_id JOIN @hardware hw ON hw.id=br.hardware_id
+JOIN @commit c ON c.id=br.commit_id
+JOIN @case cs ON cs.id=br.case_id JOIN @context ctx ON ctx.id=br.context_id
+WHERE `+historyMembership+`
+ORDER BY hw.name,br.history_fingerprint,c."timestamp",br.id`,
+			`SELECT * FROM benchmark_result WHERE error IS NULL AND commit_id IS NOT NULL AND benchmark_id=$1`, benchmarkID)
+		if err != nil {
+			return err
+		}
+		out, err = collectRows(ctx, snapshot, query, []any{benchmarkID}, scanBenchmarkHistory)
 		return err
 	})
 	return

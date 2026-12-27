@@ -16,12 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"go.kenn.io/benchdb/internal/db"
 )
+
+// asPostgres starts the image as the user its entrypoint would switch to.
+var asPostgres = testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "postgres" })
 
 var sharedServer struct {
 	mu            sync.Mutex
@@ -73,7 +77,7 @@ func newPool(t testing.TB, template string) (*pgxpool.Pool, context.Context) {
 	if sharedServer.config == nil {
 		var container *postgres.PostgresContainer
 		container, startErr = retryReaperRace(serverCtx, t, "start Postgres", func() (*postgres.PostgresContainer, error) {
-			started, err := postgres.Run(serverCtx, Postgres15Image,
+			started, err := postgres.Run(serverCtx, Postgres15Image, asPostgres,
 				postgres.WithDatabase("benchdb"), postgres.WithUsername("postgres"),
 				postgres.WithPassword("postgres"), postgres.BasicWaitStrategies())
 			if err != nil {

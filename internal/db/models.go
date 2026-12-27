@@ -416,6 +416,9 @@ type CiRunReport struct {
 	Report      []byte
 	Summary     []byte
 	Evaluation  int32
+	Repository  *string
+	CommitSha   *string
+	RunReasons  []byte
 }
 
 type CliLoginCode struct {
@@ -443,6 +446,12 @@ type Commit struct {
 type Context struct {
 	ID   string
 	Tags []byte
+}
+
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type Hardware struct {

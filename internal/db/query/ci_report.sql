@@ -154,7 +154,9 @@ SELECT
   selected.run_id::text AS run_id,
   selected.commit_id::text AS commit_id,
   br.history_fingerprint,
-  max(br."timestamp")::timestamp AS result_timestamp
+  max(br."timestamp")::timestamp AS result_timestamp,
+  bool_or(br.error IS NULL)::boolean AS has_usable,
+  coalesce(max(br."timestamp") FILTER (WHERE br.error IS NULL), max(br."timestamp"))::timestamp AS usable_timestamp
 FROM benchmark_result_local br
 JOIN selected_runs selected
   ON selected.run_id = br.run_id
@@ -203,6 +205,7 @@ baseline_ids AS MATERIALIZED (
     br.run_id,
     br.commit_id,
     br.history_fingerprint,
+    (br.error IS NOT NULL) ASC,
     br."timestamp" DESC,
     br.id DESC
 ),

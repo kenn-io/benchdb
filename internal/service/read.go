@@ -25,11 +25,18 @@ const defaultSVSMode = stats.SVSModeBest
 // computes the single value summary from persisted data; it holds no state.
 type Reader struct {
 	store storage.Store
+	// A status is computed, not stored, so a status filter reads series until a
+	// page fills. These bound how many it reads at a time and per request.
+	seriesFilterBatch int
+	seriesFilterLimit int
+	// trendSeriesLimit bounds the series of one trends answer. Comparable suites
+	// have a few dozen benchmarks, each with a few series.
+	trendSeriesLimit int
 }
 
 // NewReader builds a Reader over the store.
 func NewReader(store storage.Store) *Reader {
-	return &Reader{store: store}
+	return &Reader{store: store, seriesFilterBatch: 200, seriesFilterLimit: 2000, trendSeriesLimit: 500}
 }
 
 // Hardware is the hardware subset returned with a result.

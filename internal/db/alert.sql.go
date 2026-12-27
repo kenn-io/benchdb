@@ -906,7 +906,7 @@ func (q *Queries) SelectAlertEventsWithoutDelivery(ctx context.Context, arg Sele
 const selectAlertRunsToScore = `-- name: SelectAlertRunsToScore :many
 SELECT
   cr.run_id,
-  (cr.report->>'commit_sha')::text AS commit_sha,
+  cr.commit_sha::text AS commit_sha,
   cr.evaluated_at,
   coalesce((cr.evaluated_at, cr.run_id COLLATE "C") < (
     SELECT s.finalized_at, s.run_id COLLATE "C" FROM alert_scored_run s
@@ -915,15 +915,17 @@ SELECT
     LIMIT 1
   ), false)::boolean AS late
 FROM alert_rule r
-JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.report->>'repository' = r.repository
+JOIN ci_run_report cr ON cr.evaluation = 1 AND cr.repository = r.repository
 LEFT JOIN alert_pending_run p ON p.rule_id = r.id AND p.run_id = cr.run_id
 WHERE r.id = $1
   AND r.report_start_at IS NOT NULL
   AND cr.evaluated_at >= r.report_start_at
-  AND cr.report->>'commit_sha' IS NOT NULL
-  AND (r.run_reason IS NULL OR EXISTS (
-    SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-    WHERE run->>'run_reason' = r.run_reason
+  AND cr.commit_sha IS NOT NULL
+  AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+  AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+    SELECT 1 FROM commit c
+    WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+      AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
   ))
   AND NOT EXISTS (
     SELECT 1 FROM alert_scored_run s WHERE s.rule_id = r.id AND s.run_id = cr.run_id
@@ -950,7 +952,9 @@ type SelectAlertRunsToScoreRow struct {
 // counts when any of its saved runs has the rule's run reason. The ledger, not a timestamp cursor, decides what is left, so a
 // report that becomes visible late is still recorded. It is late when a run
 // ordered after it, by finalize time and then run ID, was already scored, so
-// its outcome is out of date.
+// its outcome is out of date. Without a run reason, a rule whose baseline follows
+// the default branch leaves out runs whose commit is known to be elsewhere. They
+// are not recorded, so they cannot make a run on the default branch late.
 func (q *Queries) SelectAlertRunsToScore(ctx context.Context, arg SelectAlertRunsToScoreParams) ([]SelectAlertRunsToScoreRow, error) {
 	rows, err := q.db.Query(ctx, selectAlertRunsToScore, arg.RuleID, arg.RowLimit)
 	if err != nil {
@@ -981,11 +985,13 @@ UPDATE alert_rule r
 SET report_start_at = (
   SELECT max(cr.evaluated_at)
   FROM ci_run_report cr
-  WHERE cr.evaluation = 1 AND cr.report->>'repository' = r.repository
-    AND cr.report->>'commit_sha' IS NOT NULL
-    AND (r.run_reason IS NULL OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(cr.report->'runs') AS run
-      WHERE run->>'run_reason' = r.run_reason
+  WHERE cr.evaluation = 1 AND cr.repository = r.repository
+    AND cr.commit_sha IS NOT NULL
+    AND (r.run_reason IS NULL OR cr.run_reasons ? r.run_reason)
+    AND (r.run_reason IS NOT NULL OR r.baseline = 'fork_point' OR NOT EXISTS (
+      SELECT 1 FROM commit c
+      WHERE c.repository = r.repository AND c.sha = cr.commit_sha
+        AND c."timestamp" IS NOT NULL AND c.fork_point_sha IS DISTINCT FROM c.sha
     ))
 )
 WHERE r.id = $1 AND r.report_start_at IS NULL
@@ -994,8 +1000,8 @@ RETURNING id, user_id, name, repository, baseline, threshold, threshold_z, run_r
 
 // Starts a rule at the finalize time of its newest finalized run, before it
 // scores anything, so history is not replayed and a failed first score is
-// retried rather than passed over by a newer run. A rule with no finalized
-// run stays unstarted.
+// retried rather than passed over by a newer run. It considers the same runs as
+// SelectAlertRunsToScore. A rule with no such run stays unstarted.
 func (q *Queries) StartAlertRule(ctx context.Context, id string) (AlertRule, error) {
 	row := q.db.QueryRow(ctx, startAlertRule, id)
 	var i AlertRule

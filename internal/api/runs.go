@@ -9,7 +9,7 @@ import (
 // ListRecentRunsInput is the recent-runs dashboard query.
 type ListRecentRunsInput struct {
 	Search         string `query:"q" maxLength:"2048" doc:"Find runs by a commit SHA or any part of a commit URL (case-insensitive)."`
-	Offset         int32  `query:"offset" minimum:"0" default:"0" doc:"Number of matching runs to skip."`
+	Offset         int32  `query:"offset" minimum:"0" maximum:"10000" default:"0" doc:"Number of matching runs to skip."`
 	PageSize       int    `query:"page_size" default:"25" doc:"Page size (max 100)."`
 	NeedsAttention bool   `query:"needs_attention" doc:"Return only runs whose CI report needs attention."`
 	Repository     string `query:"repository" doc:"Filter by repository URL."`

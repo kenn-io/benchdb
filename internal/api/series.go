@@ -20,7 +20,7 @@ type ListSeriesInput struct {
 	Hardware    string `query:"hardware" doc:"Filter by hardware name."`
 	Repository  string `query:"repository" doc:"Filter by repository URL."`
 	Fingerprint string `query:"fingerprint" doc:"Filter by history fingerprint."`
-	Status      string `query:"status" enum:"regressed,improved,stable,insufficient" doc:"Only series with this status."`
+	Status      string `query:"status" enum:"regressed,improved,stable,insufficient" doc:"Only series with this status. A page can then be short or empty before the last one; keep following next_page_cursor until it is null."`
 	ActiveSince string `query:"active_since" doc:"Latest commit at or after this instant, RFC3339."`
 	ActiveUntil string `query:"active_until" doc:"Latest commit at or before this instant, RFC3339."`
 	Cursor      string `query:"cursor" doc:"Pagination cursor from a previous page's next_page_cursor."`
@@ -28,7 +28,8 @@ type ListSeriesInput struct {
 }
 
 // SeriesPage is the series list/search response: a page of rows plus the opaque
-// cursor for the next page (null when the page was not full).
+// cursor for the next page (null on the last page). A status filter can return a
+// short or empty page with a cursor when it stops partway through the series.
 type SeriesPage struct {
 	Series         []service.SeriesListItem `json:"series" nullable:"false"`
 	NextPageCursor *string                  `json:"next_page_cursor"`
