@@ -49,7 +49,14 @@ jobs:
       - run: make huma-check
       - run: make go-lint-ci
       - name: Install Windows C/C++ cross compiler
-        run: kit-retry 3 5 sudo apt-get -o APT::Update::Error-Mode=any update && kit-retry 3 5 sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
+        # Read only Ubuntu's own package lists. The runner image also lists
+        # other package servers, and an outage of one must not fail this step.
+        run: |
+          kit-retry 3 5 sudo apt-get \
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+            -o Dir::Etc::sourceparts=- \
+            -o APT::Update::Error-Mode=any update
+          kit-retry 3 5 sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
       - name: Run lint for Windows
         env:
           GOOS: windows
