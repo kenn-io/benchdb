@@ -821,18 +821,17 @@ func (s *Store) UpdateUnknownCommit(ctx context.Context, p storage.UpdateUnknown
 	})
 }
 
-// LatestCommitTimestampOnBranch returns the newest commit timestamp on the
-// given branch of the repository strictly before `before`, or nil when the
-// branch has no tracked commits yet. The ancestry backfiller uses it as the
-// `since` bound.
-func (s *Store) LatestCommitTimestampOnBranch(ctx context.Context, repository, branch string, before time.Time) (*time.Time, error) {
-	ts, err := s.q.GetLatestCommitTimestampOnBranch(ctx, GetLatestCommitTimestampOnBranchParams{
-		Repository: repository, Branch: &branch, Timestamp: &before,
+// FirstMissingAncestor follows parents from sha and returns the first commit
+// that is not stored, sha itself included. It returns "" when the chain reaches
+// a commit without a parent or limit commits in a row are stored.
+func (s *Store) FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error) {
+	missing, err := s.q.GetFirstMissingAncestor(ctx, GetFirstMissingAncestorParams{
+		Repository: repository, Sha: sha, DepthLimit: limit,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	return ts, err
+	return missing, err
 }
 
 // InsertBenchmarkResult inserts a result with a freshly generated id and returns
@@ -958,6 +957,41 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 		return nil, err
 	}
 	return historyAsOfRowsFromRows(rows), nil
+}
+
+// SelectTrendSeries lists the series of one repository on one machine.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
+	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
+		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrendSeriesRow, len(rows))
+	for i, r := range rows {
+		out[i] = storage.TrendSeriesRow(r)
+	}
+	return out, nil
+}
+
+// SelectTrendRows returns the fingerprints' members at their newest commits.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
+	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
+		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
+		Commits: int64(p.Commits), Series: int64(p.Series),
+	})
+	if err != nil {
+		return storage.TrendRows{}, err
+	}
+	out := storage.TrendRows{Rows: make([]storage.HistoryRow, len(rows))}
+	for i, r := range rows {
+		out.OlderCommits = r.OlderCommits
+		out.Rows[i] = storage.HistoryRow{
+			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+		}
+	}
+	return out, nil
 }
 
 // GetResultForCompare returns one result's compare fields, or storage.ErrNotFound
@@ -1201,7 +1235,7 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 		return storage.BenchmarkList{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
+	q := New(meteredDB{DBTX: tx, budget: storage.ReadBudgetFrom(ctx)})
 	// One extra row tells whether another page follows.
 	page := p
 	page.PageSize++

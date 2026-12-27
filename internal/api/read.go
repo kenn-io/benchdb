@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"go.kenn.io/benchdb/internal/service"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 // ReadHandler serves the result-detail and history read endpoints over the read
@@ -90,6 +91,13 @@ func (h *ReadHandler) Register(api huma.API) {
 	}, h.getSeries)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "get-trends",
+		Summary:     "Get the history of a group of benchmarks on one machine",
+		Method:      http.MethodGet,
+		Path:        "/api/trends",
+	}, h.getTrends)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "list-benchmarks",
 		Summary:     "List logical benchmarks across the fleet",
 		Method:      http.MethodGet,
@@ -154,13 +162,25 @@ func (h *ReadHandler) getHistory(ctx context.Context, in *HistoryQueryInput) (*H
 	return &HistoryOutput{Body: *series}, nil
 }
 
+// tooLargeError tells the client that a request reads too much stored data,
+// which a retry cannot fix. It returns nil for any other error.
+func tooLargeError(err error) error {
+	if errors.Is(err, storage.ErrReadTooLarge) {
+		return huma.Error422UnprocessableEntity("the stored results this request needs are too large to load at once; add filters or ask for fewer results")
+	}
+	return nil
+}
+
 // mapReadError maps expected read errors to actionable responses, and leaves
 // everything else for huma to render as a 500.
 func mapReadError(err error) error {
 	if errors.Is(err, service.ErrNotFound) {
 		return huma.Error404NotFound("not found")
 	}
-	if errors.Is(err, service.ErrNotComparable) {
+	if tooLarge := tooLargeError(err); tooLarge != nil {
+		return tooLarge
+	}
+	if errors.Is(err, service.ErrNotComparable) || errors.Is(err, service.ErrTooManySeries) {
 		return huma.Error422UnprocessableEntity(err.Error())
 	}
 	var pgErr *pgconn.PgError

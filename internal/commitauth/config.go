@@ -21,11 +21,23 @@ const (
 	installationIDEnv  = "BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID"
 	appPrivateKeyEnv   = "BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE"
 	staticTokenPoolEnv = "GITHUB_API_TOKEN"
+	privateReposEnv    = "BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES"
 )
 
 // Load returns the configured GitHub commit client. A nil client and nil error
 // mean no remote commit authentication is configured.
 func Load() (*commit.GitHubClient, error) {
+	client, err := loadClient()
+	if err != nil || client == nil {
+		return nil, err
+	}
+	if err := client.AllowPrivateRepositories(os.Getenv(privateReposEnv)); err != nil {
+		return nil, fmt.Errorf("%s: %w", privateReposEnv, err)
+	}
+	return client, nil
+}
+
+func loadClient() (*commit.GitHubClient, error) {
 	tokenEnv := os.Getenv(staticTokenPoolEnv)
 	appID := strings.TrimSpace(os.Getenv(appIDEnv))
 	installationID := strings.TrimSpace(os.Getenv(installationIDEnv))

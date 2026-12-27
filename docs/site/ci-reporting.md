@@ -39,8 +39,8 @@ or password login.
 - name: Collect current-attempt run IDs
   id: run_ids
   run: |
-    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | sort -u | paste -sd, -)"
-    echo "run_ids=$RUN_IDS" >> "$GITHUB_OUTPUT"
+    RUN_IDS="$(jq -r 'if type == "array" then .[]?.run_id else .run_id end // empty' bench-results/*.json | tr -d '\r' | sort -u | paste -sd, -)"
+    printf 'run_ids=%s\n' "$RUN_IDS" >> "$GITHUB_OUTPUT"
 
 - name: Submit benchmark results
   run: |
@@ -48,8 +48,9 @@ or password login.
       --server "$BENCHDB_SERVER_URL" | tee benchdb-submit.jsonl
 
 - name: Render BenchDB CI report
+  env:
+    RUN_IDS: ${{ steps.run_ids.outputs.run_ids }}
   run: |
-    RUN_IDS="${{ steps.run_ids.outputs.run_ids }}"
     set +e
     benchdb ci report \
       --server "$BENCHDB_SERVER_URL" \
@@ -155,8 +156,13 @@ search reached a root commit or its 20-commit limit. If the 20-commit search
 runs out, narrow the report with `--run-ids` or pass `--baseline-run-ids`. The
 code is `incomplete_ancestry` when the search stopped earlier at a commit whose
 parent is not in BenchDB yet, or at a commit known only by its SHA whose
-metadata a commit repair has not filled in. Backfilling or repairing that
-history lets the search continue.
+metadata a commit repair has not filled in.
+
+With GitHub credentials, each result for a new commit makes BenchDB fetch the
+default-branch commits it still lacks, up to that commit or its fork point. This
+runs in the background, and it also fills gaps that a failed fetch left earlier.
+Create the report again once it is done. For a commit known only by its SHA, run
+[`benchdb admin repair-commits`](operations.md#repair-unknown-commits).
 
 ## Report status and exit codes
 

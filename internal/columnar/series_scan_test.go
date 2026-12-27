@@ -54,6 +54,8 @@ func TestSeriesListReadsOnlyReferencedDimensions(t *testing.T) {
 		members, err := store.SelectSeriesMembers(ctx, storage.SeriesMembersParams{Fingerprints: fingerprints})
 		require.NoError(t, err)
 		assert.Equal(t, wantMembers, members)
+		_, err = store.SelectSeriesMembers(storage.WithReadBudget(ctx, 1), storage.SeriesMembersParams{Fingerprints: fingerprints})
+		require.ErrorIs(t, err, storage.ErrReadTooLarge)
 		boundaries, err := store.SelectSeriesPriorBoundaries(ctx, bounds)
 		require.NoError(t, err)
 		assert.Equal(t, wantBounds, boundaries)

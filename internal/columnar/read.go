@@ -5,11 +5,73 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
+	"time"
 
 	"go.kenn.io/benchdb/internal/storage"
 )
 
 type rowScanner interface{ Scan(...any) error }
+
+// meteredRow spends the request's read budget on every value it scans, so a
+// column added to a query counts without any other change.
+type meteredRow struct {
+	rowScanner
+	budget *storage.ReadBudget
+}
+
+func metered(ctx context.Context, row rowScanner) rowScanner {
+	return meteredRow{rowScanner: row, budget: storage.ReadBudgetFrom(ctx)}
+}
+
+func (r meteredRow) Scan(targets ...any) error {
+	if err := r.rowScanner.Scan(targets...); err != nil {
+		return err
+	}
+	size := 0
+	for _, target := range targets {
+		size += pointedBytes(reflect.ValueOf(target))
+	}
+	return r.budget.Spend(size)
+}
+
+// pointedBytes is the memory v refers to: string and slice contents and
+// pointer targets. Whoever holds v counts v itself.
+func pointedBytes(v reflect.Value) int {
+	switch v.Kind() {
+	case reflect.String:
+		return v.Len()
+	case reflect.Pointer:
+		if v.IsNil() {
+			return 0
+		}
+		return int(v.Type().Elem().Size()) + pointedBytes(v.Elem())
+	case reflect.Interface:
+		if v.IsNil() {
+			return 0
+		}
+		return int(v.Elem().Type().Size()) + pointedBytes(v.Elem())
+	case reflect.Slice:
+		size := v.Len() * int(v.Type().Elem().Size())
+		switch v.Type().Elem().Kind() {
+		case reflect.String, reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Struct:
+			for i := range v.Len() {
+				size += pointedBytes(v.Index(i))
+			}
+		}
+		return size
+	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			return 0 // Times share their location.
+		}
+		size := 0
+		for _, field := range v.Fields() {
+			size += pointedBytes(field)
+		}
+		return size
+	}
+	return 0
+}
 
 func readOne[T any](ctx context.Context, s *Store, scope queryScope, query string, args []any, scan func(rowScanner) (T, error)) (out T, err error) {
 	err = s.read(ctx, scope, func(ctx context.Context, q queryer) error {
@@ -21,7 +83,7 @@ func readOne[T any](ctx context.Context, s *Store, scope queryScope, query strin
 
 // scanOne reads one row, mapping no rows to storage.ErrNotFound.
 func scanOne[T any](ctx context.Context, q queryer, query string, args []any, scan func(rowScanner) (T, error)) (T, error) {
-	out, err := scan(q.QueryRowContext(ctx, query, args...))
+	out, err := scan(metered(ctx, q.QueryRowContext(ctx, query, args...)))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = storage.ErrNotFound
 	}
@@ -35,8 +97,9 @@ func collectRows[T any](ctx context.Context, q queryer, query string, args []any
 	}
 	defer rows.Close()
 	out := make([]T, 0)
+	source := metered(ctx, rows)
 	for rows.Next() {
-		row, err := scan(rows)
+		row, err := scan(source)
 		if err != nil {
 			return nil, err
 		}

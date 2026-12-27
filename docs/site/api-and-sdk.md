@@ -55,10 +55,32 @@ lists the exact checks and failure codes.
 | `GET /api/machines` | Names of machines with benchmark history, sorted by name. `repository` limits the list to one repository. |
 | `GET /api/repositories` | Repositories that have results. |
 | `GET /api/series` | List series. Filters: `q`, `hardware`, `repository`, `fingerprint`, `status`, `active_since`, `active_until`. Pages with `cursor` and `page_size` (default 100, max 1000). |
+| `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Repeat `name` for more names. Optional: `since`, `until`, `commits` (default 500, max 1000). |
+| `GET /api/dashboards` | List [dashboards](dashboards.md) by name. |
+| `GET /api/dashboards/{name}` | One dashboard's definition. |
+| `PUT /api/dashboards/{name}` | Create a dashboard, or replace the one with this name. The body has the fields of the [YAML file](dashboards.md#fields). Write. |
+| `DELETE /api/dashboards/{name}` | Delete a dashboard. Benchmark results stay. Write. |
 | `GET /api/history/{benchmark_result_id}` | The history series that contains a result. |
 | `GET /api/history?fingerprint=` | A history series by fingerprint. |
 | `GET /api/compare/benchmark-results` | Compare `baseline_result_id` with `contender_result_id`. `threshold` defaults to 5 and `threshold_z` to 2. Results from different series are refused unless `allow_series_change=true`; the lookback z-score then uses the baseline's series. |
 | `GET /api/runs/recent` | Recent runs. Filters: `q` (commit SHA or URL), `repository`, `needs_attention`. Pages with `offset` and `page_size` (default 25, max 100). |
+
+`GET /api/series` computes each status as it reads. With a `status` filter, a
+page can be short or empty before the last one, so follow `next_page_cursor`
+until it is `null`.
+
+A few limits keep one request from using up the server's memory:
+
+- The server runs four large reads at a time: a CI report, a saved report, a
+  history, a comparison, one benchmark's history, or a page of series. Others
+  wait up to a minute, then get a `503` with `Retry-After`.
+- A request that has to read more than 512 MiB of stored results is refused with
+  a `422`. A CI report reads its own results twice, once to find the baseline
+  and once to compare, and both count. `GET /api/series` with a `status` filter
+  ends the page early instead, when it has read at least one batch of series.
+- A report over 64 MiB cannot be saved.
+- `run_ids` and `baseline_run_ids` hold up to 25,600 characters, and the recent
+  runs `offset` goes up to 10,000.
 
 Each item from `GET /api/benchmarks` has a `status` (`regressed`, `improved`,
 `stable`, or `insufficient`) and two fields that explain it:

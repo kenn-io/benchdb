@@ -11,6 +11,8 @@ import (
 	"maps"
 	"math"
 	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/benchdb/internal/commit"
@@ -89,6 +91,12 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 		}
 	}
 	if err := validateHardware(req); err != nil {
+		return nil, err
+	}
+	if err := validateTimestamp(req.Timestamp, time.Now()); err != nil {
+		return nil, err
+	}
+	if err := validateCommit(req.GitHub.Commit); err != nil {
 		return nil, err
 	}
 	if req.Error.Present && req.Error.Null {
@@ -360,6 +368,28 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 	return &created, nil
 }
 
+// maxClockSkew is how far ahead of the server a result's timestamp may be.
+const maxClockSkew = 24 * time.Hour
+
+// validateTimestamp keeps results in a range every reader can order and encode.
+// Without GitHub metadata the timestamp also dates the commit, where a future
+// date would stay the newest point of its series.
+func validateTimestamp(ts, now time.Time) error {
+	if ts.Before(time.Unix(0, 0)) || ts.After(now.Add(maxClockSkew)) {
+		return &ValidationError{Message: "timestamp must be between 1970-01-01 and one day from now"}
+	}
+	return nil
+}
+
+// validateCommit rejects a commit that no later lookup could find: reports trim
+// spaces around the commit they are asked for. An empty commit is allowed.
+func validateCommit(sha string) error {
+	if strings.TrimSpace(sha) != sha {
+		return &ValidationError{Message: "github.commit must not start or end with whitespace"}
+	}
+	return nil
+}
+
 func validateHardware(req SubmitRequest) error {
 	switch {
 	case req.MachineInfo == nil && req.ClusterInfo == nil:
@@ -452,6 +482,17 @@ type resolved struct {
 	aggs       aggCols
 }
 
+// finite reports whether every present aggregate can be sent as JSON. Finite
+// samples can still overflow when summed or squared.
+func (a aggCols) finite() bool {
+	for _, v := range []*float64{a.Mean, a.Min, a.Max, a.Median, a.Q1, a.Q3, a.Stdev, a.Iqr} {
+		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+			return false
+		}
+	}
+	return true
+}
+
 func userAggCols(s *StatsInput) aggCols {
 	if s == nil {
 		return aggCols{}
@@ -516,8 +557,10 @@ func resolveStats(req SubmitRequest) (resolved, error) {
 	for idx, d := range req.Stats.Data {
 		samples[idx] = *d
 	}
-	agg := stats.Aggregate(samples)
-	r.aggs = computedAggCols(agg)
+	r.aggs = computedAggCols(stats.Aggregate(samples))
+	if !r.aggs.finite() {
+		return r, &ValidationError{Message: "stats.data values are too large to summarize"}
+	}
 	return r, nil
 }
 

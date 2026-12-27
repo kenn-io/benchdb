@@ -60,9 +60,11 @@ type Store interface {
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
 	InsertBenchmarkResult(ctx context.Context, p InsertBenchmarkResultParams) (string, error)
 	GetBenchmarkResultBySubmissionKey(ctx context.Context, key string) (SubmissionResult, error)
-	// UpdateBenchmarkResultChangeAnnotations replaces the change_annotations
-	// column with the service-computed merged object. Missing row -> ErrNotFound.
-	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, changeAnnotations []byte) error
+	// UpdateBenchmarkResultChangeAnnotations stores what update returns for the
+	// result's current change_annotations. It reads and writes them under the
+	// run lock, so overlapping updates apply one after the other. Missing row ->
+	// ErrNotFound.
+	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, update func(current []byte) ([]byte, error)) error
 	// DeleteBenchmarkResult hard-deletes one result row. Missing row -> ErrNotFound.
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
@@ -70,8 +72,16 @@ type Store interface {
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
-	// fingerprint up to asOf, ordered by fingerprint and then commit time.
+	// fingerprint up to asOf, ordered by fingerprint and then commit time. It
+	// omits the tags and commit messages, which scoring does not use.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
+	// SelectTrendSeries lists every series that can have a history member in
+	// the time bounds. Some may have none, so callers check the rows.
+	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
+	// SelectTrendRows returns the requested fingerprints' history members at
+	// their newest commits, ordered by fingerprint and then commit time. Rows
+	// carry only the measurements and the commit.
+	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
 	GetResultForCompare(ctx context.Context, id string) (CompareResultRow, error)
 	SelectResultsForCompare(ctx context.Context, ids []string) ([]CompareResultRow, error)
 	SelectBenchmarkResults(ctx context.Context, p ListResultsParams) ([]ResultListRow, error)
@@ -99,6 +109,13 @@ type Store interface {
 	SelectCIReportCandidateRows(ctx context.Context, runs []CIReportRunKey) ([]CIReportCandidateRow, error)
 	SelectCIReportRows(ctx context.Context, runs []CIReportRunKey, baselineRuns []CIReportRunKey) ([]CIReportResultRow, error)
 	CountBenchmarkResults(ctx context.Context) (int64, error)
+}
+
+// Dashboard is a stored dashboard. Definition is its JSON document.
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  time.Time
 }
 
 // InsertHardwareParams is the natural-key and payload columns for get-or-create
@@ -770,6 +787,41 @@ type SeriesMembersParams struct {
 	// Through keeps members ordered at or before this result, before the tail
 	// limit applies, so an older page row is scored against its own history.
 	Through *SeriesMemberBound
+}
+
+// TrendSeriesParams selects the series of one repository on one machine.
+type TrendSeriesParams struct {
+	Repository string
+	Hardware   string
+	Since      *time.Time
+	Until      *time.Time
+}
+
+// TrendSeriesRow names a series: its benchmark and the context it ran in.
+type TrendSeriesRow struct {
+	HistoryFingerprint string
+	CaseName           string
+	CaseTags           []byte
+	ContextTags        []byte
+}
+
+// TrendRowsParams selects history members on one shared commit axis: the newest
+// Commits commits, within the time bounds, at which any fingerprint has a member.
+// Of the fingerprints with a member there, only the first Series are read.
+type TrendRowsParams struct {
+	Fingerprints []string
+	Since        *time.Time
+	Until        *time.Time
+	Commits      int
+	Series       int
+}
+
+// TrendRows is the answer to TrendRowsParams. OlderCommits reports that the time
+// bounds hold more commits. Each row's CommitMessage is only the first line,
+// because every series repeats it.
+type TrendRows struct {
+	Rows         []HistoryRow
+	OlderCommits bool
 }
 
 // SeriesBoundaryQuery asks for the boundary in force just before Before in

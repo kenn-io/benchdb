@@ -197,7 +197,7 @@ go-fmt:
 # fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and a
 # faster engine. Each fastgcl release supports exactly one golangci-lint version,
 # so update both together.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 
 # The host's suffix, not GOEXE: CI's Windows lint pass sets GOOS=windows on Linux.
 CUSTOM_GCL := .cache/golangci-lint/custom-gcl$(if $(filter Windows_NT,$(OS)),.exe)

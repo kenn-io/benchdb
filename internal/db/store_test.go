@@ -258,7 +258,7 @@ func TestHistorySelectsChangeAnnotations(t *testing.T) {
 	})
 	mustID(t, id, err)
 
-	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"begins_distribution_change":true}`))
+	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"begins_distribution_change":true}`), nil })
 	require.NoError(t, err)
 
 	rows, err := store.SelectHistoryForFingerprint(ctx, fp)

@@ -313,7 +313,7 @@ func streamSubmitWork(
 			return nil
 		})
 		if err != nil {
-			if len(fixtures) == 1 {
+			if len(fixtures) == 1 && stream.submitted == 0 {
 				finish()
 				return submitStreamResult{}, err
 			}

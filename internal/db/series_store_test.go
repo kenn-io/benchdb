@@ -684,8 +684,8 @@ func TestSeriesPriorBoundaryPrefersBaselineAtSameTimestamp(t *testing.T) {
 	rows, err := st.SelectHistoryForFingerprint(ctx, "fp-boundary-tie")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, rows[0].ID, []byte(`{"baseline_override":{"value":2}}`)))
-	require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, rows[1].ID, []byte(`{"begins_distribution_change":true}`)))
+	require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, rows[0].ID, func([]byte) ([]byte, error) { return []byte(`{"baseline_override":{"value":2}}`), nil }))
+	require.NoError(t, st.UpdateBenchmarkResultChangeAnnotations(ctx, rows[1].ID, func([]byte) ([]byte, error) { return []byte(`{"begins_distribution_change":true}`), nil }))
 	boundaries, err := st.SelectSeriesPriorBoundaries(ctx, []storage.SeriesBoundaryQuery{{
 		Fingerprint: "fp-boundary-tie", Before: storage.SeriesMemberBound{CommitTimestamp: day(1), ResultID: rows[2].ID},
 	}})

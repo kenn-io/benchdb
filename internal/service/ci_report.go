@@ -257,6 +257,7 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
+	ctx = storage.EnsureReadBudget(ctx, storage.MaxReadBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err
@@ -1093,14 +1094,14 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) history
 	requested := map[int64][]string{}
 	for _, comparison := range pending {
 		if at := comparison.baselineRow.CommitTimestamp; at != nil {
-			key := at.UnixNano()
+			key := at.UnixMicro()
 			requested[key] = append(requested[key], comparison.baselineRow.HistoryFingerprint)
 		}
 	}
 	loaded := map[int64]map[string][]storage.HistoryRow{}
 	return func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		asOf := *baseline.CommitTimestamp
-		key := asOf.UnixNano()
+		key := asOf.UnixMicro()
 		byFingerprint, ok := loaded[key]
 		if !ok {
 			fingerprints := requested[key]

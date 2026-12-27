@@ -334,8 +334,10 @@ func alertSnapshotMatches(
 type fakeAlertReporter struct {
 	next  *service.CIReport
 	byRun map[string]*service.CIReport
-	err   error
-	calls []service.CIReportQuery
+	// tooLarge is a run whose report reads too much stored data.
+	tooLarge string
+	err      error
+	calls    []service.CIReportQuery
 	// baseline, when set, is the only baseline the reporter accepts, so a
 	// test fails if evaluation asks for a different one.
 	baseline service.CIReportBaseline
@@ -348,6 +350,9 @@ func (r *fakeAlertReporter) Report(_ context.Context, q service.CIReportQuery) (
 	}
 	if r.err != nil {
 		return nil, r.err
+	}
+	if q.RunIDs[0] == r.tooLarge {
+		return nil, fmt.Errorf("select ci report rows: %w", storage.ErrReadTooLarge)
 	}
 	if report, ok := r.byRun[q.RunIDs[0]]; ok {
 		return report, nil
@@ -571,6 +576,51 @@ func TestAlertEvaluatorScoresEveryRunFinalizedSinceTheLastPass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, summary.Evaluated, "a run is scored once")
 	assert.Equal(t, 1, summary.NoCandidate)
+}
+
+func TestAlertEvaluatorPassesOverARunTooLargeToRead(t *testing.T) {
+	ctx, store, finalize := newAlertScenario(t)
+	reporter := &fakeAlertReporter{tooLarge: "run-2", byRun: map[string]*service.CIReport{
+		"run-1": regressedReport("bench"), "run-3": cleanReport("bench"),
+	}}
+	evaluator := service.NewAlertEvaluator(store, reporter, fixedAlertNow)
+	finalize("run-1")
+	summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Opened)
+	finalize("run-2")
+	summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Skipped)
+	assert.Empty(t, summary.Events, "the skipped run leaves the rule open")
+
+	finalize("run-3")
+	summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Evaluated, "the skipped run is not tried again")
+	require.Len(t, summary.Events, 1)
+	assert.Equal(t, storage.AlertEventKindResolved, summary.Events[0].Kind)
+	assert.Equal(t, "run-3", *summary.Events[0].RunID)
+}
+
+func TestAlertEvaluatorScoresNewRunsWhenTheOpeningRunIsTooLargeToRead(t *testing.T) {
+	ctx, store, pool, finalize := newAlertScenarioWithPool(t)
+	reporter := &fakeAlertReporter{next: regressedReport("bench")}
+	evaluator := service.NewAlertEvaluator(store, reporter, fixedAlertNow)
+	finalize("run-1")
+	_, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+	require.NoError(t, err)
+	// A rule that opened before streaks existed rebuilds them from run-1.
+	_, err = pool.Exec(ctx, `UPDATE alert_rule SET regression_streaks = '{}'`)
+	require.NoError(t, err)
+	reporter.tooLarge = "run-1"
+	finalize("run-2")
+
+	summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Unchanged, "run-2 regressed, so the rule stays open")
 }
 
 func TestAlertEvaluatorRetriesANewRulesFailedFirstRun(t *testing.T) {
@@ -1079,6 +1129,62 @@ func TestAlertEvaluatorConfirmsASustainedSlowdownAgainstItsParent(t *testing.T) 
 
 	fixed := pass("fixed", 10)
 	assert.Equal(t, 1, fixed.Resolved, "back inside its history, the benchmark no longer holds the rule open")
+}
+
+// TestAlertEvaluatorIgnoresPullRequestRunsBetweenSlowMainRuns covers a rule
+// without a run reason: a pull request that forked before the slowdown stays
+// fast, which says nothing about the default branch.
+func TestAlertEvaluatorIgnoresPullRequestRunsBetweenSlowMainRuns(t *testing.T) {
+	_, store, pool, ctx := newIngester(t)
+	t0 := time.Date(2024, 4, 1, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{}
+	ing := service.NewIngester(store, provider)
+	var parent *string
+	day := 0
+	mainRun := func(sha string, value float64) *service.Result {
+		t.Helper()
+		provider[sha] = ciCommitInfo(sha, parent, sha, t0.Add(time.Duration(day)*24*time.Hour))
+		parent, day = &sha, day+1
+		return ciSubmit(t, ing, ctx, "run-"+sha, sha, value)
+	}
+	for i, value := range []float64{10, 10.4, 9.6, 10.2, 9.8, 10, 10.4, 9.6, 10.2, 9.8, 10} {
+		mainRun(fmt.Sprintf("steady-%02d", i), value)
+	}
+	forkPoint := *parent
+	_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+		UserID: dbtest.SeedUser(t, ctx, pool), Name: "main", Repository: testRepo,
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 2,
+		Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
+	})
+	require.NoError(t, err)
+	evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
+	finalize := func(sha string, result *service.Result) {
+		t.Helper()
+		finalizeAlertRun(t, ctx, store, "run-"+sha, result.ID)
+	}
+	pullRequestRun := func(sha string) {
+		t.Helper()
+		provider[sha] = ciCommitInfo(sha, &forkPoint, forkPoint, t0.Add(time.Duration(day)*24*time.Hour))
+		finalize(sha, ciSubmit(t, ing, ctx, "run-"+sha, sha, 10))
+	}
+	evaluate := func() service.AlertEvaluationSummary {
+		t.Helper()
+		summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+		require.NoError(t, err)
+		return summary
+	}
+
+	finalize("slow-1", mainRun("slow-1", 20))
+	pullRequestRun("pull-1")
+	assert.Equal(t, 1, evaluate().Unconfirmed, "the rule starts at the newest main run, not at the pull request run after it")
+	pullRequestRun("pull-2")
+	assert.Equal(t, 1, evaluate().NoCandidate)
+	finalize("slow-2", mainRun("slow-2", 20))
+	assert.Equal(t, 1, evaluate().Opened, "the pull request runs did not end the streak")
+	pullRequestRun("pull-3")
+	assert.Zero(t, evaluate().Resolved, "nor does one resolve the open rule")
+	finalize("fixed", mainRun("fixed", 10))
+	assert.Equal(t, 1, evaluate().Resolved)
 }
 
 // TestAlertEvaluatorOpensAfterParentBenchmarkFailed covers a parent-baseline
