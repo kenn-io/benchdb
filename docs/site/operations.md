@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Operations
+description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
+generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
+---
 # Operations
 
 This page is for operators who deploy and run a BenchDB server. It covers

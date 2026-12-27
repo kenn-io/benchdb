@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Temporary production-clone migration gate
+description: Run the temporary migration gate against a disposable production database clone.
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-28T21:35:45Z"}
+---
 # Temporary production-clone migration gate
 
 This page is for maintainers who need to collect PostgreSQL diagnostics and

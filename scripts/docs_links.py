@@ -207,8 +207,18 @@ def iter_markdown_files(paths: list[Path]):
             raise DocsLinkError(f"not a markdown file or directory: {path}")
 
 
+def strip_frontmatter(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    if lines and lines[0].strip() == "---":
+        for index in range(1, len(lines)):
+            if lines[index].strip() == "---":
+                return "".join(lines[index + 1:])
+    return text
+
+
 def validate_markdown_file(markdown: Path, failures: list[str]) -> None:
     raw_text = markdown.read_text(encoding="utf-8")
+    raw_text = strip_frontmatter(raw_text)
     validate_markdown_title(markdown, raw_text, failures)
     text = strip_fenced_code(raw_text)
     for match in LINK_RE.finditer(text):
