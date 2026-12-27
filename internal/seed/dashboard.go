@@ -1,0 +1,118 @@
+package seed
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"math/rand/v2"
+
+	"go.kenn.io/benchdb/internal/commit"
+	"go.kenn.io/benchdb/internal/service"
+	"go.kenn.io/benchdb/internal/storage"
+)
+
+const queriesRepo = "https://github.com/benchdb/demo-queries"
+
+// queryCommits are the suite's commits, one per day. factors holds what a
+// commit multiplies a query's time by, from then on.
+var queryCommits = []struct {
+	message string
+	factors map[int]float64
+}{
+	{"Add a benchmark for each query", nil},
+	{"Report the plan of a slow query", nil},
+	{"Share buffers between scans", nil},
+	{"Name columns in parser errors", nil},
+	{"Read dates without a copy", nil},
+	{"Push filters into the scan", map[int]float64{1: 0.62, 6: 0.81}},
+	{"Test queries on empty tables", nil},
+	{"Update the column store", nil},
+	{"Clean up temporary files after a crash", nil},
+	{"Check for overflow when adding decimals", map[int]float64{1: 1.12, 5: 1.09}},
+	{"Print row counts with a separator", nil},
+	{"Choose the smaller side of a join", map[int]float64{3: 0.71, 7: 0.88}},
+	{"Document the memory limit", nil},
+	{"Split large groups between threads", map[int]float64{2: 0.84}},
+	{"Rename the statistics module", nil},
+	{"Keep statistics for text columns", nil},
+	{"Sort with a stable order", map[int]float64{2: 1.07, 8: 1.31}},
+	{"Fix a leak in the result cache", nil},
+	{"Accept intervals in filters", nil},
+	{"Skip row groups by their minimum and maximum", map[int]float64{6: 0.74}},
+	{"Move tests of the parser", nil},
+	{"Compare text without decoding it", map[int]float64{4: 0.77}},
+	{"Update the compiler", nil},
+	{"Reuse hash tables between batches", nil},
+	{"Restore the fast path for sorted input", map[int]float64{8: 0.78}},
+	{"Explain how to add a query", nil},
+	{"Validate foreign keys while loading", nil},
+	{"Limit the threads of small queries", nil},
+}
+
+// querySeconds is each query's time on the first commit and the first machine.
+var querySeconds = []float64{4.2, 1.1, 2.6, 0.38, 3.3, 0.92, 5.7, 1.9}
+
+// Dashboard adds a query suite in a project of its own, and the dashboard that
+// shows it. Its results are older than those of Run, which stay the newest.
+func Dashboard(ctx context.Context, store interface {
+	storage.Store
+	service.DashboardStore
+},
+) error {
+	commits := map[string]commit.Info{}
+	sha := func(i int) string { return fmt.Sprintf("query-%02d", i+1) }
+	at := func(i int) int { return i - len(queryCommits) - 1 }
+	for i, c := range queryCommits {
+		commits[sha(i)] = commit.Info{Message: c.message, Timestamp: new(day(at(i)))}
+	}
+	ingester := service.NewIngester(store, commit.MapProvider{Commits: commits})
+	noise := rand.New(rand.NewPCG(1, 2))
+	submit := func(i int, machine demoMachine, name string, seconds float64) error {
+		run := fmt.Sprintf("queries-%s-%s", sha(i), machine.label)
+		_, err := ingester.Submit(ctx, service.SubmitRequest{
+			Tags:        map[string]any{"name": name},
+			Context:     map[string]any{"threads": 8},
+			Info:        map[string]any{"scale": "small"},
+			MachineInfo: machineInfo(machine),
+			GitHub:      service.GitHubInfo{Commit: sha(i), Repository: queriesRepo},
+			RunID:       run, RunName: new("nightly"), BatchID: run, Timestamp: day(at(i)),
+			Stats: &service.StatsInput{Data: []*float64{&seconds}, Unit: "s"},
+		})
+		if err != nil {
+			return fmt.Errorf("seed %s at %s: %w", name, sha(i), err)
+		}
+		return nil
+	}
+	for m, machine := range demoMachines {
+		level := make([]float64, len(querySeconds))
+		for q, seconds := range querySeconds {
+			level[q] = seconds * (1 + 0.35*float64(m))
+		}
+		for i, c := range queryCommits {
+			total := 0.0
+			for q := range level {
+				if factor, ok := c.factors[q+1]; ok {
+					level[q] *= factor
+				}
+				seconds := math.Round(level[q]*(1+0.012*noise.NormFloat64())*1e4) / 1e4
+				total += seconds
+				if err := submit(i, machine, fmt.Sprintf("queries-q%02d", q+1), seconds); err != nil {
+					return err
+				}
+			}
+			if err := submit(i, machine, "queries-total", total); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := service.NewDashboards(store).Put(ctx, service.Dashboard{
+		Name: "queries", Title: "Query suite", Repository: queriesRepo,
+		Description: "Each query of the demo suite, and the time that all of them take together.",
+		Machines:    []string{demoMachines[0].name, demoMachines[1].name},
+		Sections:    []service.DashboardSection{{Title: "Queries", Benchmarks: []string{"queries-q*"}, Total: "queries-total"}},
+	})
+	if err != nil {
+		return fmt.Errorf("seed dashboard: %w", err)
+	}
+	return nil
+}
