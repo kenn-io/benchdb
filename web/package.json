@@ -15,7 +15,7 @@
     "codegen": "orval"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#ea7299aa664bb7eafa83b7a9e71bb79337e4c501",
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#0a1fc8572fa695b786fe98aed61306af89f915c8",
     "@lucide/svelte": "1.66.0",
     "uplot": "1.6.32",
     "axios": "1.22.0"
