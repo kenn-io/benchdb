@@ -34,7 +34,7 @@ func TestHistoryReadsOnlyReferencedDimensions(t *testing.T) {
 	require.NoError(t, err)
 	baseline, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.BaselineResultID)
 	require.NoError(t, err)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	want, err := pg.SelectHistoryForFingerprint(ctx, baseline.HistoryFingerprint)
 	require.NoError(t, err)

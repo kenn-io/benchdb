@@ -44,7 +44,7 @@ func TestSeriesListReadsOnlyReferencedDimensions(t *testing.T) {
 
 	cfg := archiveResults(t, ctx, pool, `UPDATE benchmark_result SET arrived_at=CASE WHEN id=$1 THEN '2100-01-01'::timestamptz ELSE '-infinity'::timestamptz END`,
 		summary.ProductSmoke.LatestResultID)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	reads := measureDimensionReads(t, ctx, pool, cfg, func(e *Engine) {
 		store := NewStore(pg, e)
@@ -85,16 +85,16 @@ func TestBenchmarkHistorySkipsArchiveStaleness(t *testing.T) {
 	assert.Zero(t, reads["archive_file_commit scans"], "benchmark history does not check archive staleness")
 }
 
-// addUnrelatedDimensions models a long-lived database where one request
+// addUnrelatedDimensions models a long-lived repository where one request
 // references a small fraction of all commits and info rows.
-func addUnrelatedDimensions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+func addUnrelatedDimensions(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repository string) {
 	t.Helper()
 	_, err := pool.Exec(ctx, `INSERT INTO info (id,tags)
 SELECT 'unrelated-info-'||i, jsonb_build_object('name','unrelated-'||i) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO "commit" (id,sha,repository,message,author_name,"timestamp",fork_point_sha)
-SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, 'https://example.com/unrelated', 'unrelated', 'someone',
-TIMESTAMP '2020-01-01'+i*INTERVAL '1 minute', 'unrelated-sha-'||i FROM generate_series(1,$1::int) i`, unrelatedDimensions)
+SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, $2, 'unrelated', 'someone',
+TIMESTAMP '2020-01-01'+i*INTERVAL '1 minute', 'unrelated-sha-'||i FROM generate_series(1,$1::int) i`, unrelatedDimensions, repository)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `ANALYZE info; ANALYZE "commit"`)
 	require.NoError(t, err)

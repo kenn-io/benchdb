@@ -23,7 +23,8 @@ func scanCIRun(row rowScanner) (out storage.CIReportRunRow, err error) {
 // the files whose commit membership includes them.
 func (s *Store) SelectCIReportRunsByCommits(ctx context.Context, repository string, shas []string) (out []storage.CIReportRunRow, err error) {
 	err = s.pinned(ctx, func(ctx context.Context, snapshot *ReadSnapshot) error {
-		commits, err := collectRows(ctx, snapshot, `SELECT id FROM "commit" WHERE repository=$1 AND sha IN (SELECT unnest($2::VARCHAR[]))`, []any{repository, shas}, scanString)
+		query := `SELECT id FROM "commit" WHERE repository=` + literal(repository) + ` AND sha IN (` + literalList(shas) + `)`
+		commits, err := collectRows(ctx, snapshot, `SELECT * FROM postgres_query('pg',`+literal(query)+`)`, nil, scanString)
 		if err != nil {
 			return err
 		}

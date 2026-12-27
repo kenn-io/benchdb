@@ -28,7 +28,7 @@ func TestLookupsReadOnlyReferencedDimensions(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT benchmark_id FROM benchmark_result WHERE id=$1`, result.ID).Scan(&benchmarkID))
 	run := storage.CIReportRunKey{RunID: result.RunID, CommitID: *result.CommitID}
 	long := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	cfg := Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1}
 	reads := map[string]func(storage.Store) (any, error){
@@ -41,6 +41,9 @@ func TestLookupsReadOnlyReferencedDimensions(t *testing.T) {
 			return s.SelectRecentRuns(ctx, storage.RecentRunsParams{PageSize: 5})
 		},
 		"runs of a report": func(s storage.Store) (any, error) { return s.SelectCIReportRunsByIDs(ctx, []string{result.RunID}) },
+		"runs of a commit": func(s storage.Store) (any, error) {
+			return s.SelectCIReportRunsByCommits(ctx, summary.ProductSmoke.Repository, []string{summary.ProductSmoke.CIRegressionCommitSHA})
+		},
 		"rows of a report": func(s storage.Store) (any, error) {
 			return s.SelectCIReportRows(ctx, []storage.CIReportRunKey{run}, nil)
 		},

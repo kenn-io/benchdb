@@ -162,15 +162,19 @@ func only[T any](rows []T, err error) (T, error) {
 func postgresRows(table string, ids []string) string {
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	list := "NULL"
-	if len(ids) > 0 {
-		quoted := make([]string, len(ids))
-		for i, id := range ids {
-			quoted[i] = literal(id)
-		}
-		list = strings.Join(quoted, ",")
+	return `postgres_query('pg',` + literal(`SELECT * FROM public."`+table+`" WHERE id IN (`+literalList(ids)+`)`) + `)`
+}
+
+// literalList returns the values for an IN list, which cannot be empty in SQL.
+func literalList(values []string) string {
+	if len(values) == 0 {
+		return "NULL"
 	}
-	return `postgres_query('pg',` + literal(`SELECT * FROM public."`+table+`" WHERE id IN (`+list+`)`) + `)`
+	quoted := make([]string, len(values))
+	for i, value := range values {
+		quoted[i] = literal(value)
+	}
+	return strings.Join(quoted, ",")
 }
 
 // SelectHistoryForBenchmark discovers the benchmark's series from the summary
