@@ -9,7 +9,9 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/benchdb/sdk/go/benchdb"
@@ -78,7 +80,45 @@ func newCLIHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 128
 	transport.MaxIdleConnsPerHost = 64
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: rateLimitWaiter{next: transport}}
+}
+
+// rateLimitPatience is how long one request keeps trying while the server
+// answers 429. Other jobs behind the same address share the allowance.
+const rateLimitPatience = 5 * time.Minute
+
+// rateLimitWaiter repeats a request that the server refused with a 429, after
+// the wait the server asks for. The server refuses before it reads the
+// request, so repeating a write is safe.
+type rateLimitWaiter struct {
+	next http.RoundTripper
+}
+
+func (w rateLimitWaiter) RoundTrip(req *http.Request) (*http.Response, error) {
+	giveUp := time.Now().Add(rateLimitPatience)
+	for {
+		resp, err := w.next.RoundTrip(req)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, err
+		}
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		wait := time.Duration(seconds) * time.Second
+		if wait <= 0 || time.Now().Add(wait).After(giveUp) || (req.Body != nil && req.GetBody == nil) {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(wait):
+		}
+		if req.Body != nil {
+			req = req.Clone(req.Context())
+			if req.Body, err = req.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+	}
 }
 
 func bearerRequestEditor(bearer string) runtime.RequestEditorFn {

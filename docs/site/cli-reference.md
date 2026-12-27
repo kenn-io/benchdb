@@ -23,6 +23,11 @@ Every command that talks to a server needs `--server`, except
 `benchdb health`. Pass the server's base URL, including any path prefix such as
 `https://example.com/tools/bench`.
 
+When the server answers that a client sent too many requests, the CLI waits as
+long as the server asks and tries again, for up to 5 minutes. Operators set the
+limit with `BENCHDB_RATE_LIMIT_RPS`; see
+[Operations](operations.md#configuration).
+
 Exit codes follow one rule across commands:
 
 | Exit code | Meaning |
