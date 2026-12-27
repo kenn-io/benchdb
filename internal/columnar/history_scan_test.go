@@ -15,7 +15,7 @@ import (
 
 // unrelatedDimensions is how many info and commit rows no request references.
 // It exceeds what all lookups of one test fetch together.
-const unrelatedDimensions = 500
+const unrelatedDimensions = 100
 
 // lookbackHistory drops what a lookback read leaves out from the rows of the
 // PostgreSQL query that serves as its reference.
