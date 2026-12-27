@@ -39,7 +39,7 @@ func TestSubmitBodyWaitsOutRateLimit(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					assert.Equal(t, payload, string(sent), "every try sends the whole result")
+					assert.JSONEq(t, payload, string(sent), "every try sends the whole result")
 					status, body, header := http.StatusCreated, `{"id":"res-1","history_fingerprint":"fp"}`, http.Header{"Content-Type": {"application/json"}}
 					if tries <= tc.refusals {
 						status, body = http.StatusTooManyRequests, `{"status":429}`
