@@ -11,6 +11,8 @@ import (
 	"maps"
 	"math"
 	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/benchdb/internal/commit"
@@ -90,6 +92,20 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	}
 	if err := validateHardware(req); err != nil {
 		return nil, err
+	}
+	if err := validateTimestamp(req.Timestamp, time.Now()); err != nil {
+		return nil, err
+	}
+	if err := validateCommit(req.GitHub.Commit); err != nil {
+		return nil, err
+	}
+	// An unset CI variable leaves these blank instead of absent. Results of
+	// unrelated jobs would then share one run or belong to no project.
+	if strings.TrimSpace(req.RunID) == "" {
+		return nil, &ValidationError{Message: "run_id must not be blank"}
+	}
+	if strings.TrimSpace(commit.NormalizeRepoURL(req.GitHub.Repository)) == "" {
+		return nil, &ValidationError{Message: "github.repository must not be blank"}
 	}
 	if req.Error.Present && req.Error.Null {
 		return nil, &ValidationError{Message: "error: null is not allowed; omit the field or send an object"}
@@ -317,7 +333,16 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, nil
 	}
 	repoURL := commit.NormalizeRepoURL(req.GitHub.Repository)
+	// A commit stored exactly as sent comes first. Otherwise, one run could be
+	// split between it and the full SHA when that becomes known later.
 	id, err := i.store.GetCommitID(ctx, req.GitHub.Commit, repoURL)
+	if errors.Is(err, storage.ErrNotFound) {
+		var sha string
+		if sha, err = fullCommitSHA(ctx, i.store, repoURL, req.GitHub.Commit); err != nil {
+			return nil, err
+		}
+		id, err = i.store.GetCommitID(ctx, sha, repoURL)
+	}
 	if err == nil {
 		return &id, nil
 	}
@@ -342,8 +367,14 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 	if info == nil {
 		return nil, nil
 	}
+	// The lookup can take seconds and fail. Another submission may have stored
+	// the full SHA by then.
+	sha, err := fullCommitSHA(ctx, i.store, info.Repository, info.Sha)
+	if err != nil {
+		return nil, err
+	}
 	created, err := i.store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
-		Sha:          info.Sha,
+		Sha:          sha,
 		Parent:       info.Parent,
 		Repository:   info.Repository,
 		Message:      info.Message,
@@ -358,6 +389,45 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, fmt.Errorf("get-or-create commit: %w", err)
 	}
 	return &created, nil
+}
+
+// fullCommitSHA returns the full lowercase SHA when sha is another spelling of
+// one known commit of the repository, and sha itself otherwise.
+func fullCommitSHA(ctx context.Context, store storage.Store, repository, sha string) (string, error) {
+	prefix, ok := commit.SHAPrefix(sha)
+	if !ok {
+		return sha, nil
+	}
+	full, err := store.FullCommitSHA(ctx, prefix, repository)
+	if errors.Is(err, storage.ErrNotFound) {
+		return sha, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up shortened commit: %w", err)
+	}
+	return full, nil
+}
+
+// maxClockSkew is how far ahead of the server a result's timestamp may be.
+const maxClockSkew = 24 * time.Hour
+
+// validateTimestamp keeps results in a range every reader can order and encode.
+// Without GitHub metadata the timestamp also dates the commit, where a future
+// date would stay the newest point of its series.
+func validateTimestamp(ts, now time.Time) error {
+	if ts.Before(time.Unix(0, 0)) || ts.After(now.Add(maxClockSkew)) {
+		return &ValidationError{Message: "timestamp must be between 1970-01-01 and one day from now"}
+	}
+	return nil
+}
+
+// validateCommit rejects a commit that no later lookup could find: reports trim
+// spaces around the commit they are asked for. An empty commit is allowed.
+func validateCommit(sha string) error {
+	if strings.TrimSpace(sha) != sha {
+		return &ValidationError{Message: "github.commit must not start or end with whitespace"}
+	}
+	return nil
 }
 
 func validateHardware(req SubmitRequest) error {
@@ -452,6 +522,17 @@ type resolved struct {
 	aggs       aggCols
 }
 
+// finite reports whether every present aggregate can be sent as JSON. Finite
+// samples can still overflow when summed or squared.
+func (a aggCols) finite() bool {
+	for _, v := range []*float64{a.Mean, a.Min, a.Max, a.Median, a.Q1, a.Q3, a.Stdev, a.Iqr} {
+		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+			return false
+		}
+	}
+	return true
+}
+
 func userAggCols(s *StatsInput) aggCols {
 	if s == nil {
 		return aggCols{}
@@ -516,8 +597,10 @@ func resolveStats(req SubmitRequest) (resolved, error) {
 	for idx, d := range req.Stats.Data {
 		samples[idx] = *d
 	}
-	agg := stats.Aggregate(samples)
-	r.aggs = computedAggCols(agg)
+	r.aggs = computedAggCols(stats.Aggregate(samples))
+	if !r.aggs.finite() {
+		return r, &ValidationError{Message: "stats.data values are too large to summarize"}
+	}
 	return r, nil
 }
 

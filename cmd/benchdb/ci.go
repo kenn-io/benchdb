@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/benchdb/internal/githubapi"
+	"go.kenn.io/benchdb/internal/msgfmt"
 	"go.kenn.io/benchdb/sdk/go/benchdb"
 )
 
@@ -361,7 +362,7 @@ func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
 	var b strings.Builder
 	b.WriteString(ciReportIntro(report))
 	if report.StatusReason != "" {
-		fmt.Fprintf(&b, "\n\nStatus reason: %s", report.StatusReason)
+		fmt.Fprintf(&b, "\n\nStatus reason: %s", msgfmt.MarkdownText(report.StatusReason))
 	}
 	fmt.Fprintf(&b, "\n\nRuns: %d. Contender results: %d. Compared: %d. Analyzed: %d. Regressions: %d. Benchmark errors: %d. Missing baselines: %d. Not comparable: %d.",
 		report.Summary.Runs,
@@ -401,30 +402,41 @@ func githubPRComment(report *benchdb.CIReport, checkURL string, serverURL string
 	regressions := ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed)
 	missingBaselines := ciReportRowsWithStatus(report, benchdb.MissingBaseline)
 	notComparable := ciReportRowsWithStatus(report, benchdb.NotComparable)
-	switch {
-	case len(errors) > 0:
+	actionRequired := report.Status == benchdb.ActionRequired
+	if actionRequired && report.StatusReason != "" {
+		fmt.Fprintf(&b, "Action required: %s.\n\n", msgfmt.MarkdownText(report.StatusReason))
+	}
+	if len(errors) > 0 {
 		fmt.Fprintf(&b, "There %s %d benchmark result%s with an error:", were(len(errors)), len(errors), pluralS(len(errors)))
 		writeGitHubRows(&b, "", errors, 2, report.ReportURL, serverURL)
-	case report.Summary.ContenderResults == 0:
-		b.WriteString("None of the specified runs had any associated benchmark results.\n\n")
-	case len(regressions) > 0:
+	}
+	if len(regressions) > 0 {
 		fmt.Fprintf(&b, "There %s %d benchmark result%s indicating a performance regression:", were(len(regressions)), len(regressions), pluralS(len(regressions)))
 		writeGitHubRows(&b, "", regressions, 2, report.ReportURL, serverURL)
-	case len(missingBaselines) > 0:
+	}
+	if len(missingBaselines) > 0 {
 		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s because matching baseline results were unavailable:", len(missingBaselines), pluralS(len(missingBaselines)))
 		writeGitHubRows(&b, "", missingBaselines, 2, report.ReportURL, serverURL)
-	case len(notComparable) > 0:
+	}
+	if len(notComparable) > 0 {
 		fmt.Fprintf(&b, "BenchDB could not compare %d benchmark result%s against the selected baseline:", len(notComparable), pluralS(len(notComparable)))
 		writeGitHubRows(&b, "", notComparable, 2, report.ReportURL, serverURL)
+	}
+	switch {
+	case len(errors)+len(regressions)+len(missingBaselines)+len(notComparable) > 0:
+	case report.Summary.ContenderResults == 0:
+		b.WriteString("None of the specified runs had any associated benchmark results.\n\n")
 	case report.Summary.Analyzed == 0:
 		b.WriteString("There were not enough matching historic benchmark results to make a call on whether there were regressions.\n\n")
+	case actionRequired:
+		b.WriteString("The results that BenchDB could compare show no performance regressions.\n\n")
 	default:
 		b.WriteString("There were no benchmark performance regressions.\n\n")
 	}
 	if checkURL != "" {
-		fmt.Fprintf(&b, "The [full BenchDB report](%s) has more details.", checkURL)
+		fmt.Fprintf(&b, "The [full BenchDB report](%s) has more details.", msgfmt.MarkdownLinkURL(checkURL))
 	} else if report.ReportURL != "" {
-		fmt.Fprintf(&b, "The [full BenchDB report](%s) has more details.", absoluteBenchDBLink(report.ReportURL, report.ReportURL, serverURL))
+		fmt.Fprintf(&b, "The [full BenchDB report](%s) has more details.", msgfmt.MarkdownLinkURL(absoluteBenchDBLink(report.ReportURL, report.ReportURL, serverURL)))
 	}
 	return b.String()
 }
@@ -489,10 +501,14 @@ func writeGitHubRows(b *strings.Builder, heading string, rows []ciReportGitHubRo
 			return
 		}
 		if row.runID != previousRunID {
-			fmt.Fprintf(b, "\n\n- %s Run on `%s` at [%s](%s)", titleWord(row.runReason), row.hardware, row.timestamp, absoluteBenchDBLink(reportURL, row.runLink, fallbackBase))
+			fmt.Fprintf(b, "\n\n- %s Run on %s at [%s](%s)",
+				msgfmt.MarkdownText(titleWord(row.runReason)),
+				msgfmt.MarkdownCodeSpan(row.hardware),
+				row.timestamp,
+				msgfmt.MarkdownLinkURL(absoluteBenchDBLink(reportURL, row.runLink, fallbackBase)))
 			previousRunID = row.runID
 		}
-		fmt.Fprintf(b, "\n  - [%s](%s)", row.name, absoluteBenchDBLink(reportURL, row.resultLink, fallbackBase))
+		fmt.Fprintf(b, "\n  - [%s](%s)", row.name, msgfmt.MarkdownLinkURL(absoluteBenchDBLink(reportURL, row.resultLink, fallbackBase)))
 		written++
 	}
 	if written > 0 {
@@ -501,16 +517,20 @@ func writeGitHubRows(b *strings.Builder, heading string, rows []ciReportGitHubRo
 }
 
 func ciReportGitHubBenchmarkName(comp benchdb.CIReportComparison) string {
-	name := "`" + comp.Name + "`"
-	parts := make([]string, 0, len(comp.Tags))
+	name := msgfmt.MarkdownCodeSpan(comp.Name)
+	rawParts := make([]string, 0, len(comp.Tags))
 	for key, value := range comp.Tags {
 		if key == "name" || value == nil {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s=%v", key, value))
+		rawParts = append(rawParts, fmt.Sprintf("%s=%v", key, value))
 	}
-	sort.Strings(parts)
-	if len(parts) > 0 {
+	sort.Strings(rawParts)
+	if len(rawParts) > 0 {
+		parts := make([]string, len(rawParts))
+		for i, part := range rawParts {
+			parts[i] = msgfmt.MarkdownCodeSpan(part)
+		}
 		name += " with " + strings.Join(parts, ", ")
 	}
 	return name
@@ -526,7 +546,7 @@ func ciReportIntro(report *benchdb.CIReport) string {
 		if len(sha) > 8 {
 			sha = sha[:8]
 		}
-		return fmt.Sprintf("BenchDB analyzed the %d benchmark run%s on commit `%s`.\n\n", runs, pluralS(runs), sha)
+		return fmt.Sprintf("BenchDB analyzed the %d benchmark run%s on commit %s.\n\n", runs, pluralS(runs), msgfmt.MarkdownCodeSpan(sha))
 	}
 	return fmt.Sprintf("BenchDB analyzed the %d benchmark run%s that triggered this notification.\n\n", runs, pluralS(runs))
 }
@@ -615,7 +635,7 @@ func renderCIReportMarkdown(report *benchdb.CIReport) string {
 	fmt.Fprintf(&b, "# BenchDB CI report\n\n")
 	fmt.Fprintf(&b, "Status: %s\n\n", report.Status)
 	if report.StatusReason != "" {
-		fmt.Fprintf(&b, "Reason: %s\n\n", report.StatusReason)
+		fmt.Fprintf(&b, "Reason: %s\n\n", msgfmt.MarkdownText(report.StatusReason))
 	}
 	if report.ReportURL != "" {
 		fmt.Fprintf(&b, "Report: %s\n\n", report.ReportURL)
@@ -636,12 +656,12 @@ func renderCIReportMarkdown(report *benchdb.CIReport) string {
 	}
 	fmt.Fprintf(&b, "## Runs\n\n")
 	for _, run := range report.Runs {
-		fmt.Fprintf(&b, "### %s\n\n", run.RunID)
+		fmt.Fprintf(&b, "### %s\n\n", msgfmt.MarkdownCodeSpan(run.RunID))
 		if run.BaselineRunID != nil {
-			fmt.Fprintf(&b, "Baseline run: `%s`\n\n", *run.BaselineRunID)
+			fmt.Fprintf(&b, "Baseline run: %s\n\n", msgfmt.MarkdownCodeSpan(*run.BaselineRunID))
 		}
 		if run.BaselineError != nil {
-			fmt.Fprintf(&b, "Baseline: %s\n\n", run.BaselineError.Message)
+			fmt.Fprintf(&b, "Baseline: %s\n\n", msgfmt.MarkdownText(run.BaselineError.Message))
 		}
 		if len(run.Comparisons) == 0 {
 			continue
@@ -650,8 +670,8 @@ func renderCIReportMarkdown(report *benchdb.CIReport) string {
 		for _, row := range run.Comparisons {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
 				row.Status,
-				escapeMarkdownCell(row.Name),
-				stringOrDash(row.Unit),
+				msgfmt.MarkdownTableCodeSpan(row.Name),
+				unitCellOrDash(row.Unit),
 				floatOrDash(row.Contender.SingleValueSummary),
 				baselineSVSOrDash(row.Baseline),
 			)
@@ -692,15 +712,11 @@ func validatePositiveFloatFlag(raw, name string) error {
 	return err
 }
 
-func escapeMarkdownCell(value string) string {
-	return strings.ReplaceAll(value, "|", "\\|")
-}
-
-func stringOrDash(value *string) string {
+func unitCellOrDash(value *string) string {
 	if value == nil || *value == "" {
 		return "-"
 	}
-	return escapeMarkdownCell(*value)
+	return msgfmt.MarkdownTableCodeSpan(*value)
 }
 
 func floatOrDash(value *float64) string {

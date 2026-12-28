@@ -56,6 +56,14 @@
     },
     {
       "description": [
+        "These images move by digest under a fixed tag, and registries such as gcr.io give no release date. Without this, the shared 7-day wait would hold their security updates forever."
+      ],
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["gcr.io/distroless/**", "debian"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": [
         "A PostgreSQL major version cannot open an older major's data directory. Upgrade it deliberately, with a dump and restore."
       ],
       "matchManagers": ["docker-compose", "dockerfile"],

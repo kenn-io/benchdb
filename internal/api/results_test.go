@@ -237,18 +237,19 @@ func TestPostResultsDBTokenMatrix(t *testing.T) {
 // TestPostResultsSessionCookie pins that a valid session cookie authorizes a
 // write with no Authorization header.
 func TestPostResultsSessionCookie(t *testing.T) {
-	pool, _ := dbtest.NewPool(t)
+	pool, ctx := dbtest.NewPool(t)
 	store := db.NewStore(pool)
+	userID := dbtest.SeedUser(t, ctx, pool)
 	sessions := auth.NewSessionSigner("sek")
 	h := api.NewHandler(service.NewIngester(store, commit.LocalProvider{}), service.NewReader(store), auth.New("", false, store, sessions))
 	_, tapi := humatest.New(t)
 	h.Register(tapi)
 
-	value := sessions.Sign("user-1", time.Now().UTC().Add(time.Hour))
+	value := sessions.Sign(userID, 0, time.Now().UTC().Add(time.Hour))
 	resp := tapi.Post("/api/results", "Cookie: benchdb_session="+value, validBody())
 	require.Equal(t, http.StatusCreated, resp.Code, "valid session; body = %s", resp.Body.String())
 
-	expired := sessions.Sign("user-1", time.Now().UTC().Add(-time.Hour))
+	expired := sessions.Sign(userID, 0, time.Now().UTC().Add(-time.Hour))
 	resp = tapi.Post("/api/results", "Cookie: benchdb_session="+expired, validBody())
 	assert.Equal(t, http.StatusUnauthorized, resp.Code, "expired session")
 }

@@ -44,7 +44,7 @@ func TestSeriesListReadsOnlyReferencedDimensions(t *testing.T) {
 
 	cfg := archiveResults(t, ctx, pool, `UPDATE benchmark_result SET arrived_at=CASE WHEN id=$1 THEN '2100-01-01'::timestamptz ELSE '-infinity'::timestamptz END`,
 		summary.ProductSmoke.LatestResultID)
-	addUnrelatedDimensions(t, ctx, pool)
+	addUnrelatedDimensions(t, ctx, pool, summary.ProductSmoke.Repository)
 
 	reads := measureDimensionReads(t, ctx, pool, cfg, func(e *Engine) {
 		store := NewStore(pg, e)
@@ -54,6 +54,8 @@ func TestSeriesListReadsOnlyReferencedDimensions(t *testing.T) {
 		members, err := store.SelectSeriesMembers(ctx, storage.SeriesMembersParams{Fingerprints: fingerprints})
 		require.NoError(t, err)
 		assert.Equal(t, wantMembers, members)
+		_, err = store.SelectSeriesMembers(storage.WithReadBudget(ctx, 1), storage.SeriesMembersParams{Fingerprints: fingerprints})
+		require.ErrorIs(t, err, storage.ErrReadTooLarge)
 		boundaries, err := store.SelectSeriesPriorBoundaries(ctx, bounds)
 		require.NoError(t, err)
 		assert.Equal(t, wantBounds, boundaries)
@@ -83,16 +85,16 @@ func TestBenchmarkHistorySkipsArchiveStaleness(t *testing.T) {
 	assert.Zero(t, reads["archive_file_commit scans"], "benchmark history does not check archive staleness")
 }
 
-// addUnrelatedDimensions models a long-lived database where one request
+// addUnrelatedDimensions models a long-lived repository where one request
 // references a small fraction of all commits and info rows.
-func addUnrelatedDimensions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+func addUnrelatedDimensions(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repository string) {
 	t.Helper()
 	_, err := pool.Exec(ctx, `INSERT INTO info (id,tags)
 SELECT 'unrelated-info-'||i, jsonb_build_object('name','unrelated-'||i) FROM generate_series(1,$1::int) i`, unrelatedDimensions)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO "commit" (id,sha,repository,message,author_name,"timestamp",fork_point_sha)
-SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, 'https://example.com/unrelated', 'unrelated', 'someone',
-TIMESTAMP '2020-01-01'+i*INTERVAL '1 minute', 'unrelated-sha-'||i FROM generate_series(1,$1::int) i`, unrelatedDimensions)
+SELECT 'unrelated-commit-'||i, 'unrelated-sha-'||i, $2, 'unrelated', 'someone',
+TIMESTAMP '2020-01-01'+i*INTERVAL '1 minute', 'unrelated-sha-'||i FROM generate_series(1,$1::int) i`, unrelatedDimensions, repository)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `ANALYZE info; ANALYZE "commit"`)
 	require.NoError(t, err)
@@ -138,7 +140,11 @@ func quiescePostgresBackends(t *testing.T, ctx context.Context, pool *pgxpool.Po
 func measureDimensionReads(t *testing.T, ctx context.Context, pool *pgxpool.Pool, cfg Config, reads func(*Engine)) map[string]int64 {
 	t.Helper()
 	quiescePostgresBackends(t, ctx, pool)
-	_, err := pool.Exec(ctx, `SELECT pg_stat_reset()`)
+	// PostgreSQL scans a small table even to look up one ID. New sessions of
+	// this database use the index whenever a query can.
+	_, err := pool.Exec(ctx, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET enable_seqscan=off',current_database()); END $$`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `SELECT pg_stat_reset()`)
 	require.NoError(t, err)
 	e, err := Open(ctx, pool, cfg)
 	require.NoError(t, err)
@@ -146,7 +152,7 @@ func measureDimensionReads(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	require.NoError(t, e.Close())
 	quiescePostgresBackends(t, ctx, pool)
 	out := map[string]int64{}
-	for _, table := range []string{"info", "commit", "archive_file_commit"} {
+	for _, table := range []string{"info", "context", "hardware", "commit", "archive_file_commit"} {
 		var tuples, scans int64
 		require.NoError(t, pool.QueryRow(ctx, `SELECT seq_tup_read+coalesce(idx_tup_fetch,0),seq_scan+coalesce(idx_scan,0)
 FROM pg_stat_user_tables WHERE relname=$1`, table).Scan(&tuples, &scans))

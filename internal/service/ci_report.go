@@ -257,6 +257,7 @@ func NewCIReporter(store storage.Store, publicBaseURL ...string) *CIReporter {
 }
 
 func (r *CIReporter) Report(ctx context.Context, q CIReportQuery) (*CIReport, error) {
+	ctx = storage.EnsureReadBudget(ctx, storage.MaxReadBytes)
 	baseline := ciReportBaseline(q.Baseline)
 	if err := validateExplicitBaselineRunIDs(q); err != nil {
 		return nil, err
@@ -402,12 +403,19 @@ func (r *CIReporter) selectCIReportRuns(ctx context.Context, q CIReportQuery) (c
 func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) (ciReportRunSelection, error) {
 	repository := commit.NormalizeRepoURL(q.Repository)
 	sha := strings.TrimSpace(q.CommitSHA)
-	out := ciReportRunSelection{
-		repository: repository, commitSHA: &sha, commitSelector: true,
-	}
 	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	if err == nil && len(rows) == 0 {
+		// Same order as for submissions: the SHA as given, then the full one.
+		if sha, err = fullCommitSHA(ctx, r.store, repository, sha); err != nil {
+			return ciReportRunSelection{}, err
+		}
+		rows, err = r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	}
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
+	}
+	out := ciReportRunSelection{
+		repository: repository, commitSHA: &sha, commitSelector: true,
 	}
 	if len(q.RunIDs) == 0 {
 		out.runs = rows
@@ -1093,14 +1101,14 @@ func (r *CIReporter) batchedHistory(pending []ciReportPendingComparison) history
 	requested := map[int64][]string{}
 	for _, comparison := range pending {
 		if at := comparison.baselineRow.CommitTimestamp; at != nil {
-			key := at.UnixNano()
+			key := at.UnixMicro()
 			requested[key] = append(requested[key], comparison.baselineRow.HistoryFingerprint)
 		}
 	}
 	loaded := map[int64]map[string][]storage.HistoryRow{}
 	return func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		asOf := *baseline.CommitTimestamp
-		key := asOf.UnixNano()
+		key := asOf.UnixMicro()
 		byFingerprint, ok := loaded[key]
 		if !ok {
 			fingerprints := requested[key]

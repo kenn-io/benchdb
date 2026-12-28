@@ -49,12 +49,36 @@ type Provider interface {
 // NormalizeRepoURL canonicalizes a repository URL the way legacy ingestion
 // does: rewrite git@github.com: remotes to https URLs
 // (benchmark_result.py:1495) and strip trailing slashes
-// (benchmark_result.py:1522). The same normalized value feeds the commit row,
-// the result's commit_repo_url, and the history fingerprint, so it must be
-// applied consistently across all three.
+// (benchmark_result.py:1522). It also drops credentials, which CI systems put in
+// clone URLs: anyone who may read results sees the repository. The same
+// normalized value feeds the commit row, the result's commit_repo_url, and the
+// history fingerprint, so it must be applied consistently across all three.
 func NormalizeRepoURL(raw string) string {
 	if rest, ok := strings.CutPrefix(raw, "git@github.com:"); ok {
 		raw = "https://github.com/" + rest
 	}
-	return strings.TrimRight(raw, "/")
+	return strings.TrimRight(withoutCredentials(raw), "/")
+}
+
+// withoutCredentials removes the user part of a URL, where even a lone user name
+// can be a token. Only ssh://git@host/ keeps its login name, which holds no
+// secret. It does not parse the URL, because a token can hold characters that
+// url.Parse refuses.
+func withoutCredentials(raw string) string {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return raw
+	}
+	host := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		host = rest[:end]
+	}
+	at := strings.LastIndexByte(host, '@')
+	if at < 0 {
+		return raw
+	}
+	if strings.EqualFold(scheme, "ssh") && !strings.Contains(host[:at], ":") {
+		return raw
+	}
+	return scheme + "://" + rest[at+1:]
 }

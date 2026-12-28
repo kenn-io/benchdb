@@ -19,46 +19,39 @@ func (i *Ingester) UpdateChangeAnnotations(ctx context.Context, id string, given
 	if err := validateChangeAnnotations(given); err != nil {
 		return err
 	}
-	row, err := i.store.GetBenchmarkResultByID(ctx, id)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("load result for update: %w", err)
-	}
-	return i.mergeChangeAnnotations(ctx, row, given)
+	return i.mergeChangeAnnotations(ctx, id, given)
 }
 
-// mergeChangeAnnotations merges given over the loaded result's
-// annotations without validating them; callers validate first.
-func (i *Ingester) mergeChangeAnnotations(ctx context.Context, row storage.BenchmarkResult, given map[string]any) error {
-	id := row.ID
-	old, err := jsonObject(row.ChangeAnnotations)
-	if err != nil {
-		return err
-	}
-	merged := make(map[string]any, len(old)+len(given))
-	maps.Copy(merged, old)
-	maps.Copy(merged, given)
-
-	caJSON, err := json.Marshal(filterNullValues(merged))
-	if err != nil {
-		return fmt.Errorf("marshal change_annotations: %w", err)
-	}
-	if err := i.store.UpdateBenchmarkResultChangeAnnotations(ctx, id, caJSON); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			// Concurrent delete between the load above and this update: still a 404.
-			return ErrNotFound
+// mergeChangeAnnotations merges given over the result's stored annotations
+// without validating them; callers validate first. The store runs the merge
+// under the run lock, so an overlapping edit of another key is kept.
+func (i *Ingester) mergeChangeAnnotations(ctx context.Context, id string, given map[string]any) error {
+	err := i.store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func(current []byte) ([]byte, error) {
+		merged, err := jsonObject(current)
+		if err != nil {
+			return nil, err
 		}
+		if merged == nil {
+			merged = map[string]any{}
+		}
+		maps.Copy(merged, given)
+		return json.Marshal(filterNullValues(merged))
+	})
+	if errors.Is(err, storage.ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
 		return fmt.Errorf("update change_annotations: %w", err)
 	}
 	return nil
 }
 
 func validateChangeAnnotations(annotations map[string]any) error {
-	if value := annotations["exclude_from_history"]; value != nil {
-		if _, ok := value.(bool); !ok {
-			return &ValidationError{Message: "change_annotations.exclude_from_history must be a boolean or null"}
+	for _, key := range []string{"exclude_from_history", "begins_distribution_change"} {
+		if value := annotations[key]; value != nil {
+			if _, ok := value.(bool); !ok {
+				return &ValidationError{Message: "change_annotations." + key + " must be a boolean or null"}
+			}
 		}
 	}
 	if value, ok := annotations[baselineOverrideKey]; ok && value != nil {
@@ -91,7 +84,7 @@ func (i *Ingester) SetBaselineOverride(ctx context.Context, id, throughResultID 
 	if err != nil {
 		return err
 	}
-	return i.mergeChangeAnnotations(ctx, result, map[string]any{baselineOverrideKey: override})
+	return i.mergeChangeAnnotations(ctx, id, map[string]any{baselineOverrideKey: override})
 }
 
 // baselineOverrideFromHistory averages the members between the two results'

@@ -28,6 +28,17 @@ var ErrConflict = errors.New("storage: entity conflict")
 // ErrRunFinalized rejects new measurements after a report seals the run.
 var ErrRunFinalized = errors.New("benchmark run is finalized")
 
+// ErrUserDisabled rejects sign-in for disabled accounts.
+var ErrUserDisabled = errors.New("user account is disabled")
+
+// ErrLoginEnded rejects token minting when the account was disabled or signed
+// out after the login was checked.
+var ErrLoginEnded = errors.New("user account is disabled or the login has ended")
+
+// ErrEmailConflict rejects binding a new OIDC subject to an email already owned
+// by another account.
+var ErrEmailConflict = errors.New("email address is already associated with another account")
+
 // RunReport preserves a completed evaluation independently of live measurements.
 type RunReport struct {
 	Evaluation  int
@@ -58,20 +69,39 @@ type Store interface {
 	// (normalized) repository URL. Missing row -> ErrNotFound. The ingester
 	// uses it to short-circuit GitHub enrichment for known commits.
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
+	// FullCommitSHA returns the full SHA of the repository's only stored commit
+	// that starts with prefix, in lowercase. None or several ->
+	// ErrNotFound.
+	FullCommitSHA(ctx context.Context, prefix, repository string) (string, error)
 	InsertBenchmarkResult(ctx context.Context, p InsertBenchmarkResultParams) (string, error)
 	GetBenchmarkResultBySubmissionKey(ctx context.Context, key string) (SubmissionResult, error)
-	// UpdateBenchmarkResultChangeAnnotations replaces the change_annotations
-	// column with the service-computed merged object. Missing row -> ErrNotFound.
-	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, changeAnnotations []byte) error
+	// UpdateBenchmarkResultChangeAnnotations stores what update returns for the
+	// result's current change_annotations. It reads and writes them under the
+	// run lock, so overlapping updates apply one after the other. Missing row ->
+	// ErrNotFound.
+	UpdateBenchmarkResultChangeAnnotations(ctx context.Context, id string, update func(current []byte) ([]byte, error)) error
 	// DeleteBenchmarkResult hard-deletes one result row. Missing row -> ErrNotFound.
 	DeleteBenchmarkResult(ctx context.Context, id string) error
 	GetBenchmarkResultByID(ctx context.Context, id string) (BenchmarkResult, error)
 	GetBenchmarkResultDetail(ctx context.Context, id string) (ResultDetailRow, error)
+	SelectTrackHistory(ctx context.Context, p TrackQuery) ([]TrackRow, error)
 	SelectHistoryForFingerprint(ctx context.Context, fingerprint string) ([]HistoryRow, error)
 	SelectHistoryForBenchmark(ctx context.Context, benchmarkID string) ([]BenchmarkHistoryRow, error)
 	// SelectHistoryForFingerprintsAsOf returns the history of every requested
-	// fingerprint up to asOf, ordered by fingerprint and then commit time.
+	// fingerprint up to asOf, ordered by fingerprint and then commit time. It
+	// omits the tags and commit messages, which scoring does not use.
 	SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprints []string, asOf time.Time) ([]HistoryRow, error)
+	// SelectTrendSeries lists every series that can have a history member in
+	// the time bounds. Some may have none, so callers check the rows.
+	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
+	// SelectTrendRows returns the requested fingerprints' history members at
+	// their newest commits, ordered by fingerprint and then commit time. Rows
+	// carry only the measurements and the commit.
+	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
+	// CountCommitsBetween counts, for each range, the commits after its earlier
+	// one, up to and including its later one. It leaves out a range whose
+	// history is not stored completely or is longer than limit.
+	CountCommitsBetween(ctx context.Context, repository string, ranges []CommitRange, limit int) (map[CommitRange]int, error)
 	GetResultForCompare(ctx context.Context, id string) (CompareResultRow, error)
 	SelectResultsForCompare(ctx context.Context, ids []string) ([]CompareResultRow, error)
 	SelectBenchmarkResults(ctx context.Context, p ListResultsParams) ([]ResultListRow, error)
@@ -99,6 +129,13 @@ type Store interface {
 	SelectCIReportCandidateRows(ctx context.Context, runs []CIReportRunKey) ([]CIReportCandidateRow, error)
 	SelectCIReportRows(ctx context.Context, runs []CIReportRunKey, baselineRuns []CIReportRunKey) ([]CIReportResultRow, error)
 	CountBenchmarkResults(ctx context.Context) (int64, error)
+}
+
+// Dashboard is a stored dashboard. Definition is its JSON document.
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  time.Time
 }
 
 // InsertHardwareParams is the natural-key and payload columns for get-or-create
@@ -232,10 +269,19 @@ type APIToken struct {
 	RevokedAt   *time.Time
 }
 
-// InsertAPITokenParams is the columns for minting a token row. The adapter
-// generates the primary key; revoked_at and last_used_at start NULL.
+// Login is proof that a person's access was checked: their account, and its
+// session version at that moment. It stops being valid when the account is
+// disabled or signed out, because both raise the version.
+type Login struct {
+	UserID         string
+	SessionVersion int64
+}
+
+// InsertAPITokenParams is the columns for minting a token row, and the login
+// that asks for it. The adapter generates the primary key; revoked_at and
+// last_used_at start NULL.
 type InsertAPITokenParams struct {
-	UserID      string
+	Login
 	Name        string
 	TokenHash   string
 	TokenPrefix string
@@ -514,13 +560,23 @@ type MarkAlertDeliveryFailedParams struct {
 	NextAttemptAt time.Time
 }
 
-// User is the subset of a "user" row the auth layer reads: identity for the
-// session, never the password hash. Created on first OIDC login, matched by
-// email thereafter.
+// User is the subset of a "user" row the auth layer reads: identity and
+// lifecycle fields for sessions and tokens, never the password hash.
 type User struct {
-	ID    string
-	Email string
-	Name  string
+	ID         string
+	Email      string
+	Name       string
+	DisabledAt *time.Time
+	// SessionVersion is the only version whose session cookies are accepted.
+	SessionVersion int64
+	OIDCIssuer     *string
+	OIDCSubject    *string
+}
+
+// Login returns a login for the account as it was when u was read. The caller
+// must have checked that the account is enabled.
+func (u User) Login() Login {
+	return Login{UserID: u.ID, SessionVersion: u.SessionVersion}
 }
 
 // BenchmarkResult is a stored result row read by primary key, with its foreign
@@ -772,6 +828,47 @@ type SeriesMembersParams struct {
 	Through *SeriesMemberBound
 }
 
+// TrendSeriesParams selects the series of one repository on one machine.
+type TrendSeriesParams struct {
+	Repository string
+	Hardware   string
+	Since      *time.Time
+	Until      *time.Time
+}
+
+// TrendSeriesRow names a series: its benchmark and the context it ran in.
+type TrendSeriesRow struct {
+	HistoryFingerprint string
+	CaseName           string
+	CaseTags           []byte
+	ContextTags        []byte
+}
+
+// TrendRowsParams selects history members on one shared commit axis: the newest
+// Commits commits, within the time bounds, at which any fingerprint has a member.
+// Of the fingerprints with a member there, only the first Series are read.
+type TrendRowsParams struct {
+	Fingerprints []string
+	Since        *time.Time
+	Until        *time.Time
+	Commits      int
+	Series       int
+}
+
+// TrendRows is the answer to TrendRowsParams. OlderCommits reports that the time
+// bounds hold more commits. Each row's CommitMessage is only the first line,
+// because every series repeats it.
+type TrendRows struct {
+	Rows         []HistoryRow
+	OlderCommits bool
+}
+
+// CommitRange names two commits of one repository by their hashes.
+type CommitRange struct {
+	Earlier string
+	Later   string
+}
+
 // SeriesBoundaryQuery asks for the boundary in force just before Before in
 // one fingerprint's history.
 type SeriesBoundaryQuery struct {
@@ -960,4 +1057,22 @@ type CIReportResultRow struct {
 	Data                  []*float64
 	Error                 []byte
 	ChangeAnnotations     []byte
+}
+
+type TrackQuery struct {
+	BenchmarkID  string
+	Machine      string // An empty name selects only the unnamed machine.
+	Repository   *string
+	Since, Until time.Time
+	Unit         string
+	Before       SeriesMemberBound
+	Take         int32
+}
+
+// TrackRow contains only Unit during unit discovery.
+type TrackRow struct {
+	SeriesMemberBound
+	Unit, RunID, HardwareID, HistoryFingerprint string
+	Data                                        []float64
+	ContextTags                                 []byte
 }

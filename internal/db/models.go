@@ -416,14 +416,18 @@ type CiRunReport struct {
 	Report      []byte
 	Summary     []byte
 	Evaluation  int32
+	Repository  *string
+	CommitSha   *string
+	RunReasons  []byte
 }
 
 type CliLoginCode struct {
-	CodeHash   string
-	UserID     string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	RedeemedAt *time.Time
+	CodeHash       string
+	UserID         string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	RedeemedAt     *time.Time
+	SessionVersion int64
 }
 
 type Commit struct {
@@ -443,6 +447,12 @@ type Commit struct {
 type Context struct {
 	ID   string
 	Tags []byte
+}
+
+type Dashboard struct {
+	Name       string
+	Definition []byte
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type Hardware struct {
@@ -528,10 +538,14 @@ type RunVerdict struct {
 }
 
 type User struct {
-	ID       string
-	Email    string
-	Name     string
-	Password string
+	ID             string
+	Email          string
+	Name           string
+	Password       string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 type VerdictQueue struct {

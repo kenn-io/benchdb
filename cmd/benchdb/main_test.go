@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -14,8 +15,11 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,7 +100,9 @@ func decodeFixtureRequests(path string) ([]submitRequestBody, error) {
 func TestNewCLIHTTPClientKeepsSubmitConnectionsWarm(t *testing.T) {
 	client := newCLIHTTPClient()
 	require.NotNil(t, client)
-	transport, ok := client.Transport.(*http.Transport)
+	waiter, ok := client.Transport.(rateLimitWaiter)
+	require.True(t, ok)
+	transport, ok := waiter.next.(*http.Transport)
 	require.True(t, ok)
 	assert.GreaterOrEqual(t, transport.MaxIdleConnsPerHost, defaultSubmitJobs)
 	assert.GreaterOrEqual(t, transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
@@ -1848,7 +1854,7 @@ func TestPublishCIReportGitHubCreatesCheckAndPRComment(t *testing.T) {
 	assert.Contains(t, body, "BenchDB analyzed the 1 benchmark run on commit `abc123de`.")
 	assert.Contains(t, body, "There was 1 benchmark result indicating a performance regression:")
 	assert.Contains(t, body, "Commit Run on `test-mac-arm`")
-	assert.Contains(t, body, "[`tpch` with language=R, query_id=TPCH-13](https://benchdb.example/compare?baseline=base-result&contender=result-1)")
+	assert.Contains(t, body, "[`tpch` with `language=R`, `query_id=TPCH-13`](https://benchdb.example/compare?baseline=base-result&contender=result-1)")
 	assert.Contains(t, body, "The [full BenchDB report](https://github.com/org/repo/runs/82397297966) has more details.")
 }
 
@@ -1898,6 +1904,45 @@ func TestGitHubOutputReportsMissingBaselineCoverage(t *testing.T) {
 	assert.Contains(t, githubCheckDetails(report), "## Missing baselines")
 }
 
+func TestGitHubPRCommentSaysWhyAReportIsIncomplete(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "explicit run IDs were not found",
+		Summary:      benchdb.CIReportSummary{Runs: 1, MissingRuns: 1, ContenderResults: 1, Compared: 1, Analyzed: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID:       "run-1",
+			Comparisons: []benchdb.CIReportComparison{{Status: benchdb.CIReportComparisonStatusStable, Name: "parse"}},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "Action required: explicit run IDs were not found.")
+	assert.NotContains(t, comment, "There were no benchmark performance regressions")
+}
+
+func TestGitHubPRCommentListsErrorsAndRegressions(t *testing.T) {
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "benchmark errors require inspection",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 2, Compared: 1, Analyzed: 1, BenchmarkErrors: 1, Regressions: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "run-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{Status: benchdb.Errored, Name: "load"},
+				{Status: benchdb.CIReportComparisonStatusRegressed, Name: "parse"},
+			},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+
+	assert.Contains(t, comment, "There was 1 benchmark result with an error:")
+	assert.Contains(t, comment, "`load`")
+	assert.Contains(t, comment, "There was 1 benchmark result indicating a performance regression:")
+	assert.Contains(t, comment, "`parse`")
+}
+
 func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
 	report := &benchdb.CIReport{
@@ -1936,6 +1981,75 @@ func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 
 	assert.Contains(t, githubCheckSummary(report, ""), "Not comparable: 1.")
 	assert.Contains(t, githubCheckDetails(report), "## Not comparable")
+}
+
+func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
+	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
+	runReason := "commit\n## Fake verdict\n[Approve](https://evil.example) @org/team"
+	baselineRunID := "base`run\n## Forged"
+	unit := "ms | [evil](https://evil.example)\n| fake | row |"
+	sha := "abc`123\n## Fake"
+	report := &benchdb.CIReport{
+		Repository:   "https://github.com/org/repo",
+		CommitSha:    &sha,
+		Status:       benchdb.Failure,
+		StatusReason: "regressions detected",
+		ReportURL:    "https://benchdb.example/ci/report?run_ids=run-1",
+		Summary: benchdb.CIReportSummary{
+			Runs:             1,
+			ContenderResults: 1,
+			Compared:         1,
+			Analyzed:         1,
+			Regressions:      1,
+		},
+		Runs: []benchdb.CIReportRun{{
+			RunID:         "run-1\n## Injected",
+			BaselineRunID: &baselineRunID,
+			RunReason:     &runReason,
+			Comparisons: []benchdb.CIReportComparison{{
+				Status:   benchdb.CIReportComparisonStatusRegressed,
+				Name:     "bench`name \\| [click](https://evil.example)\n## Fake",
+				Tags:     map[string]any{"name": "ignored", "k`1": "v](https://evil.example) @team\n## Fake"},
+				Unit:     &unit,
+				Hardware: benchdb.Hardware{Name: "box`1 [click](https://evil.example)\n## Fake"},
+				Contender: benchdb.CIReportSide{
+					ResultID:        "result-1",
+					RunID:           "run-1",
+					ResultTimestamp: resultTime,
+				},
+				Links: benchdb.CIReportRowLinks{Result: "/results/result-1"},
+			}},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+	assert.NotContains(t, comment, "\n## Fake")
+	assert.Contains(t, comment, "``abc`123 ``", "the shortened commit ID")
+	assert.NotContains(t, comment, "[Approve](https://evil.example)")
+	assert.NotContains(t, comment, "@org/team")
+	assert.Contains(t, comment, "``box`1 [click](https://evil.example) ## Fake``")
+	assert.Contains(t, comment, "``bench`name \\| [click](https://evil.example) ## Fake``")
+	assert.Contains(t, comment, "``k`1=v](https://evil.example) @team ## Fake``")
+
+	details := githubCheckDetails(report)
+	assert.NotContains(t, details, "\n## Fake")
+	assert.NotContains(t, details, "[Approve](https://evil.example)")
+	assert.NotContains(t, details, "@org/team")
+
+	markdown := renderCIReportMarkdown(report)
+	assert.NotContains(t, markdown, "\n## Injected")
+	assert.NotContains(t, markdown, "\n## Forged")
+	assert.NotContains(t, markdown, "\n## Fake")
+	assert.NotContains(t, markdown, "\n| fake | row |")
+	assert.Contains(t, markdown, "### `run-1 ## Injected`")
+	assert.Contains(t, markdown, "Baseline run: ``base`run ## Forged``")
+	assert.Contains(t, markdown, "``bench`name \\``&#124;` [click](https://evil.example) ## Fake`")
+	assert.Contains(t, markdown, "`ms `&#124;`  [evil](https://evil.example)  `&#124;`  fake  `&#124;`  row  `&#124;")
+	for line := range strings.Lines(markdown) {
+		if strings.HasPrefix(line, "| regressed |") {
+			assert.Equal(t, 6, strings.Count(line, "|"), "table row must keep exactly 5 columns: %s", line)
+		}
+	}
 }
 
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {
@@ -2102,6 +2216,43 @@ func TestSeriesListCommandUsageErrorsExitTwo(t *testing.T) {
 	}
 }
 
+func TestTrendsCommandUsageErrorsExitTwo(t *testing.T) {
+	complete := []string{"trends", "--server", "http://h", "--repository", "r", "--hardware", "m", "--name", "suite-*"}
+	tests := map[string][]string{"positional arg": append(slices.Clone(complete), "unexpected")}
+	for i := 1; i < len(complete); i += 2 {
+		tests["missing "+complete[i]] = slices.Concat(complete[:i], complete[i+2:])
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 2, run(args, &stdout, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), "Usage:")
+		})
+	}
+}
+
+func TestTrendsCommandSendsItsFlagsAndPrintsTheAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/trends", r.URL.Path)
+		assert.Equal(t, url.Values{
+			"repository": {"https://github.com/org/repo"}, "hardware": {"bench-01"}, "name": {"suite-*"},
+			"since": {"2026-01-01T00:00:00Z"}, "until": {"2026-02-01T00:00:00Z"}, "commits": {"50"},
+		}, r.URL.Query())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"repository":"https://github.com/org/repo","hardware":"bench-01","older_commits":true,"commits":[],"series":[]}`))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"trends", "--server", srv.URL, "--repository", "https://github.com/org/repo", "--hardware", "bench-01",
+		"--name", "suite-*", "--since", "2026-01-01T00:00:00Z", "--until", "2026-02-01T00:00:00Z", "--commits", "50",
+	}, &stdout, &stderr)
+	require.Equal(t, 0, code, stderr.String())
+	assert.JSONEq(t, `{"repository":"https://github.com/org/repo","hardware":"bench-01","older_commits":true,"commits":[],"series":[]}`, stdout.String())
+}
+
 func TestHistoryExportCommandUsageErrorsExitTwo(t *testing.T) {
 	tests := []struct {
 		name string
@@ -2160,6 +2311,58 @@ func TestRenderHistoryCSVPreservesFractionalCommitTimestamps(t *testing.T) {
 	assert.Equal(t, "commit_time,result_id,commit_hash,svs,mean,unit,svs_type", csvLines[0])
 	assert.Equal(t, "2024-01-01T12:00:00.123456789Z,early-result,early-commit,1,1.25,s,min", csvLines[1])
 	assert.Equal(t, "2024-01-01T12:00:00.987654321Z,late-result,late-commit,2,1.25,s,min", csvLines[2])
+}
+
+func TestRenderHistoryCSVKeepsCloseValuesApart(t *testing.T) {
+	at := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	unit := "B"
+	sample := func(id string, value float64) benchdb.HistorySample {
+		return benchdb.HistorySample{BenchmarkResultID: id, CommitTimestamp: &at, SingleValueSummary: value, Mean: &value, Unit: &unit}
+	}
+	series := &benchdb.HistorySeries{Samples: []benchdb.HistorySample{sample("a", 1073741824), sample("b", 1073741825)}}
+
+	out, err := renderHistoryCSV("a", series)
+	require.NoError(t, err)
+
+	rows, err := csv.NewReader(strings.NewReader(strings.Join(nonCommentCSVLines(string(out)), "\n"))).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for i, want := range []float64{1073741824, 1073741825} {
+		for _, column := range []int{3, 4} { // svs and mean
+			got, err := strconv.ParseFloat(rows[i+1][column], 64)
+			require.NoError(t, err)
+			assert.Equal(t, want, got) //nolint:testifylint // exact round trip is the contract
+		}
+	}
+}
+
+func TestRenderHistoryCSVWritesNumbersWithoutExponents(t *testing.T) {
+	at := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	unit := "ns"
+	for _, tc := range []struct {
+		value float64
+		want  string
+	}{
+		{1000000, "1000000"},
+		{12345678, "12345678"},
+		{1073741825, "1073741825"},
+		{0.0000125, "0.0000125"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			series := &benchdb.HistorySeries{Samples: []benchdb.HistorySample{{
+				BenchmarkResultID: "a", CommitTimestamp: &at, SingleValueSummary: tc.value, Mean: &tc.value, Unit: &unit,
+			}}}
+
+			out, err := renderHistoryCSV("a", series)
+			require.NoError(t, err)
+
+			lines := nonCommentCSVLines(string(out))
+			require.Len(t, lines, 2)
+			columns := strings.Split(lines[1], ",")
+			assert.Equal(t, tc.want, columns[3], "svs")
+			assert.Equal(t, tc.want, columns[4], "mean")
+		})
+	}
 }
 
 // TestDecodeFixtureRequests pins local payload decoding: one JSON object remains
@@ -2366,6 +2569,38 @@ func TestSubmitArrayFileSubmitsEachResult(t *testing.T) {
 		require.NotNil(t, got.Index)
 		assert.Equal(t, idx, *got.Index)
 	}
+}
+
+func TestSubmitArrayFilePrintsReceiptsBeforeAnInvalidEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.json")
+	raw, err := os.ReadFile(filepath.Join("testdata", "result.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("["+string(raw)+","+string(raw)+`,{"stat":1}]`), 0o600))
+
+	var requestCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requestCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, err := fmt.Fprintf(w, `{"id":"result-%d","history_fingerprint":"fp-%d"}`, n, n)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(srv.Close)
+
+	var stdout bytes.Buffer
+	err = runSubmitConfig(t.Context(), submitConfig{fixtures: []string{path}, server: srv.URL, jobs: 1}, &stdout)
+
+	require.ErrorIs(t, err, submitPartialFailure{})
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.Len(t, lines, 3)
+	var got [3]submitResultLine
+	for idx, rawLine := range lines {
+		require.NoError(t, json.Unmarshal([]byte(rawLine), &got[idx]))
+	}
+	assert.Equal(t, "result-1", got[0].ID)
+	assert.Equal(t, "result-2", got[1].ID)
+	assert.False(t, got[2].OK)
+	assert.Contains(t, got[2].Error, path+"[2]")
 }
 
 func TestSubmitPreservesExplicitNullError(t *testing.T) {

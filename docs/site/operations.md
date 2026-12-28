@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Operations
+description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
+generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
+---
 # Operations
 
 This page is for operators who deploy and run a BenchDB server. It covers
@@ -20,7 +26,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_DB_URL` | required | Postgres connection URL. |
 | `BENCHDB_DATA_DIR` | required | Local working directory for staging, lookup builds, and bounded spill. Without `BENCHDB_ARCHIVE_URL` it also holds the archived results, so it must be persistent. The image uses `/var/lib/benchdb`. |
 | `BENCHDB_ARCHIVE_URL` | unset (`BENCHDB_DATA_DIR`) | Archive root: `file:///path`, `s3://bucket/prefix`, or `gs://bucket/prefix`. A new root must be empty. The database records the root it uses and refuses a different one at startup; see [persistent result storage](#persistent-result-storage). S3 and GCS archives are in development and not yet supported for production: live tests against real S3 and GCS buckets run daily, but cloud cost and latency measurements remain. |
-| `BENCHDB_ARCHIVE_S3_ENDPOINT` | unset (AWS) | Origin of an S3-compatible service, such as `https://storage.example:9000`. Only for `s3://` archives. Credentials come from the AWS credential chain: environment, shared files, web identity, container, or instance credentials. |
+| `BENCHDB_ARCHIVE_S3_ENDPOINT` | unset (AWS) | Origin of an S3-compatible service, such as `https://storage.example:9000`. Only for `s3://` archives. Credentials come from the AWS credential chain: environment, shared files, web identity, container, or instance credentials. In the container image, a shared file cannot use `credential_process`, because the AWS SDK runs it with a shell and the image has none. |
 | `BENCHDB_ARCHIVE_S3_REGION` | `us-east-1` | S3 region. Only for `s3://` archives. |
 | `BENCHDB_ARCHIVE_S3_URL_STYLE` | `vhost` | `vhost` or `path` addressing. Only for `s3://` archives. |
 | `BENCHDB_ARCHIVE_GCS_CREDENTIALS_FILE` | unset (application default credentials) | Google credentials JSON file for `gs://` archives. Unset uses application default credentials, including workload identity. One credential serves uploads and DuckDB reads. Metadata-server credentials (Compute Engine, GKE workload identity, Cloud Run) work while `BENCHDB_ANALYTICAL_READ_TIMEOUT` is below 4 minutes. BenchDB starts asking for a new access token 20 minutes before the current one expires. It rejects a token for a read or maintenance statement only when the token has less than the read deadline plus one minute left (3 minutes by default); the operation then fails unless renewal provides a longer-lived token. A maintenance statement that outlives its token fails its unit, and the next cycle retries it; see [GCS authentication](remote-archive-design.md#gcs-authentication). Restart to change the setting. |
@@ -34,17 +40,21 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_MAINTENANCE_INTERVAL` | `1h` | Time between archive maintenance cycles, at least `1h`. Use `6h` or `24h` for less frequent maintenance. |
 | `BENCHDB_ARCHIVE_RETENTION` | unset (paused) | How long unreferenced archive files stay recoverable, as a Go duration such as `864h`. Cover your oldest restorable database backup plus restore time. Unset or `0` keeps every file and logs a warning; see [retention](storage-roadmap.md#retention-and-reclamation). |
 | `BENCHDB_ADDR` | `:8080` | Listen address. |
+| `BENCHDB_RATE_LIMIT_RPS` | `20` | Sustained per-IP HTTP request rate. Set `0` to disable rate limiting. `GET`/`HEAD` on `/api/ping` and `/metrics` are exempt. |
+| `BENCHDB_RATE_LIMIT_BURST` | `100` (or `ceil(rps*5)`) | Maximum per-IP HTTP burst size. Must be a positive integer when set. |
+| `BENCHDB_TRUSTED_PROXIES` | unset | Comma-separated reverse-proxy IPs or CIDRs (for example `127.0.0.1` or `10.0.0.2/32`) whose `X-Forwarded-For` header is trusted to identify the client IP. List only proxy addresses, not client networks. When unset, `X-Forwarded-For` is ignored and BenchDB keys on the direct peer address. |
 | `BENCHDB_INTENDED_BASE_URL` | unset | Public browser URL, including any path prefix. BenchDB uses it for routing, redirects, report links, and cookies. Required for OIDC and for a [path prefix](#serve-behind-a-path-prefix). |
 | `BENCHDB_API_TOKEN` | unset | Static operator bearer token for break-glass writes. Use server-minted reporter tokens for normal automation. |
 | `BENCHDB_SESSION_SECRET` | unset | HMAC key for session and pending-login cookies. When set, it must be at least 32 characters, and a valid session cookie authenticates writes. |
 | `BENCHDB_OIDC_ISSUER_URL` | unset | OIDC issuer URL. Turns on browser login under `/api/auth`. |
 | `BENCHDB_OIDC_CLIENT_ID` | unset | OIDC client id. |
 | `BENCHDB_OIDC_CLIENT_SECRET` | unset | OIDC client secret. |
-| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. Turns on commit metadata fetch and asynchronous default-branch ancestry backfill. |
+| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. BenchDB moves to the next token when GitHub refuses one or its quota runs out. Turns on commit metadata fetch and asynchronous default-branch ancestry backfill. |
 | `BENCHDB_COMMIT_GITHUB_APP_ID` | unset | GitHub App ID. Set the three App settings instead of `GITHUB_API_TOKEN` to fetch commit metadata as a GitHub App. |
 | `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID` | unset | GitHub App installation ID, a positive integer. |
 | `BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE` | unset | Path to the GitHub App private-key PEM file, at most 64 KiB. |
-| `BENCHDB_GITHUB_TIMEOUT` | `5s` | Go duration budget for GitHub enrichment inside a request. |
+| `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES` | unset | Comma-separated private repositories, as `org/repo`, whose commit details BenchDB may fetch and show. Public repositories need no listing. |
+| `BENCHDB_GITHUB_TIMEOUT` | `5s` | Go duration budget for GitHub enrichment inside a request. Must be greater than zero. |
 | `BENCHDB_ARTIFACT_BUCKET` | unset | S3-compatible bucket for result attachments. [Attachment storage](submitting-results.md#attachment-storage) covers `BENCHDB_ARTIFACT_ENDPOINT`, `AWS_REGION`, and credentials. |
 | `BENCHDB_AUTH_DISABLED` | unset | Development only. `true` disables write auth. Do not use in shared deployments. |
 | `BENCHDB_INIT_SCHEMA` | unset | Development only. `true` applies the embedded migrations at startup. Do not point this at a production database. |
@@ -58,9 +68,17 @@ Startup also enforces these rules:
   `BENCHDB_SESSION_SECRET`.
 - GitHub commit metadata uses either `GITHUB_API_TOKEN` or all three
   `BENCHDB_COMMIT_GITHUB_APP_*` settings, never both. With neither, BenchDB
-  builds commit rows from the result payload without calling GitHub. Those rows
+  builds commit rows from the result payload without calling GitHub. A commit
+  counts as on the default branch unless its result sets `github.branch` or
+  `github.pr_number`. Those rows
   have no message or author, and the result timestamp stands in for the commit
   time.
+- Anyone who can open BenchDB can read the commit subjects, authors, and dates
+  it fetches. BenchDB therefore skips a private repository, even when the
+  credential can read it, until you list it in
+  `BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`. Results for a skipped
+  repository are stored, but their commits stay
+  [unknown](#repair-unknown-commits).
 - `BENCHDB_INTENDED_BASE_URL` must be an absolute HTTP(S) URL with a clean,
   unescaped path and no credentials, query, or fragment.
 
@@ -540,6 +558,8 @@ redirect browsers to the internal HTTP listener. With Caddy terminating HTTPS:
 ```caddyfile
 example.com {
     handle /tools/bench* {
+        @metrics path /tools/bench/metrics /tools/bench/metrics/*
+        respond @metrics 404
         reverse_proxy 127.0.0.1:8080
     }
 }
@@ -630,8 +650,16 @@ first seven characters at the bottom of the sidebar. The release workflow, the
 `make build-benchdb-container-image` target, and `scripts/go_deploy_runtime.sh`
 already pass it.
 
-The image has no shell or wget. Use the built-in health command in an
-exec-form health check:
+The image is based on [distroless](https://github.com/GoogleContainerTools/distroless)
+Debian and runs as UID and GID `65532`. It has no shell, package manager, or
+wget, so `docker exec` and `kubectl exec` can run only `benchdb` itself. To look
+at the archive files, mount the volume in another container.
+
+The account's home directory is `/home/nonroot`. Mount shared AWS config and
+credentials files in `/home/nonroot/.aws`, or point `AWS_CONFIG_FILE` and
+`AWS_SHARED_CREDENTIALS_FILE` at them.
+
+Use the built-in health command in an exec-form health check:
 
 ```yaml
 healthcheck:
@@ -810,8 +838,8 @@ defaults are `BENCHDB_DUCKDB_THREADS=2`, `BENCHDB_DUCKDB_MEMORY_MB=1024`, and
 `BENCHDB_DUCKDB_READERS=1`; set these deployment inputs to change the budgets.
 `BENCHDB_MAINTENANCE_INTERVAL`, `BENCHDB_ARCHIVE_RETENTION`,
 `BENCHDB_ANALYTICAL_READ_TIMEOUT`, `BENCHDB_ARCHIVE_URL`, the three
-`BENCHDB_ARCHIVE_S3_*` settings, and `BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES` are
-forwarded to the ConfigMap when supplied. Give an S3 archive's pod AWS
+`BENCHDB_ARCHIVE_S3_*` settings, `BENCHDB_ARCHIVE_CATALOG_CACHE_BYTES`, and
+`BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES` are forwarded to the ConfigMap when supplied. Give an S3 archive's pod AWS
 credentials through its service account, and a GCS archive's pod Google
 credentials through workload identity; the script mounts no credentials file. The memory setting
 bounds DuckDB buffers; leave additional pod memory for the server and other
@@ -932,7 +960,7 @@ The ServiceMonitor scrapes `/metrics` through the `benchdb-service-port`
 Service port every 30 seconds. BenchDB ships only that ServiceMonitor. Your
 cluster's Prometheus and Grafana stack is yours to run. The repository ships
 no service-metrics dashboard, so build panels from the metrics above. For
-benchmark statuses in Grafana, see [Grafana verdict table](grafana.md).
+benchmark statuses in Grafana, see [Grafana verdicts and benchmark history](grafana.md).
 
 ## Run verdicts and benchmark statuses
 
@@ -1020,7 +1048,8 @@ lookback.
 
 `benchdb admin repair-commits` fixes those rows in place. It needs
 `BENCHDB_DB_URL` and GitHub credentials, either `GITHUB_API_TOKEN` or the three
-`BENCHDB_COMMIT_GITHUB_APP_*` settings. It does not fall back to
+`BENCHDB_COMMIT_GITHUB_APP_*` settings. Private repositories also need
+`BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES`. It does not fall back to
 `DATABASE_URL`. Start with a dry run, which calls GitHub and reports what it
 would change without writing to the database:
 
@@ -1064,7 +1093,7 @@ benchdb admin repair-commits \
 | `--cursor` | none | Resume from a previous run's `next_cursor`. |
 | `--limit` | `100` | Maximum rows to inspect. |
 | `--dry-run` | off | Report repairs without updating rows. |
-| `--backfill` | off | Queue ancestry backfill for earlier commits when repairing default-branch commits. |
+| `--backfill` | off | Queue ancestry backfill for the default-branch commits that a repaired commit builds on. |
 | `--backfill-timeout` | `2m` | How long to wait for queued backfill to drain before returning. |
 | `--github-timeout` | `20s` | GitHub enrichment timeout. |
 | `--format` | `text` | `text` or `json`. |

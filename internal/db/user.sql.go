@@ -7,7 +7,125 @@ package db
 
 import (
 	"context"
+	"time"
 )
+
+const claimUnboundUserForOIDC = `-- name: ClaimUnboundUserForOIDC :one
+UPDATE "user"
+SET oidc_issuer = $2, oidc_subject = $3, name = $4
+WHERE email = $1
+  AND oidc_issuer IS NULL
+  AND oidc_subject IS NULL
+  AND disabled_at IS NULL
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+`
+
+type ClaimUnboundUserForOIDCParams struct {
+	Email       string
+	OidcIssuer  *string
+	OidcSubject *string
+	Name        string
+}
+
+type ClaimUnboundUserForOIDCRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) ClaimUnboundUserForOIDC(ctx context.Context, arg ClaimUnboundUserForOIDCParams) (ClaimUnboundUserForOIDCRow, error) {
+	row := q.db.QueryRow(ctx, claimUnboundUserForOIDC,
+		arg.Email,
+		arg.OidcIssuer,
+		arg.OidcSubject,
+		arg.Name,
+	)
+	var i ClaimUnboundUserForOIDCRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const disableUser = `-- name: DisableUser :one
+UPDATE "user"
+SET disabled_at = COALESCE(disabled_at, $1::timestamp),
+    session_version = session_version + 1
+WHERE id = $2
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+`
+
+type DisableUserParams struct {
+	Now time.Time
+	ID  string
+}
+
+type DisableUserRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) DisableUser(ctx context.Context, arg DisableUserParams) (DisableUserRow, error) {
+	row := q.db.QueryRow(ctx, disableUser, arg.Now, arg.ID)
+	var i DisableUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const enableUser = `-- name: EnableUser :one
+UPDATE "user"
+SET disabled_at = NULL
+WHERE id = $1
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+`
+
+type EnableUserRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) EnableUser(ctx context.Context, id string) (EnableUserRow, error) {
+	row := q.db.QueryRow(ctx, enableUser, id)
+	var i EnableUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
 
 const getUserByEmail = `-- name: GetUserByEmail :one
 SELECT id FROM "user" WHERE email = $1
@@ -21,19 +139,148 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (string, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name FROM "user" WHERE id = $1
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+FROM "user"
+WHERE id = $1
 `
 
 type GetUserByIDRow struct {
-	ID    string
-	Email string
-	Name  string
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
 }
 
 func (q *Queries) GetUserByID(ctx context.Context, id string) (GetUserByIDRow, error) {
 	row := q.db.QueryRow(ctx, getUserByID, id)
 	var i GetUserByIDRow
-	err := row.Scan(&i.ID, &i.Email, &i.Name)
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const getUserByOIDCIdentity = `-- name: GetUserByOIDCIdentity :one
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+FROM "user"
+WHERE oidc_issuer = $1 AND oidc_subject = $2
+`
+
+type GetUserByOIDCIdentityParams struct {
+	OidcIssuer  *string
+	OidcSubject *string
+}
+
+type GetUserByOIDCIdentityRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCIdentityParams) (GetUserByOIDCIdentityRow, error) {
+	row := q.db.QueryRow(ctx, getUserByOIDCIdentity, arg.OidcIssuer, arg.OidcSubject)
+	var i GetUserByOIDCIdentityRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const getUserRowByEmail = `-- name: GetUserRowByEmail :one
+SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+FROM "user"
+WHERE email = $1
+`
+
+type GetUserRowByEmailRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) GetUserRowByEmail(ctx context.Context, email string) (GetUserRowByEmailRow, error) {
+	row := q.db.QueryRow(ctx, getUserRowByEmail, email)
+	var i GetUserRowByEmailRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const insertOIDCUser = `-- name: InsertOIDCUser :one
+INSERT INTO "user" (id, email, name, password, oidc_issuer, oidc_subject)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT DO NOTHING
+RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
+`
+
+type InsertOIDCUserParams struct {
+	ID          string
+	Email       string
+	Name        string
+	Password    string
+	OidcIssuer  *string
+	OidcSubject *string
+}
+
+type InsertOIDCUserRow struct {
+	ID             string
+	Email          string
+	Name           string
+	DisabledAt     *time.Time
+	SessionVersion int64
+	OidcIssuer     *string
+	OidcSubject    *string
+}
+
+func (q *Queries) InsertOIDCUser(ctx context.Context, arg InsertOIDCUserParams) (InsertOIDCUserRow, error) {
+	row := q.db.QueryRow(ctx, insertOIDCUser,
+		arg.ID,
+		arg.Email,
+		arg.Name,
+		arg.Password,
+		arg.OidcIssuer,
+		arg.OidcSubject,
+	)
+	var i InsertOIDCUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.DisabledAt,
+		&i.SessionVersion,
+		&i.OidcIssuer,
+		&i.OidcSubject,
+	)
 	return i, err
 }
 
@@ -61,4 +308,15 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (string,
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const revokeUserSessions = `-- name: RevokeUserSessions :exec
+UPDATE "user"
+SET session_version = session_version + 1
+WHERE id = $1
+`
+
+func (q *Queries) RevokeUserSessions(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, revokeUserSessions, id)
+	return err
 }

@@ -589,6 +589,23 @@ func TestSubmitValidationErrors(t *testing.T) {
 		{"unknown unit", func(r *service.SubmitRequest) {
 			r.Stats = &service.StatsInput{Data: samples(1, 2, 3), Unit: "furlongs"}
 		}},
+		{"values that overflow when averaged", func(r *service.SubmitRequest) {
+			r.Stats = &service.StatsInput{Data: samples(1e308, 1e308), Unit: "s"}
+		}},
+		{"values that overflow when squared", func(r *service.SubmitRequest) {
+			r.Stats = &service.StatsInput{Data: samples(1, 1e200, -1e200), Unit: "s"}
+		}},
+		{"timestamp before 1970", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Date(1969, 12, 31, 23, 59, 59, 0, time.UTC)
+		}},
+		{"timestamp days ahead of the server", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Now().Add(48 * time.Hour)
+		}},
+		{"timestamp past year 9999", func(r *service.SubmitRequest) {
+			r.Timestamp = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+		}},
+		{"blank commit", func(r *service.SubmitRequest) { r.GitHub.Commit = " " }},
+		{"commit with a trailing newline", func(r *service.SubmitRequest) { r.GitHub.Commit = "abc123\n" }},
 		{"object tag value", func(r *service.SubmitRequest) {
 			r.Tags = map[string]any{"name": "b", "nested": map[string]any{"a": 1}}
 		}},
@@ -602,6 +619,104 @@ func TestSubmitValidationErrors(t *testing.T) {
 			require.ErrorAs(t, err, &ve)
 		})
 	}
+}
+
+// TestShortenedCommitJoinsDefaultBranchHistory pins that git rev-parse --short
+// works like the full SHA, for submissions and for reports.
+func TestShortenedCommitJoinsDefaultBranchHistory(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo/commits/"+sha[:9], githubtest.Fixture(t, "github_child.json"))
+	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+sha, []byte(`{"merge_base_commit":{"sha":"`+sha+`"}}`))
+	ing := service.NewIngester(store, commit.NewGitHubProvider(commit.NewGitHubClient("", srv.URL), 5*time.Second, nil))
+
+	submit := func(sha string) *service.Result {
+		req := machineReq(samples(1, 2, 3), "s")
+		req.GitHub.Commit = sha
+		res, err := ing.Submit(ctx, req)
+		require.NoError(t, err)
+		return res
+	}
+	first := submit(sha[:9])
+	calls := len(srv.Requests())
+	submit(sha[:12])
+	submit(strings.ToUpper(sha))
+	submit(sha)
+	assert.Len(t, srv.Requests(), calls, "a known commit needs no GitHub call")
+
+	history, err := store.SelectHistoryForFingerprint(ctx, first.HistoryFingerprint)
+	require.NoError(t, err)
+	assert.Len(t, history, 4)
+
+	for _, asked := range []string{sha[:9], strings.ToUpper(sha)} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{Repository: testRepo, CommitSHA: asked})
+		require.NoError(t, err)
+		assert.Equal(t, []string{first.RunID}, report.SelectedRunIDs)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha, *report.CommitSHA)
+	}
+}
+
+// TestRunStaysTogetherWhenFullCommitBecomesKnown covers a commit that was stored
+// under its shortened SHA because GitHub was not asked or did not answer.
+func TestRunStaysTogetherWhenFullCommitBecomesKnown(t *testing.T) {
+	ing, store, _, ctx := newIngester(t)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	first := ciSubmit(t, ing, ctx, "run", sha[:9], 10)
+	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
+	require.NoError(t, err)
+	second := ciSubmit(t, ing, ctx, "run", sha[:9], 11)
+
+	ids := make([]*string, 0, 2)
+	for _, id := range []string{first.ID, second.ID} {
+		row, err := store.GetBenchmarkResultByID(ctx, id)
+		require.NoError(t, err)
+		ids = append(ids, row.CommitID)
+	}
+	require.NotNil(t, ids[0])
+	assert.Equal(t, ids[0], ids[1])
+
+	for _, query := range []service.CIReportQuery{
+		{Repository: testRepo, CommitSHA: sha[:9]},
+		{RunIDs: []string{"run"}},
+	} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, query)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"run"}, report.SelectedRunIDs)
+		assert.Equal(t, 2, report.Summary.ContenderResults)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha[:9], *report.CommitSHA)
+	}
+}
+
+// slowProvider learns nothing about a commit, and runs during while it tries.
+type slowProvider struct{ during func() }
+
+func (p slowProvider) Resolve(_ context.Context, req commit.Request) (*commit.Info, error) {
+	p.during()
+	return &commit.Info{Sha: req.Commit, Repository: commit.NormalizeRepoURL(req.Repository)}, nil
+}
+
+func TestShortenedCommitJoinsFullOneStoredDuringTheLookup(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	var full string
+	ing := service.NewIngester(store, slowProvider{during: func() {
+		var err error
+		full, err = store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
+		require.NoError(t, err)
+	}})
+
+	res := ciSubmit(t, ing, ctx, "run", sha[:9], 10)
+
+	row, err := store.GetBenchmarkResultByID(ctx, res.ID)
+	require.NoError(t, err)
+	require.NotNil(t, row.CommitID)
+	assert.Equal(t, full, *row.CommitID)
 }
 
 // TestSubmitWithGitHubProviderEndToEnd drives the full Leaf 2 path: enrichment
@@ -691,4 +806,37 @@ func TestSubmitWithGitHubProviderEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, srv.Requests(), beforeUnknown, "resubmitting an unknown sha must not retry enrichment")
 	assert.Equal(t, int64(1), provider.UnknownCommitCount(), "short-circuit must not re-count the unknown commit")
+}
+
+func TestSubmitRejectsBlankIdentity(t *testing.T) {
+	ing, _, _, ctx := newIngester(t)
+	for want, blank := range map[string]func(*service.SubmitRequest){
+		"run_id must not be blank":            func(r *service.SubmitRequest) { r.RunID = " " },
+		"github.repository must not be blank": func(r *service.SubmitRequest) { r.GitHub.Repository = "/" },
+	} {
+		req := machineReq(samples(1, 2, 3), "s")
+		blank(&req)
+		_, err := ing.Submit(ctx, req)
+		var ve *service.ValidationError
+		require.ErrorAs(t, err, &ve)
+		assert.Equal(t, want, ve.Message)
+	}
+}
+
+func TestDistributionChangeMustBeBoolean(t *testing.T) {
+	ing, _, _, ctx := newIngester(t)
+	res, err := ing.Submit(ctx, machineReq(samples(1, 2, 3), "s"))
+	require.NoError(t, err)
+
+	text := map[string]any{"begins_distribution_change": "true"}
+	req := machineReq(samples(1, 2, 3), "s")
+	req.ChangeAnnotations = text
+	var ve *service.ValidationError
+	_, err = ing.Submit(ctx, req)
+	require.ErrorAs(t, err, &ve)
+	require.ErrorAs(t, ing.UpdateChangeAnnotations(ctx, res.ID, text), &ve)
+
+	for _, value := range []any{true, false, nil} {
+		require.NoError(t, ing.UpdateChangeAnnotations(ctx, res.ID, map[string]any{"begins_distribution_change": value}))
+	}
 }

@@ -17,6 +17,10 @@
 //	                          (Go duration covering the database backup window).
 //	                          Unset or 0 pauses archive file deletion.
 //	BENCHDB_ADDR          Listen address. Default ":8080".
+//	BENCHDB_RATE_LIMIT_RPS Sustained per-IP HTTP request rate. Default 20; 0 disables.
+//	BENCHDB_RATE_LIMIT_BURST Per-IP HTTP burst size. Default 100 (or ceil(rps*5)).
+//	BENCHDB_TRUSTED_PROXIES Comma-separated proxy IPs or CIDRs whose X-Forwarded-For
+//	                       header is trusted for per-IP rate limiting. Default empty.
 //	BENCHDB_INIT_SCHEMA   "true" applies embedded numbered migrations (dev).
 //	BENCHDB_SEED          "true" seeds deterministic demo data (idempotent).
 //	BENCHDB_SEED_DEV_TOKEN When set, get-or-creates a dev user and a user-attributed
@@ -33,6 +37,8 @@
 //	BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE Path to the App private-key PEM file.
 //	                          Configure either the static token pool or all three App
 //	                          settings. With neither, commits are synthesized locally.
+//	BENCHDB_COMMIT_GITHUB_PRIVATE_REPOSITORIES Comma-separated "org/repo" list of
+//	                          private repositories whose commit details may be shown.
 //	BENCHDB_GITHUB_TIMEOUT   In-request GitHub enrichment budget (Go duration). Default 5s.
 //	BENCHDB_OIDC_ISSUER_URL  OIDC issuer URL. When any OIDC var is set, all three
 //	                          plus BENCHDB_INTENDED_BASE_URL and
@@ -52,12 +58,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -186,6 +195,9 @@ func Run(ctx context.Context) error {
 			log.Printf("seed: skipped (database already has results)")
 		} else {
 			log.Printf("seed: inserted %d results; history fingerprint %s", summary.Inserted, summary.Fingerprint)
+			if err := seed.Dashboard(ctx, store); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -211,8 +223,9 @@ func Run(ctx context.Context) error {
 	var connections sync.WaitGroup
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           server.New(store, authn, provider, authHandler, artifacts, cfg.baseURL),
+		Handler:           server.NewWithRateLimit(store, authn, provider, authHandler, artifacts, cfg.rateLimit, cfg.baseURL),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ConnState: func(_ net.Conn, state http.ConnState) {
 			switch state {
@@ -274,6 +287,7 @@ type config struct {
 	baseURL          string
 	sessionSecret    string
 	secureCookies    bool
+	rateLimit        server.RateLimitConfig
 }
 
 func loadConfig() (config, error) {
@@ -294,6 +308,9 @@ func loadConfig() (config, error) {
 		d, err := time.ParseDuration(v)
 		if err != nil {
 			return config{}, fmt.Errorf("parse BENCHDB_GITHUB_TIMEOUT %q: %w", v, err)
+		}
+		if d <= 0 {
+			return config{}, fmt.Errorf("BENCHDB_GITHUB_TIMEOUT %q must be greater than zero", v)
 		}
 		githubTimeout = d
 	}
@@ -335,6 +352,10 @@ func loadConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	rateLimit, err := loadRateLimitConfig()
+	if err != nil {
+		return config{}, err
+	}
 
 	return config{
 		addr:             addr,
@@ -352,7 +373,63 @@ func loadConfig() (config, error) {
 		baseURL:          baseURL,
 		sessionSecret:    sessionSecret,
 		secureCookies:    secureFromBaseURL(baseURL),
+		rateLimit:        rateLimit,
 	}, nil
+}
+
+func loadRateLimitConfig() (server.RateLimitConfig, error) {
+	cfg := server.RateLimitConfig{
+		RequestsPerSecond: server.DefaultRateLimitRPS,
+		Burst:             server.DefaultRateLimitBurst,
+	}
+	if raw := strings.TrimSpace(os.Getenv("BENCHDB_RATE_LIMIT_RPS")); raw != "" {
+		rps, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(rps) || math.IsInf(rps, 0) || rps < 0 {
+			return server.RateLimitConfig{}, fmt.Errorf("BENCHDB_RATE_LIMIT_RPS must be a non-negative finite number (got %q)", raw)
+		}
+		cfg.RequestsPerSecond = rps
+		cfg.Burst = 0 // Derive from custom RPS unless BENCHDB_RATE_LIMIT_BURST is set.
+	}
+	if raw := strings.TrimSpace(os.Getenv("BENCHDB_RATE_LIMIT_BURST")); raw != "" {
+		burst, err := strconv.Atoi(raw)
+		if err != nil || burst <= 0 {
+			return server.RateLimitConfig{}, fmt.Errorf("BENCHDB_RATE_LIMIT_BURST must be a positive integer (got %q)", raw)
+		}
+		cfg.Burst = burst
+	}
+	if raw := strings.TrimSpace(os.Getenv("BENCHDB_TRUSTED_PROXIES")); raw != "" {
+		proxies, err := parseTrustedProxies(raw)
+		if err != nil {
+			return server.RateLimitConfig{}, err
+		}
+		cfg.TrustedProxies = proxies
+	}
+	return cfg, nil
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for part := range strings.SplitSeq(raw, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			return nil, fmt.Errorf("BENCHDB_TRUSTED_PROXIES contains an empty entry in %q", raw)
+		}
+		if strings.Contains(entry, "/") {
+			prefix, err := netip.ParsePrefix(entry)
+			if err != nil {
+				return nil, fmt.Errorf("BENCHDB_TRUSTED_PROXIES invalid CIDR %q: %w", entry, err)
+			}
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			return nil, fmt.Errorf("BENCHDB_TRUSTED_PROXIES invalid IP %q: %w", entry, err)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 // validateOIDCConfig enforces all-or-nothing OIDC configuration: if any OIDC

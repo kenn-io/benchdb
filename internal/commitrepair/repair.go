@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"go.kenn.io/benchdb/internal/commit"
@@ -218,13 +219,17 @@ func recordFailure(summary *Summary, candidate storage.UnknownCommitCandidate, e
 
 func isGitHubAuthOrQuotaFailure(err error) bool {
 	var statusError interface{ StatusCode() int }
-	if errors.As(err, &statusError) && (statusError.StatusCode() == 401 || statusError.StatusCode() == 403) {
-		return true
+	if errors.As(err, &statusError) {
+		switch statusError.StatusCode() {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+			return true
+		}
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unexpected github response 401") ||
 		strings.Contains(msg, "unexpected github response 403") ||
 		strings.Contains(msg, "github 403") ||
+		strings.Contains(msg, "github 429") ||
 		strings.Contains(msg, "bad credentials") ||
 		strings.Contains(msg, "quota exhausted")
 }

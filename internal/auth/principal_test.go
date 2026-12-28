@@ -21,7 +21,7 @@ func TestResolvePrincipalStaticTokenHasNoUser(t *testing.T) {
 func TestResolvePrincipalSession(t *testing.T) {
 	sessions := auth.NewSessionSigner("sek")
 	a := auth.New("", false, nil, sessions)
-	val := sessions.Sign("user-9", time.Now().UTC().Add(time.Hour))
+	val := sessions.Sign("user-9", 0, time.Now().UTC().Add(time.Hour))
 
 	p, err := a.ResolvePrincipal(t.Context(), "", val)
 	require.NoError(t, err)

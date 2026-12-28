@@ -2,9 +2,11 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -258,7 +260,7 @@ func TestHistorySelectsChangeAnnotations(t *testing.T) {
 	})
 	mustID(t, id, err)
 
-	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, []byte(`{"begins_distribution_change":true}`))
+	err = store.UpdateBenchmarkResultChangeAnnotations(ctx, id, func([]byte) ([]byte, error) { return []byte(`{"begins_distribution_change":true}`), nil })
 	require.NoError(t, err)
 
 	rows, err := store.SelectHistoryForFingerprint(ctx, fp)
@@ -446,6 +448,31 @@ func TestResultLookupNotFound(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrNotFound)
 }
 
+func TestFullCommitSHA(t *testing.T) {
+	store, _, ctx := newTestStore(t)
+	const repo, other = "https://github.com/org/repo", "https://github.com/org/other"
+	first, second := "abcdef1"+strings.Repeat("0", 33), "abcdef1"+strings.Repeat("f", 33)
+	for _, c := range []storage.InsertCommitParams{
+		{Sha: first, Repository: repo}, {Sha: second, Repository: repo},
+		{Sha: "abcdef10", Repository: repo}, // shortened itself, so never the answer
+		{Sha: second, Repository: other},
+	} {
+		_, err := store.GetOrCreateCommit(ctx, c)
+		require.NoError(t, err)
+	}
+
+	got, err := store.FullCommitSHA(ctx, "abcdef10", repo)
+	require.NoError(t, err)
+	assert.Equal(t, first, got)
+	got, err = store.FullCommitSHA(ctx, "abcdef1", other)
+	require.NoError(t, err)
+	assert.Equal(t, second, got)
+	for _, prefix := range []string{"abcdef1", "abcdef2"} {
+		_, err = store.FullCommitSHA(ctx, prefix, repo)
+		require.ErrorIs(t, err, storage.ErrNotFound, prefix)
+	}
+}
+
 // TestGetCommitID maps a missing (sha, repository) to ErrNotFound and returns
 // the get-or-create id when the row exists. The ingester uses this to
 // short-circuit GitHub enrichment for known commits.
@@ -611,6 +638,37 @@ func TestUpdateUnknownCommit(t *testing.T) {
 	assert.True(t, got.Timestamp.Equal(ts))
 	require.NotNil(t, got.ForkPointSha)
 	assert.Equal(t, forkPointSha, *got.ForkPointSha)
+}
+
+// TestCreateAPITokenWaitsForDisableInProgress pins that a token cannot slip in
+// while its account is being disabled, where the disable would not revoke it.
+func TestCreateAPITokenWaitsForDisableInProgress(t *testing.T) {
+	store, pool, ctx := newTestStore(t)
+	userID, err := store.GetOrCreateUserByEmail(ctx, "former@example.com", "Former", "!")
+	require.NoError(t, err)
+	params := storage.InsertAPITokenParams{
+		UserID: userID, Name: "ci", TokenHash: "deadbeef", TokenPrefix: "cb_dead1", CreatedAt: time.Now().UTC(),
+	}
+
+	disabling, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = disabling.Rollback(ctx) }()
+	_, _, err = db.NewStore(disabling).DisableUserByEmail(ctx, "former@example.com", time.Now().UTC())
+	require.NoError(t, err)
+
+	creating, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = creating.Rollback(ctx) }()
+	_, err = creating.Exec(ctx, "SET LOCAL lock_timeout = '1ms'")
+	require.NoError(t, err)
+	_, err = db.NewStore(creating).CreateAPIToken(ctx, params)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "55P03", pgErr.Code, "creation waits for the account lock")
+
+	require.NoError(t, disabling.Commit(ctx))
+	_, err = store.CreateAPIToken(ctx, params)
+	assert.ErrorIs(t, err, storage.ErrLoginEnded)
 }
 
 // TestAPITokenRoundTrip mints a token row and reads it back by hash, asserting

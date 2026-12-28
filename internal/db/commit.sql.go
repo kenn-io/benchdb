@@ -10,6 +10,71 @@ import (
 	"time"
 )
 
+const countCommitsBetween = `-- name: CountCommitsBetween :many
+WITH RECURSIVE pair AS (
+  SELECT earlier.sha AS earlier, later.sha AS later
+  FROM unnest($1::text[]) WITH ORDINALITY AS earlier(sha, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS later(sha, ord) USING (ord)
+), chain AS (
+  SELECT pair.earlier, pair.later, pair.later AS sha, 0::integer AS depth
+  FROM pair
+
+  UNION ALL
+
+  SELECT chain.earlier, chain.later, c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.sha = chain.sha AND c.repository || '' = $3::text
+  WHERE chain.sha <> chain.earlier AND c.parent <> '' AND chain.depth < $4::integer
+)
+SELECT chain.earlier::text AS earlier, chain.later::text AS later, chain.depth::integer AS commits
+FROM chain
+WHERE chain.sha = chain.earlier
+`
+
+type CountCommitsBetweenParams struct {
+	Earlier    []string
+	Later      []string
+	Repository string
+	DepthLimit int32
+}
+
+type CountCommitsBetweenRow struct {
+	Earlier string
+	Later   string
+	Commits int32
+}
+
+// Follows the parents of each later commit to its earlier one and counts the
+// steps: the commits after the earlier one, up to and including the later one.
+// A pair has no row if a commit on the way is not stored, if the earlier one is
+// not an ancestor, or if more than depth_limit commits lie between them.
+// The empty text leaves only the index on sha. Right after a large import, the
+// planner would else scan the whole repository for each commit.
+func (q *Queries) CountCommitsBetween(ctx context.Context, arg CountCommitsBetweenParams) ([]CountCommitsBetweenRow, error) {
+	rows, err := q.db.Query(ctx, countCommitsBetween,
+		arg.Earlier,
+		arg.Later,
+		arg.Repository,
+		arg.DepthLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountCommitsBetweenRow{}
+	for rows.Next() {
+		var i CountCommitsBetweenRow
+		if err := rows.Scan(&i.Earlier, &i.Later, &i.Commits); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getCommitByShaRepo = `-- name: GetCommitByShaRepo :one
 SELECT id FROM commit WHERE sha = $1 AND repository = $2
 `
@@ -26,28 +91,39 @@ func (q *Queries) GetCommitByShaRepo(ctx context.Context, arg GetCommitByShaRepo
 	return id, err
 }
 
-const getLatestCommitTimestampOnBranch = `-- name: GetLatestCommitTimestampOnBranch :one
-SELECT timestamp FROM commit
-WHERE repository = $1 AND branch = $2
-  AND timestamp IS NOT NULL AND timestamp < $3
-ORDER BY timestamp DESC
+const getFirstMissingAncestor = `-- name: GetFirstMissingAncestor :one
+WITH RECURSIVE chain AS (
+  SELECT $2::text AS sha, 1::integer AS depth
+
+  UNION ALL
+
+  SELECT c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.repository = $1::text AND c.sha = chain.sha
+  WHERE c.parent <> '' AND chain.depth < $3::integer
+)
+SELECT chain.sha FROM chain
+WHERE NOT EXISTS (
+  SELECT 1 FROM commit c
+  WHERE c.repository = $1::text AND c.sha = chain.sha
+)
 LIMIT 1
 `
 
-type GetLatestCommitTimestampOnBranchParams struct {
+type GetFirstMissingAncestorParams struct {
 	Repository string
-	Branch     *string
-	Timestamp  *time.Time
+	Sha        string
+	DepthLimit int32
 }
 
-// The ancestry backfill's "last tracked commit" lookup: the newest
-// default-branch commit strictly before the submitted commit's timestamp
-// (legacy backfill_default_branch_commits, commit.py:488-497).
-func (q *Queries) GetLatestCommitTimestampOnBranch(ctx context.Context, arg GetLatestCommitTimestampOnBranchParams) (*time.Time, error) {
-	row := q.db.QueryRow(ctx, getLatestCommitTimestampOnBranch, arg.Repository, arg.Branch, arg.Timestamp)
-	var timestamp *time.Time
-	err := row.Scan(&timestamp)
-	return timestamp, err
+// Follows parents from a commit and returns the first one that is not stored,
+// which may be the commit itself. No row means that the chain reaches a commit
+// without a parent, or that depth_limit commits in a row are stored.
+func (q *Queries) GetFirstMissingAncestor(ctx context.Context, arg GetFirstMissingAncestorParams) (string, error) {
+	row := q.db.QueryRow(ctx, getFirstMissingAncestor, arg.Repository, arg.Sha, arg.DepthLimit)
+	var sha string
+	err := row.Scan(&sha)
+	return sha, err
 }
 
 const insertCommit = `-- name: InsertCommit :one
@@ -93,20 +169,61 @@ func (q *Queries) InsertCommit(ctx context.Context, arg InsertCommitParams) (str
 	return id, err
 }
 
+const selectFullCommitSHAs = `-- name: SelectFullCommitSHAs :many
+SELECT sha FROM commit
+WHERE sha >= $1::text AND sha < $1::text || 'g'
+  AND starts_with(sha, $1::text)
+  AND length(sha) >= 40
+  AND repository = $2
+LIMIT 2
+`
+
+type SelectFullCommitSHAsParams struct {
+	Prefix     string
+	Repository string
+}
+
+// The range lets the unique index serve the lookup; "g" sorts after every
+// hexadecimal digit. Two rows are enough to tell that the prefix is ambiguous.
+func (q *Queries) SelectFullCommitSHAs(ctx context.Context, arg SelectFullCommitSHAsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, selectFullCommitSHAs, arg.Prefix, arg.Repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			return nil, err
+		}
+		items = append(items, sha)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectRepositories = `-- name: SelectRepositories :many
-SELECT r.repository
-FROM (
-  SELECT DISTINCT m.repository
-  FROM run_membership m
-  WHERE m.result_count > 0
-    AND m.repository <> ''
-) r
-LEFT JOIN (
-  SELECT c.repository, max(c."timestamp") AS last_activity
+WITH RECURSIVE listed AS (
+  (SELECT m.repository FROM run_membership m WHERE m.repository <> '' ORDER BY m.repository LIMIT 1)
+  UNION ALL
+  SELECT (SELECT m.repository FROM run_membership m WHERE m.repository > l.repository ORDER BY m.repository LIMIT 1)
+  FROM listed l
+  WHERE l.repository IS NOT NULL
+)
+SELECT l.repository::text AS repository
+FROM listed l
+LEFT JOIN LATERAL (
+  SELECT c."timestamp" AS last_activity
   FROM commit c
-  GROUP BY c.repository
-) c ON c.repository = r.repository
-ORDER BY c.last_activity DESC NULLS LAST, r.repository ASC
+  WHERE c.repository = l.repository AND c."timestamp" IS NOT NULL
+  ORDER BY c."timestamp" DESC
+  LIMIT 1
+) c ON true
+WHERE l.repository IS NOT NULL
+ORDER BY c.last_activity DESC NULLS LAST, l.repository ASC
 `
 
 // Repositories that still have benchmark results in hot storage, the backlog,
@@ -116,8 +233,8 @@ ORDER BY c.last_activity DESC NULLS LAST, r.repository ASC
 // repository name. Run membership does not record commits, so commits that
 // have no results still count toward the repository's activity. Repositories
 // without a timestamped commit, including those whose results carry no
-// commit, sort last by name. run_membership has no repository index, so this
-// reads that table once.
+// commit, sort last by name. There are few repositories and many runs, so
+// this steps from each repository to the next one in the index.
 func (q *Queries) SelectRepositories(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, selectRepositories)
 	if err != nil {

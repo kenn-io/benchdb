@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 func TestMapReadErrorWrappedStatementTimeoutIsActionable422(t *testing.T) {
@@ -21,6 +24,17 @@ func TestMapReadErrorWrappedStatementTimeoutIsActionable422(t *testing.T) {
 	require.ErrorAs(t, err, &statusErr)
 	assert.Equal(t, http.StatusUnprocessableEntity, statusErr.GetStatus())
 	assert.Contains(t, err.Error(), "read query timed out")
+}
+
+func TestAReadOverTheBudgetIsTheClientsToFix(t *testing.T) {
+	tooLarge := fmt.Errorf("select history: %w", storage.ErrReadTooLarge)
+
+	for _, err := range []error{mapReadError(tooLarge), mapCIReportError(tooLarge)} {
+		var statusErr huma.StatusError
+		require.ErrorAs(t, err, &statusErr)
+		assert.Equal(t, http.StatusUnprocessableEntity, statusErr.GetStatus())
+		assert.Contains(t, err.Error(), "too large to load")
+	}
 }
 
 func TestMapReadErrorUserCanceledQueryReturnsOriginalError(t *testing.T) {

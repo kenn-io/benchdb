@@ -119,8 +119,14 @@ func startPgBouncer(
 						FileMode:          0o644,
 					},
 				},
-				WaitingFor: wait.ForListeningPort(pgBouncerPort),
-				Started:    true,
+				// The image has no shell for the in-container port check, and
+				// Docker's proxy accepts connections before PgBouncer listens.
+				// PgBouncer logs "process up" once its sockets are open.
+				WaitingFor: wait.ForAll(
+					wait.ForLog("process up"),
+					wait.ForListeningPort(pgBouncerPort).SkipInternalCheck(),
+				),
+				Started: true,
 			})
 			if err != nil {
 				_ = testcontainers.TerminateContainer(started)

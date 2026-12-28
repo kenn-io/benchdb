@@ -6,18 +6,18 @@ provides browsing, comparison, and regression analysis.
 
 ## Contributions and remotes
 
-- BenchDB is public and welcomes contributions through pull requests from forks.
+- BenchDB is public. Only collaborators can open pull requests; anyone can open
+  issues. [CONTRIBUTING.md](CONTRIBUTING.md) states the policy.
 - `kenn-io/benchdb` is the upstream repository and the destination for BenchDB
   issues and pull requests. Target its `main` branch by default.
-- Contributors may push feature branches to their own BenchDB forks and open
-  pull requests against `kenn-io/benchdb`. Upstream write access is not required.
-  Maintainers with write access may also use branches in `kenn-io/benchdb`.
+- Collaborators push feature branches to `kenn-io/benchdb` and open pull requests
+  from them.
 - Inspect `git remote -v` before pushing. In a fork checkout, `origin` usually
   points to the contributor's fork and `upstream` to `kenn-io/benchdb`; confirm
   the URLs instead of assuming either name identifies the push destination.
 - Treat the original Conbench repository as read-only. Do not push changes or
   open issues, pull requests, or comments there.
-- Follow the [contributing guide](docs/site/contributing.md) for the fork
+- Follow the [contributing guide](docs/site/contributing.md) for the branch
   workflow and local checks.
 
 ## Repository rules
@@ -61,12 +61,22 @@ provides browsing, comparison, and regression analysis.
 - Keep pull request titles and descriptions in sync with the current diff.
   Rewrite the description when the change moves instead of appending to it.
 
+Follow [Kit's OKF profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md)
+for Markdown. Stage new pages, then run `make docs-frontmatter` before committing.
+A page without a complete header fails the check. For substantive edits, update
+`generated.by` and `generated.at`; an old edit time only causes a warning. Leave
+`NOTICE.md` and `CONTRIBUTING.md` without a header.
+
 ## CI runners
 
 Public CI profiles use Namespace's
 [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels),
 which disables workload access to Namespace features and APIs. GitHub fork
 approvals, token permissions, and secrets are separate controls.
+
+Jobs that publish releases run on GitHub-hosted runners. Jobs on one Namespace
+profile share a cache volume per repository, and fork pull requests use the
+public profiles.
 
 ## Go development
 

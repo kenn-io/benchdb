@@ -15,21 +15,27 @@ import (
 // while — but every page fetch must conclude.
 const backfillCallTimeout = 20 * time.Second
 
+// backfillCheckDepth is how many stored commits in a row count as complete
+// history. It bounds the check that each job makes on a long history. A result
+// for an older commit starts its own backfill.
+const backfillCheckDepth = 10_000
+
 // BackfillStore is the slice of the data layer the backfiller needs; *db.Store
 // satisfies it.
 type BackfillStore interface {
-	LatestCommitTimestampOnBranch(ctx context.Context, repository, branch string, before time.Time) (*time.Time, error)
+	FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error)
 	GetOrCreateCommit(ctx context.Context, p storage.InsertCommitParams) (string, error)
 }
 
 // Backfiller catches up default-branch ancestry asynchronously: one in-flight
-// job per repository, with later enqueues for the same repository queued as
-// independent ancestry windows. Failures are logged and never affect the
+// job per repository, with later enqueues for the same repository queued behind
+// it. Failures are logged and never affect the
 // originating submit. Shutdown drains in-flight and pending work, aborting via
 // context cancellation if the drain deadline passes.
 type Backfiller struct {
-	client *GitHubClient
-	store  BackfillStore
+	client   *GitHubClient
+	store    BackfillStore
+	pageSize int
 
 	//nolint:containedctx // The root context is the worker's lifecycle handle:
 	// async backfill goroutines outlive any single Enqueue caller, and Shutdown
@@ -51,12 +57,12 @@ type repoState struct {
 // NewBackfiller builds a worker over the GitHub client and the data layer.
 func NewBackfiller(client *GitHubClient, store BackfillStore) *Backfiller {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Backfiller{client: client, store: store, ctx: ctx, cancel: cancel, state: make(map[string]*repoState)}
+	return &Backfiller{client: client, store: store, pageSize: 100, ctx: ctx, cancel: cancel, state: make(map[string]*repoState)}
 }
 
 // Enqueue implements BackfillEnqueuer. It never blocks: if the repo already
 // has a job in flight, the job is queued behind it. Keeping every requested
-// window matters for out-of-order repaired default-branch commits; after
+// start matters for out-of-order repaired default-branch commits; after
 // Shutdown, jobs are dropped.
 func (b *Backfiller) Enqueue(job BackfillJob) {
 	b.mu.Lock()
@@ -127,66 +133,60 @@ func (b *Backfiller) runLoop(job BackfillJob) {
 	}
 }
 
-// runOne executes a single backfill: window lookup, paged fetch, trimmed
-// upsert. Every failure path logs and returns; nothing propagates.
+// runOne executes a single backfill. It finds the first commit missing from
+// the stored ancestry, then lists GitHub's history from there until the chain is
+// whole again. A gap that an earlier job left, for example when GitHub failed or
+// the server stopped, is therefore filled by the next job. Every failure path
+// logs and returns; nothing propagates.
 func (b *Backfiller) runOne(job BackfillJob) {
-	since, err := b.sinceBound(job)
+	missing, err := b.firstMissing(job, job.From)
 	if err != nil {
-		slog.Error("backfill: query last tracked commit", "repository", job.RepoURL, "error", err)
+		slog.Error("backfill: find missing ancestor", "repository", job.RepoURL, "error", err)
 		return
 	}
-
-	commits, err := b.fetchWindow(job, since)
-	if err != nil {
-		slog.Error("backfill: fetch commit window", "repository", job.RepoURL, "error", err)
+	if missing == "" {
 		return
 	}
-	// GitHub's since/until are inclusive and the list is newest-first; legacy
-	// drops the first and last element to make the window exclusive on both
-	// ends (commits[1:-1], commit.py:526).
-	if len(commits) <= 2 {
-		return
-	}
-	commits = commits[1 : len(commits)-1]
-
-	inserted := 0
-	for i := range commits {
-		if b.insertOne(job, commits[i]) {
-			inserted++
+	stored := 0
+	start := missing
+	for page := 1; missing != ""; page++ {
+		commits, err := b.client.commitsFrom(b.ctx, job.Spec, start, page, b.pageSize)
+		if err != nil {
+			slog.Error("backfill: list commits", "repository", job.RepoURL, "from", start, "page", page, "error", err)
+			return
+		}
+		for i := range commits {
+			if err := b.insertOne(job, commits[i]); err != nil {
+				slog.Error("backfill: store commit", "repository", job.RepoURL, "sha", commits[i].Sha, "error", err)
+				return
+			}
+			stored++
+		}
+		missing, err = b.firstMissing(job, missing)
+		if err != nil {
+			slog.Error("backfill: find missing ancestor", "repository", job.RepoURL, "error", err)
+			return
+		}
+		if missing != "" && len(commits) < b.pageSize {
+			slog.Error("backfill: github history ended before a stored commit", "repository", job.RepoURL, "missing", missing)
+			return
 		}
 	}
-	slog.Info("backfill: done", "repository", job.RepoURL, "window_commits", len(commits), "inserted", inserted)
+	slog.Info("backfill: done", "repository", job.RepoURL, "commits", stored)
 }
 
-// sinceBound returns the last tracked default-branch commit timestamp, or the
-// epoch when the branch is untracked (legacy: fetch since beginning of time).
-func (b *Backfiller) sinceBound(job BackfillJob) (time.Time, error) {
+func (b *Backfiller) firstMissing(job BackfillJob, sha string) (string, error) {
 	ctx, cancel := context.WithTimeout(b.ctx, backfillCallTimeout)
 	defer cancel()
-	ts, err := b.store.LatestCommitTimestampOnBranch(ctx, job.RepoURL, job.DefaultBranch, job.Until)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if ts == nil {
-		return time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), nil
-	}
-	return *ts, nil
-}
-
-// fetchWindow pages the commits-list API for the job's window. The per-call
-// timeout applies to each page fetch via the client; the paging loop itself
-// runs under the backfiller's root context so shutdown can abort it.
-func (b *Backfiller) fetchWindow(job BackfillJob, since time.Time) ([]commitJSON, error) {
-	return b.client.commitsOnBranch(b.ctx, job.Spec, job.DefaultBranch, since, job.Until)
+	return b.store.FirstMissingAncestor(ctx, job.RepoURL, sha, backfillCheckDepth)
 }
 
 // insertOne parses and upserts one backfilled commit: on the default branch by
 // definition (fork_point_sha = own sha), conflict-do-nothing via get-or-create.
-func (b *Backfiller) insertOne(job BackfillJob, cj commitJSON) bool {
+func (b *Backfiller) insertOne(job BackfillJob, cj commitJSON) error {
 	parsed, err := parseCommit(cj)
 	if err != nil {
-		slog.Warn("backfill: skip unparseable commit", "repository", job.RepoURL, "sha", cj.Sha, "error", err)
-		return false
+		return err
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, backfillCallTimeout)
 	defer cancel()
@@ -205,9 +205,5 @@ func (b *Backfiller) insertOne(job BackfillJob, cj commitJSON) bool {
 		Branch:       &branch,
 		ForkPointSha: &sha,
 	})
-	if err != nil {
-		slog.Warn("backfill: insert commit", "repository", job.RepoURL, "sha", cj.Sha, "error", err)
-		return false
-	}
-	return true
+	return err
 }

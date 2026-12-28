@@ -252,7 +252,7 @@ func TestRunClassifiesRealGitHubClientUnauthorizedFailure(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
-		candidate("id-1", "https://github.com/org/repo", "abc123"),
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
 	}}
 	client := commit.NewGitHubClient("abcde", server.URL)
 	provider := commit.NewGitHubProvider(client, time.Second, nil)
@@ -262,6 +262,23 @@ func TestRunClassifiesRealGitHubClientUnauthorizedFailure(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, summary.Failed)
+	assert.Equal(t, 1, summary.AuthOrQuotaFailures)
+}
+
+func TestRunCountsRateLimitAnsweredWith429(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("x-ratelimit-remaining", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
+	}}
+	provider := commit.NewGitHubProvider(commit.NewGitHubClient("abcde", server.URL), time.Second, nil)
+
+	summary, err := NewRepairer(store, provider, nil).Run(t.Context(), Options{Limit: 1})
+
+	require.NoError(t, err)
 	assert.Equal(t, 1, summary.AuthOrQuotaFailures)
 }
 
@@ -279,7 +296,7 @@ func TestRunClassifiesGitHubAppTokenExchangeUnauthorizedFailure(t *testing.T) {
 	})
 	require.NoError(t, err)
 	store := &fakeStore{candidates: []storage.UnknownCommitCandidate{
-		candidate("id-1", "https://github.com/org/repo", "abc123"),
+		candidate("id-1", "https://github.com/org/repo", "abc1234"),
 	}}
 	client := commit.NewGitHubClientWithTokenSource(source, server.URL)
 	provider := commit.NewGitHubProvider(client, time.Second, nil)
@@ -358,7 +375,7 @@ func TestRunDefaultBranchRepairWithoutBackfillIncrementsWouldBackfill(t *testing
 			"abc123": commitInfo("https://github.com/org/repo", "abc123", ts, "abc123"),
 		},
 		jobs: map[string]*commit.BackfillJob{
-			"abc123": backfillJob("https://github.com/org/repo", ts),
+			"abc123": backfillJob("https://github.com/org/repo", "parent"),
 		},
 	}
 	backfiller := &fakeBackfiller{}
@@ -378,7 +395,7 @@ func TestRunDefaultBranchRepairWithBackfillEnqueues(t *testing.T) {
 		candidates: []storage.UnknownCommitCandidate{candidate("id-1", "https://github.com/org/repo", "abc123")},
 		updateRows: []int64{1},
 	}
-	job := backfillJob("https://github.com/org/repo", ts)
+	job := backfillJob("https://github.com/org/repo", "parent")
 	enricher := &fakeEnricher{
 		infos: map[string]*commit.Info{
 			"abc123": commitInfo("https://github.com/org/repo", "abc123", ts, "abc123"),
@@ -517,12 +534,12 @@ func commitInfo(repo, sha string, ts time.Time, forkPoint string) *commit.Info {
 	}
 }
 
-func backfillJob(repo string, until time.Time) *commit.BackfillJob {
+func backfillJob(repo, from string) *commit.BackfillJob {
 	return &commit.BackfillJob{
 		RepoURL:       repo,
 		Spec:          "org/repo",
 		DefaultBranch: "org:main",
-		Until:         until,
+		From:          from,
 	}
 }
 

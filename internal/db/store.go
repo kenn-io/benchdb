@@ -127,7 +127,8 @@ func (s *Store) GetOrCreateUserByEmail(ctx context.Context, email, name, passwor
 	)
 }
 
-// GetUserByID returns the identity fields of a user, or storage.ErrNotFound.
+// GetUserByID returns the identity and lifecycle fields of a user, or
+// storage.ErrNotFound.
 func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error) {
 	row, err := s.q.GetUserByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -136,7 +137,163 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error
 	if err != nil {
 		return storage.User{}, err
 	}
-	return storage.User{ID: row.ID, Email: row.Email, Name: row.Name}, nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// GetUserByEmail returns the user with the given email, or storage.ErrNotFound.
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	row, err := s.q.GetUserRowByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.User{}, err
+	}
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// ResolveOIDCUser finds or creates the account bound to (issuer, subject).
+// An existing account bound to that identity is reused (or rejected with
+// storage.ErrUserDisabled if disabled). An unbound pre-migration account with
+// the same email is claimed once when still enabled. A different subject with
+// an email already owned by another account fails closed with
+// storage.ErrEmailConflict instead of taking over that account.
+func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error) {
+	if issuer == "" || subject == "" || email == "" {
+		return storage.User{}, errors.New("oidc issuer, subject, and email are required")
+	}
+	iss, sub := issuer, subject
+	if row, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	if row, err := s.q.ClaimUnboundUserForOIDC(ctx, ClaimUnboundUserForOIDCParams{
+		Email: email, OidcIssuer: &iss, OidcSubject: &sub, Name: name,
+	}); err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	id, err := genID()
+	if err != nil {
+		return storage.User{}, err
+	}
+	row, err := s.q.InsertOIDCUser(ctx, InsertOIDCUserParams{
+		ID: id, Email: email, Name: name, Password: password, OidcIssuer: &iss, OidcSubject: &sub,
+	})
+	if err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	// Conflict on either (oidc_issuer, oidc_subject) from a concurrent login or
+	// on email from a different/disabled account.
+	if existing, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(existing.ID, existing.Email, existing.Name, existing.DisabledAt, existing.SessionVersion, existing.OidcIssuer, existing.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+	return storage.User{}, storage.ErrEmailConflict
+}
+
+// RevokeUserSessions ends every session the user has, on all devices.
+func (s *Store) RevokeUserSessions(ctx context.Context, userID string) error {
+	return s.q.RevokeUserSessions(ctx, userID)
+}
+
+// DisableUserByEmail disables the user with the given email, ends their
+// sessions and CLI logins, and revokes all active API tokens in one
+// transaction.
+func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.Time) (storage.User, int64, error) {
+	nowUTC := now.UTC().Truncate(time.Microsecond)
+	var user storage.User
+	var revoked int64
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.DisableUser(ctx, DisableUserParams{ID: existing.ID, Now: nowUTC})
+		if err != nil {
+			return err
+		}
+		revoked, err = q.RevokeAllUserAPITokens(ctx, RevokeAllUserAPITokensParams{
+			UserID:    existing.ID,
+			RevokedAt: &nowUTC,
+		})
+		if err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		return nil
+	})
+	if err != nil {
+		return storage.User{}, 0, err
+	}
+	return user, revoked, nil
+}
+
+// EnableUserByEmail clears disabled_at for the user with the given email.
+// Previously revoked tokens and ended sessions stay that way, and a CLI login
+// that began before the account was enabled has to start again.
+func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	var user storage.User
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.EnableUser(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		return nil
+	})
+	return user, err
+}
+
+func userFromRow(id, email, name string, disabledAt *time.Time, sessionVersion int64, issuer, subject *string) storage.User {
+	return storage.User{
+		ID:             id,
+		Email:          email,
+		Name:           name,
+		DisabledAt:     utcTimePtr(disabledAt),
+		SessionVersion: sessionVersion,
+		OIDCIssuer:     issuer,
+		OIDCSubject:    subject,
+	}
+}
+
+func utcTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // DeleteExpiredCLILoginCodes removes expired one-time CLI login codes.
@@ -145,26 +302,27 @@ func (s *Store) DeleteExpiredCLILoginCodes(ctx context.Context, now time.Time) e
 }
 
 // InsertCLILoginCode stores the hash of a short-lived one-time CLI login code.
-func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash, userID string, createdAt, expiresAt time.Time) error {
+func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash string, login storage.Login, createdAt, expiresAt time.Time) error {
 	return s.q.InsertCLILoginCode(ctx, InsertCLILoginCodeParams{
-		CodeHash:  codeHash,
-		UserID:    userID,
-		CreatedAt: createdAt,
-		ExpiresAt: expiresAt,
+		CodeHash:       codeHash,
+		UserID:         login.UserID,
+		SessionVersion: login.SessionVersion,
+		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 	})
 }
 
 // RedeemCLILoginCode marks an unexpired CLI login code as used and returns its
-// user id. ok is false when the code is unknown, expired, or already redeemed.
-func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (string, bool, error) {
-	userID, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
+// login. ok is false when the code is unknown, expired, or already redeemed.
+func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (storage.Login, bool, error) {
+	row, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return storage.Login{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return storage.Login{}, false, err
 	}
-	return userID, true, nil
+	return storage.Login{UserID: row.UserID, SessionVersion: row.SessionVersion}, true, nil
 }
 
 func (s *Store) CreateAlertRule(ctx context.Context, p storage.InsertAlertRuleParams) (storage.AlertRule, error) {
@@ -778,6 +936,19 @@ func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string
 	return id, err
 }
 
+// FullCommitSHA returns the full SHA of the only stored commit that starts with
+// prefix, or storage.ErrNotFound when there is none or more than one.
+func (s *Store) FullCommitSHA(ctx context.Context, prefix, repository string) (string, error) {
+	found, err := s.q.SelectFullCommitSHAs(ctx, SelectFullCommitSHAsParams{Prefix: prefix, Repository: repository})
+	if err != nil {
+		return "", err
+	}
+	if len(found) != 1 {
+		return "", storage.ErrNotFound
+	}
+	return found[0], nil
+}
+
 // SelectUnknownCommitRepairCandidates returns commit rows that still need Git
 // metadata repair. Repository and cursor values are matched exactly as supplied.
 func (s *Store) SelectUnknownCommitRepairCandidates(
@@ -821,18 +992,17 @@ func (s *Store) UpdateUnknownCommit(ctx context.Context, p storage.UpdateUnknown
 	})
 }
 
-// LatestCommitTimestampOnBranch returns the newest commit timestamp on the
-// given branch of the repository strictly before `before`, or nil when the
-// branch has no tracked commits yet. The ancestry backfiller uses it as the
-// `since` bound.
-func (s *Store) LatestCommitTimestampOnBranch(ctx context.Context, repository, branch string, before time.Time) (*time.Time, error) {
-	ts, err := s.q.GetLatestCommitTimestampOnBranch(ctx, GetLatestCommitTimestampOnBranchParams{
-		Repository: repository, Branch: &branch, Timestamp: &before,
+// FirstMissingAncestor follows parents from sha and returns the first commit
+// that is not stored, sha itself included. It returns "" when the chain reaches
+// a commit without a parent or limit commits in a row are stored.
+func (s *Store) FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error) {
+	missing, err := s.q.GetFirstMissingAncestor(ctx, GetFirstMissingAncestorParams{
+		Repository: repository, Sha: sha, DepthLimit: limit,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
-	return ts, err
+	return missing, err
 }
 
 // InsertBenchmarkResult inserts a result with a freshly generated id and returns
@@ -958,6 +1128,58 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 		return nil, err
 	}
 	return historyAsOfRowsFromRows(rows), nil
+}
+
+// SelectTrendSeries lists the series of one repository on one machine.
+func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
+	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
+		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrendSeriesRow, len(rows))
+	for i, r := range rows {
+		out[i] = storage.TrendSeriesRow(r)
+	}
+	return out, nil
+}
+
+// SelectTrendRows returns the fingerprints' members at their newest commits.
+func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
+	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
+		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
+		Commits: int64(p.Commits), Series: int64(p.Series),
+	})
+	if err != nil {
+		return storage.TrendRows{}, err
+	}
+	out := storage.TrendRows{Rows: make([]storage.HistoryRow, len(rows))}
+	for i, r := range rows {
+		out.OlderCommits = r.OlderCommits
+		out.Rows[i] = storage.HistoryRow{
+			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+		}
+	}
+	return out, nil
+}
+
+// CountCommitsBetween walks the stored parents, so it needs no GitHub request.
+func (s *Store) CountCommitsBetween(ctx context.Context, repository string, ranges []storage.CommitRange, limit int) (map[storage.CommitRange]int, error) {
+	params := CountCommitsBetweenParams{Repository: repository, DepthLimit: int32(limit)}
+	for _, r := range ranges {
+		params.Earlier, params.Later = append(params.Earlier, r.Earlier), append(params.Later, r.Later)
+	}
+	rows, err := s.q.CountCommitsBetween(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[storage.CommitRange]int, len(rows))
+	for _, row := range rows {
+		out[storage.CommitRange{Earlier: row.Earlier, Later: row.Later}] = int(row.Commits)
+	}
+	return out, nil
 }
 
 // GetResultForCompare returns one result's compare fields, or storage.ErrNotFound
@@ -1201,7 +1423,7 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 		return storage.BenchmarkList{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
+	q := New(meteredDB{DBTX: tx, budget: storage.ReadBudgetFrom(ctx)})
 	// One extra row tells whether another page follows.
 	page := p
 	page.PageSize++
@@ -1359,16 +1581,21 @@ func seriesBrowseRecentCommitLimit(p storage.SeriesListParams) int32 {
 }
 
 // CreateAPIToken mints an api_token row with a generated id and returns the
-// id. last_used_at and revoked_at start NULL.
+// id. last_used_at and revoked_at start NULL. It returns
+// storage.ErrLoginEnded when p.Login is no longer valid.
 func (s *Store) CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error) {
 	id, err := genID()
 	if err != nil {
 		return "", err
 	}
-	return s.q.InsertAPIToken(ctx, InsertAPITokenParams{
-		ID: id, UserID: p.UserID, Name: p.Name,
+	id, err = s.q.InsertAPIToken(ctx, InsertAPITokenParams{
+		ID: id, UserID: p.UserID, SessionVersion: p.SessionVersion, Name: p.Name,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: p.CreatedAt,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", storage.ErrLoginEnded
+	}
+	return id, err
 }
 
 // GetAPITokenByHash returns the token row with the given hash, or
@@ -1383,6 +1610,20 @@ func (s *Store) GetAPITokenByHash(ctx context.Context, tokenHash string) (storag
 		return storage.APIToken{}, err
 	}
 	return apiTokenFromRow(row), nil
+}
+
+// GetAPITokenAndUserByHash returns the token row with the given hash and its
+// account, both read at the same moment, or storage.ErrNotFound.
+func (s *Store) GetAPITokenAndUserByHash(ctx context.Context, tokenHash string) (storage.APIToken, storage.User, error) {
+	row, err := s.q.GetAPITokenAndUserByHash(ctx, tokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.APIToken{}, storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.APIToken{}, storage.User{}, err
+	}
+	return apiTokenFromRow(row.ApiToken), userFromRow(row.ApiToken.UserID, row.Email, row.UserName,
+		row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
 // ListAPITokensByUser returns a user's tokens, newest first (secrets included
@@ -1618,4 +1859,30 @@ func ciReportRunKeyArrays(keys []storage.CIReportRunKey) ([]string, []string) {
 		commitIDs[i] = key.CommitID
 	}
 	return runIDs, commitIDs
+}
+
+func (s *Store) SelectTrackHistory(ctx context.Context, p storage.TrackQuery) ([]storage.TrackRow, error) {
+	params := SelectTrackHistoryParams{
+		BenchmarkID: p.BenchmarkID, Machine: p.Machine, Since: p.Since, Until: p.Until,
+		Repository: p.Repository, SelectedUnit: p.Unit, Take: p.Take,
+	}
+	if p.Before.ResultID != "" {
+		params.BeforeTime, params.BeforeID = &p.Before.CommitTimestamp, p.Before.ResultID
+	}
+	rows, err := s.q.SelectTrackHistory(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.TrackRow, len(rows))
+	for i, r := range rows {
+		if p.Unit == "" {
+			out[i].Unit = *r.Unit
+			continue
+		}
+		out[i] = storage.TrackRow{
+			ResultID: r.ID, CommitTimestamp: *r.CommitTime, Unit: *r.Unit, RunID: r.RunID,
+			HardwareID: r.HardwareID, HistoryFingerprint: r.HistoryFingerprint, Data: r.Data, ContextTags: r.Tags,
+		}
+	}
+	return out, nil
 }

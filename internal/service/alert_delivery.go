@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/benchdb/internal/msgfmt"
 	"go.kenn.io/benchdb/internal/storage"
 )
 
@@ -192,6 +193,26 @@ func rawJSONOrNull(b []byte) jsontext.Value {
 		return jsontext.Value("null")
 	}
 	return jsontext.Value(b)
+}
+
+// NewAlertDeliveryHTTPClient builds the client the HTTP alert channels send
+// with. It follows a redirect only when the next request repeats the method, as
+// after a 307 or 308. After a 301, 302, or 303 the standard client would send a
+// GET without the alert, and the answer to that would count as a delivery, so
+// the redirect itself is returned and fails the send.
+func NewAlertDeliveryHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if next.Method != via[0].Method {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		},
+	}
 }
 
 type WebhookAlertDeliverySender struct {
@@ -635,7 +656,8 @@ func githubCheckConclusion(kind string) string {
 
 func githubCommentBody(event AlertDeliveryEvent) string {
 	message := newAlertMessage(event)
-	return fmt.Sprintf("### %s\n\n%s\n\nAlert event: `%s`", message.headline(), message.markdown(), event.ID)
+	return fmt.Sprintf("### %s\n\n%s\n\nAlert event: %s",
+		msgfmt.MarkdownText(message.headline()), message.markdown(), msgfmt.MarkdownCodeSpan(event.ID))
 }
 
 func emailAlertMessage(fromHeader string, recipients []string, event AlertDeliveryEvent) []byte {
@@ -658,23 +680,22 @@ func emailAlertBody(event AlertDeliveryEvent) string {
 	b.WriteString(newAlertMessage(event).plainText())
 	b.WriteString("\n\n")
 	if event.Repository != "" {
-		fmt.Fprintf(&b, "Repository: %s\n", event.Repository)
+		fmt.Fprintf(&b, "Repository: %s\n", msgfmt.SingleLine(event.Repository))
 	}
 	if event.CommitSHA != nil && *event.CommitSHA != "" {
-		fmt.Fprintf(&b, "Commit: %s\n", *event.CommitSHA)
+		fmt.Fprintf(&b, "Commit: %s\n", msgfmt.SingleLine(*event.CommitSHA))
 	}
 	if event.RunID != nil && *event.RunID != "" {
-		fmt.Fprintf(&b, "Run: %s\n", *event.RunID)
+		fmt.Fprintf(&b, "Run: %s\n", msgfmt.SingleLine(*event.RunID))
 	}
-	fmt.Fprintf(&b, "Alert event: %s\n", event.ID)
-	fmt.Fprintf(&b, "Alert rule: %s\n", event.RuleID)
+	fmt.Fprintf(&b, "Alert event: %s\n", msgfmt.SingleLine(event.ID))
+	fmt.Fprintf(&b, "Alert rule: %s\n", msgfmt.SingleLine(event.RuleID))
 	fmt.Fprintf(&b, "Created at: %s\n", event.CreatedAt.UTC().Format(time.RFC3339))
 	return b.String()
 }
 
 func sanitizeEmailHeader(value string) string {
-	replacer := strings.NewReplacer("\r", " ", "\n", " ")
-	return replacer.Replace(value)
+	return msgfmt.SingleLine(value)
 }
 
 type slackBlock struct {
@@ -683,8 +704,9 @@ type slackBlock struct {
 }
 
 type slackTextBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Verbatim bool   `json:"verbatim,omitempty"`
 }
 
 type slackMessage struct {

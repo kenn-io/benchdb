@@ -83,11 +83,13 @@ func TestLoadConfigArchiveDirectories(t *testing.T) {
 	assert.Equal(t, 3, cfg.archive.Readers)
 }
 
-func TestLoadConfigRejectsInvalidArchiveResources(t *testing.T) {
+func TestLoadConfigRejectsInvalidLimits(t *testing.T) {
 	for _, tc := range []struct{ name, value string }{
 		{"BENCHDB_DUCKDB_THREADS", "two"},
 		{"BENCHDB_DUCKDB_READERS", "0"},
 		{"BENCHDB_DUCKDB_MEMORY_MB", "-1"},
+		{"BENCHDB_GITHUB_TIMEOUT", "0s"},
+		{"BENCHDB_GITHUB_TIMEOUT", "-1s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateLoadConfigEnv(t)
@@ -146,6 +148,9 @@ func isolateLoadConfigEnv(t *testing.T) {
 	t.Setenv("BENCHDB_API_TOKEN", "")
 	for _, key := range []string{
 		"BENCHDB_INTENDED_BASE_URL",
+		"BENCHDB_RATE_LIMIT_RPS",
+		"BENCHDB_RATE_LIMIT_BURST",
+		"BENCHDB_TRUSTED_PROXIES",
 		"BENCHDB_SESSION_SECRET",
 		"BENCHDB_OIDC_ISSUER_URL",
 		"BENCHDB_OIDC_CLIENT_ID",
@@ -180,5 +185,60 @@ func TestLoadConfigPublicBaseURL(t *testing.T) {
 		t.Setenv("BENCHDB_INTENDED_BASE_URL", invalid)
 		_, err := loadConfig()
 		require.ErrorContains(t, err, "BENCHDB_INTENDED_BASE_URL", invalid)
+	}
+}
+
+func TestLoadConfigRateLimitSettings(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		isolateLoadConfigEnv(t)
+		t.Setenv("BENCHDB_DB_URL", "postgres://localhost/unused")
+		cfg, err := loadConfig()
+		require.NoError(t, err)
+		assert.InDelta(t, 20.0, cfg.rateLimit.RequestsPerSecond, 1e-9)
+		assert.Equal(t, 100, cfg.rateLimit.Burst)
+		assert.Empty(t, cfg.rateLimit.TrustedProxies)
+	})
+
+	t.Run("custom rate, burst, and trusted proxies", func(t *testing.T) {
+		isolateLoadConfigEnv(t)
+		t.Setenv("BENCHDB_DB_URL", "postgres://localhost/unused")
+		t.Setenv("BENCHDB_RATE_LIMIT_RPS", "5.5")
+		t.Setenv("BENCHDB_RATE_LIMIT_BURST", "25")
+		t.Setenv("BENCHDB_TRUSTED_PROXIES", "127.0.0.1, 10.0.0.0/8, ::1")
+		cfg, err := loadConfig()
+		require.NoError(t, err)
+		assert.InDelta(t, 5.5, cfg.rateLimit.RequestsPerSecond, 1e-9)
+		assert.Equal(t, 25, cfg.rateLimit.Burst)
+		require.Len(t, cfg.rateLimit.TrustedProxies, 3)
+		assert.Equal(t, "127.0.0.1/32", cfg.rateLimit.TrustedProxies[0].String())
+		assert.Equal(t, "10.0.0.0/8", cfg.rateLimit.TrustedProxies[1].String())
+		assert.Equal(t, "::1/128", cfg.rateLimit.TrustedProxies[2].String())
+	})
+
+	t.Run("zero disables rate limiting", func(t *testing.T) {
+		isolateLoadConfigEnv(t)
+		t.Setenv("BENCHDB_DB_URL", "postgres://localhost/unused")
+		t.Setenv("BENCHDB_RATE_LIMIT_RPS", "0")
+		cfg, err := loadConfig()
+		require.NoError(t, err)
+		assert.Zero(t, cfg.rateLimit.RequestsPerSecond)
+	})
+
+	for _, tc := range []struct{ key, val string }{
+		{"BENCHDB_RATE_LIMIT_RPS", "-1"},
+		{"BENCHDB_RATE_LIMIT_RPS", "NaN"},
+		{"BENCHDB_RATE_LIMIT_RPS", "Inf"},
+		{"BENCHDB_RATE_LIMIT_BURST", "0"},
+		{"BENCHDB_RATE_LIMIT_BURST", "many"},
+		{"BENCHDB_TRUSTED_PROXIES", "not-an-ip"},
+		{"BENCHDB_TRUSTED_PROXIES", "127.0.0.1,"},
+	} {
+		t.Run("rejects "+tc.key+"="+tc.val, func(t *testing.T) {
+			isolateLoadConfigEnv(t)
+			t.Setenv("BENCHDB_DB_URL", "postgres://localhost/unused")
+			t.Setenv(tc.key, tc.val)
+			_, err := loadConfig()
+			require.ErrorContains(t, err, tc.key)
+		})
 	}
 }

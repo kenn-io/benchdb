@@ -4,6 +4,7 @@
 //	benchdb results get <id> --server URL
 //	benchdb compare <baseline-id> <contender-id> --server URL [--threshold N] [--threshold-z N]
 //	benchdb series list --server URL [--q TEXT] [--hardware NAME] [--repository URL] [--fingerprint FP] [--active-since RFC3339] [--active-until RFC3339] [--cursor CURSOR] [--page-size N]
+//	benchdb trends --server URL --repository URL --hardware NAME --name PATTERN [--since RFC3339] [--until RFC3339] [--commits N]
 //	benchdb history export <result-id> --server URL [--token TOKEN] [--output PATH]
 //	benchdb ci report --server URL [--repository URL --commit SHA] [--run-ids ID[,ID...]] [--baseline-run-ids ID[,ID...]] [--github-check] [--github-pr-comment]
 //	benchdb openapi [--downgrade]
@@ -11,6 +12,8 @@
 //	benchdb auth token list --server URL [--token TOKEN]
 //	benchdb auth token revoke <id> --server URL [--token TOKEN]
 //	benchdb admin tokens create --email EMAIL --token-name NAME [--user-name NAME]
+//	benchdb admin users disable --email EMAIL [--format text|json]
+//	benchdb admin users enable --email EMAIL [--format text|json]
 //	benchdb admin repair-commits [--repository URL] [--limit N] [--cursor CURSOR] [--dry-run] [--backfill] [--backfill-timeout DURATION] [--github-timeout DURATION] [--format text|json]
 //	benchdb admin alerts evaluate [--format text|json]
 //	benchdb admin alerts deliver [--channel webhook|slack|github-check|github-comment|email] [--webhook-url URL] [--slack-webhook-url URL] [--github-repository URL] [--github-token TOKEN] [--github-api-url URL] [--email-smtp-addr HOST:PORT] [--email-from ADDRESS] [--email-to ADDRESS[,ADDRESS...]] [--email-username USERNAME] [--email-password PASSWORD] [--limit N] [--retry-after DURATION] [--timeout DURATION] [--format text|json]
@@ -140,6 +143,8 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		resultsCommand(stdout),
 		compareCommand(stdout),
 		seriesCommand(stdout),
+		trendsCommand(stdout),
+		dashboardsCommand(stdout),
 		historyCommand(stdout),
 		ciCommand(stdout),
 		openAPICommand(stdout),
@@ -259,6 +264,7 @@ func adminCommand(stdout, stderr io.Writer) *cobra.Command {
 	tokens := groupCommand("tokens", "Manage reporter API tokens.")
 	tokens.AddCommand(adminTokensCreateCommand(stdout, stderr))
 	cmd.AddCommand(tokens)
+	cmd.AddCommand(adminUsersCommand(stdout, stderr))
 	alerts := groupCommand("alerts", "Run alert operations.")
 	alerts.AddCommand(adminAlertsEvaluateCommand(stdout, stderr))
 	alerts.AddCommand(adminAlertsDeliverCommand(stdout, stderr))
