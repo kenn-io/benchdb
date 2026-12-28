@@ -7089,6 +7089,9 @@ type Dashboard struct {
 	// Description One or two sentences below the heading.
 	Description *string `json:"description,omitempty"`
 
+	// MachineLabels What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
+	MachineLabels map[string]string `json:"machine_labels,omitempty"`
+
 	// Machines Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
 	Machines []string `json:"machines,omitempty"`
 
@@ -8094,6 +8097,9 @@ type SavedDashboard struct {
 
 	// Description One or two sentences below the heading.
 	Description *string `json:"description,omitempty"`
+
+	// MachineLabels What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
+	MachineLabels map[string]string `json:"machine_labels,omitempty"`
 
 	// Machines Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
 	Machines []string `json:"machines,omitempty"`

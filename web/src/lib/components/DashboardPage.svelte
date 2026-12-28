@@ -110,8 +110,12 @@
     navigate(href);
   }
 
+  const labels = $derived(dashboard?.machine_labels ?? {});
+  // The definition gives each machine that it lists its own name. The address can add another machine.
+  const labelOf = $derived((machine: string) =>
+    labels[machine] ?? (Object.values(labels).includes(machine) ? `${machine} (unlisted)` : machine));
   const machineOptions = $derived<SelectDropdownOption[]>(
-    [...new Set([...offered, ...machines])].map((name) => ({ value: name, label: name })),
+    [...new Set([...offered, ...machines])].map((name) => ({ value: name, label: labelOf(name) })),
   );
   const secondOptions = $derived<SelectDropdownOption[]>([
     { value: "", label: "No second machine" },
@@ -176,7 +180,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
-        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
+        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
       {/each}
     </div>
 
@@ -195,7 +199,7 @@
         </div>
         {#each readings as reading (reading.machine)}
           <span>
-            {cursor.label}{machines.length > 1 ? ` on ${reading.machine}` : ""}
+            {cursor.label}{machines.length > 1 ? ` on ${labelOf(reading.machine)}` : ""}
             <strong class="numeric">{formatMeasurement(reading.value, reading.unit)}</strong>
             {#if held}
               · <a href={appURL(`/results/${reading.resultId}`)} onclick={(event) => go(event, `/results/${reading.resultId}`)}>Result</a>

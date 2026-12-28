@@ -1128,6 +1128,11 @@ components:
         description:
           description: One or two sentences below the heading.
           type: string
+        machine_labels:
+          additionalProperties:
+            type: string
+          description: What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
+          type: object
         machines:
           description: Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
           items:
@@ -2227,6 +2232,11 @@ components:
         description:
           description: One or two sentences below the heading.
           type: string
+        machine_labels:
+          additionalProperties:
+            type: string
+          description: What the page calls a machine, by hardware name. Each of them has to be in machines. A machine without a label keeps its name.
+          type: object
         machines:
           description: Hardware names, in the order in which the page offers them. It opens with the first one. Without any, the page offers every machine with results.
           items:

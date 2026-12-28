@@ -51,6 +51,7 @@ To change a dashboard, edit the file and apply it again.
 | `description` | no | One or two sentences below the heading. |
 | `repository` | yes | URL of the repository whose results the dashboard shows, as in the submitted results. |
 | `machines` | no | Machine names in the order in which the page offers them, at most 20. The page opens with the first one. Without this field, the page offers every machine that has results. |
+| `machine_labels` | no | What the page calls a machine instead of its name. See [Give machines a label](#give-machines-a-label). |
 | `commits` | no | How many of the newest commits the page shows at first: 1 to 1000, or 500 without this field. |
 | `sections` | yes | Groups of benchmarks from top to bottom, 1 to 50. |
 
@@ -97,6 +98,27 @@ sections:
   - title: Loading
     benchmarks: [load-csv, load-parquet]
 ```
+
+## Give machines a label
+
+A machine's name often means little to a reader. `machine_labels` says what the
+page shows instead:
+
+```yaml
+machines: [bench-01, bench-02]
+machine_labels:
+  bench-01: 16-core Xeon
+  bench-02: 12-core laptop
+```
+
+The label replaces the name everywhere on the dashboard, so a screenshot or a
+talk shows only the label. It does not hide the name: the page's address, other
+pages, and the API still have it.
+
+`machines` has to list every machine that gets a label. A machine without one
+keeps its name. The page has to show a different name for each machine. An
+address can also select a machine that `machines` does not list. If its name
+equals a label, the page adds "(unlisted)" to it.
 
 ## Keep the file next to the benchmarks
 
