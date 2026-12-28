@@ -403,12 +403,19 @@ func (r *CIReporter) selectCIReportRuns(ctx context.Context, q CIReportQuery) (c
 func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) (ciReportRunSelection, error) {
 	repository := commit.NormalizeRepoURL(q.Repository)
 	sha := strings.TrimSpace(q.CommitSHA)
-	out := ciReportRunSelection{
-		repository: repository, commitSHA: &sha, commitSelector: true,
-	}
 	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	if err == nil && len(rows) == 0 {
+		// Same order as for submissions: the SHA as given, then the full one.
+		if sha, err = fullCommitSHA(ctx, r.store, repository, sha); err != nil {
+			return ciReportRunSelection{}, err
+		}
+		rows, err = r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	}
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
+	}
+	out := ciReportRunSelection{
+		repository: repository, commitSHA: &sha, commitSelector: true,
 	}
 	if len(q.RunIDs) == 0 {
 		out.runs = rows

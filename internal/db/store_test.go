@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -445,6 +446,31 @@ func TestResultLookupNotFound(t *testing.T) {
 
 	_, err = store.GetBenchmarkResultDetail(ctx, missing)
 	require.ErrorIs(t, err, storage.ErrNotFound)
+}
+
+func TestFullCommitSHA(t *testing.T) {
+	store, _, ctx := newTestStore(t)
+	const repo, other = "https://github.com/org/repo", "https://github.com/org/other"
+	first, second := "abcdef1"+strings.Repeat("0", 33), "abcdef1"+strings.Repeat("f", 33)
+	for _, c := range []storage.InsertCommitParams{
+		{Sha: first, Repository: repo}, {Sha: second, Repository: repo},
+		{Sha: "abcdef10", Repository: repo}, // shortened itself, so never the answer
+		{Sha: second, Repository: other},
+	} {
+		_, err := store.GetOrCreateCommit(ctx, c)
+		require.NoError(t, err)
+	}
+
+	got, err := store.FullCommitSHA(ctx, "abcdef10", repo)
+	require.NoError(t, err)
+	assert.Equal(t, first, got)
+	got, err = store.FullCommitSHA(ctx, "abcdef1", other)
+	require.NoError(t, err)
+	assert.Equal(t, second, got)
+	for _, prefix := range []string{"abcdef1", "abcdef2"} {
+		_, err = store.FullCommitSHA(ctx, prefix, repo)
+		require.ErrorIs(t, err, storage.ErrNotFound, prefix)
+	}
 }
 
 // TestGetCommitID maps a missing (sha, repository) to ErrNotFound and returns

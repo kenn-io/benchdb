@@ -621,6 +621,77 @@ func TestSubmitValidationErrors(t *testing.T) {
 	}
 }
 
+// TestShortenedCommitJoinsDefaultBranchHistory pins that git rev-parse --short
+// works like the full SHA, for submissions and for reports.
+func TestShortenedCommitJoinsDefaultBranchHistory(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo/commits/"+sha[:9], githubtest.Fixture(t, "github_child.json"))
+	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+sha, []byte(`{"merge_base_commit":{"sha":"`+sha+`"}}`))
+	ing := service.NewIngester(store, commit.NewGitHubProvider(commit.NewGitHubClient("", srv.URL), 5*time.Second, nil))
+
+	submit := func(sha string) *service.Result {
+		req := machineReq(samples(1, 2, 3), "s")
+		req.GitHub.Commit = sha
+		res, err := ing.Submit(ctx, req)
+		require.NoError(t, err)
+		return res
+	}
+	first := submit(sha[:9])
+	calls := len(srv.Requests())
+	submit(sha[:12])
+	submit(strings.ToUpper(sha))
+	submit(sha)
+	assert.Len(t, srv.Requests(), calls, "a known commit needs no GitHub call")
+
+	history, err := store.SelectHistoryForFingerprint(ctx, first.HistoryFingerprint)
+	require.NoError(t, err)
+	assert.Len(t, history, 4)
+
+	for _, asked := range []string{sha[:9], strings.ToUpper(sha)} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{Repository: testRepo, CommitSHA: asked})
+		require.NoError(t, err)
+		assert.Equal(t, []string{first.RunID}, report.SelectedRunIDs)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha, *report.CommitSHA)
+	}
+}
+
+// TestRunStaysTogetherWhenFullCommitBecomesKnown covers a commit that was stored
+// under its shortened SHA because GitHub was not asked or did not answer.
+func TestRunStaysTogetherWhenFullCommitBecomesKnown(t *testing.T) {
+	ing, store, _, ctx := newIngester(t)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	first := ciSubmit(t, ing, ctx, "run", sha[:9], 10)
+	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
+	require.NoError(t, err)
+	second := ciSubmit(t, ing, ctx, "run", sha[:9], 11)
+
+	ids := make([]*string, 0, 2)
+	for _, id := range []string{first.ID, second.ID} {
+		row, err := store.GetBenchmarkResultByID(ctx, id)
+		require.NoError(t, err)
+		ids = append(ids, row.CommitID)
+	}
+	require.NotNil(t, ids[0])
+	assert.Equal(t, ids[0], ids[1])
+
+	for _, query := range []service.CIReportQuery{
+		{Repository: testRepo, CommitSHA: sha[:9]},
+		{RunIDs: []string{"run"}},
+	} {
+		report, err := service.NewCIReporter(store, "").Report(ctx, query)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"run"}, report.SelectedRunIDs)
+		assert.Equal(t, 2, report.Summary.ContenderResults)
+		require.NotNil(t, report.CommitSHA)
+		assert.Equal(t, sha[:9], *report.CommitSHA)
+	}
+}
+
 // TestSubmitWithGitHubProviderEndToEnd drives the full Leaf 2 path: enrichment
 // on first submit, short-circuit on resubmit, degradation to an unknown row
 // for an unknown sha (and a second short-circuited resubmit of that unknown

@@ -169,6 +169,42 @@ func (q *Queries) InsertCommit(ctx context.Context, arg InsertCommitParams) (str
 	return id, err
 }
 
+const selectFullCommitSHAs = `-- name: SelectFullCommitSHAs :many
+SELECT sha FROM commit
+WHERE sha >= $1::text AND sha < $1::text || 'g'
+  AND starts_with(sha, $1::text)
+  AND length(sha) >= 40
+  AND repository = $2
+LIMIT 2
+`
+
+type SelectFullCommitSHAsParams struct {
+	Prefix     string
+	Repository string
+}
+
+// The range lets the unique index serve the lookup; "g" sorts after every
+// hexadecimal digit. Two rows are enough to tell that the prefix is ambiguous.
+func (q *Queries) SelectFullCommitSHAs(ctx context.Context, arg SelectFullCommitSHAsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, selectFullCommitSHAs, arg.Prefix, arg.Repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			return nil, err
+		}
+		items = append(items, sha)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectRepositories = `-- name: SelectRepositories :many
 WITH RECURSIVE listed AS (
   (SELECT m.repository FROM run_membership m WHERE m.repository <> '' ORDER BY m.repository LIMIT 1)

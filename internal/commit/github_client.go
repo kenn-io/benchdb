@@ -131,6 +131,7 @@ func parseTokenEnv(env string) []string {
 // parsedCommit is the subset of a GitHub commit object the commit table needs,
 // matching legacy _parse_commit (commit.py:812-834).
 type parsedCommit struct {
+	Sha          string
 	Parent       *string
 	Timestamp    time.Time
 	Message      string
@@ -170,6 +171,7 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 		return parsedCommit{}, fmt.Errorf("parse commit author date %q: %w", cj.Commit.Author.Date, err)
 	}
 	p := parsedCommit{
+		Sha:        cj.Sha,
 		Timestamp:  ts.UTC(),
 		Message:    firstLine240(cj.Commit.Message),
 		AuthorName: truncateRunes(cj.Commit.Author.Name, 100),

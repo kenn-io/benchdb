@@ -26,6 +26,13 @@ var (
 	commitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 )
 
+// SHAPrefix returns what the full lowercase SHA starts with, when sha is a
+// shortened one, as from git rev-parse --short, or has uppercase letters.
+func SHAPrefix(sha string) (string, bool) {
+	prefix := strings.ToLower(sha)
+	return prefix, (len(sha) < 40 || prefix != sha) && commitSHAPattern.MatchString(sha)
+}
+
 // BackfillJob asks the ancestry backfiller to catch up the default branch of a
 // repo through From: that commit and those of its ancestors that are missing.
 type BackfillJob struct {
@@ -166,7 +173,13 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 		return zero, fmt.Errorf("resolve default branch: %w", err)
 	}
 
-	forkPoint, err := p.client.mergeBase(ctx, spec, defaultBranch, req.Commit)
+	// GitHub accepts a shortened SHA. Store the full one: a commit is on the
+	// default branch when it equals its fork point, which is always full.
+	sha := req.Commit
+	if strings.HasPrefix(meta.Sha, strings.ToLower(sha)) {
+		sha = meta.Sha
+	}
+	forkPoint, err := p.client.mergeBase(ctx, spec, defaultBranch, sha)
 	if err != nil {
 		return zero, fmt.Errorf("resolve fork point: %w", err)
 	}
@@ -187,7 +200,7 @@ func (p *GitHubProvider) enrich(ctx context.Context, repoURL string, req Request
 
 	ts := meta.Timestamp
 	info := &Info{
-		Sha:          req.Commit,
+		Sha:          sha,
 		Repository:   repoURL,
 		Parent:       meta.Parent,
 		Message:      meta.Message,
