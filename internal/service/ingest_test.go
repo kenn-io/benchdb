@@ -692,6 +692,33 @@ func TestRunStaysTogetherWhenFullCommitBecomesKnown(t *testing.T) {
 	}
 }
 
+// slowProvider learns nothing about a commit, and runs during while it tries.
+type slowProvider struct{ during func() }
+
+func (p slowProvider) Resolve(_ context.Context, req commit.Request) (*commit.Info, error) {
+	p.during()
+	return &commit.Info{Sha: req.Commit, Repository: commit.NormalizeRepoURL(req.Repository)}, nil
+}
+
+func TestShortenedCommitJoinsFullOneStoredDuringTheLookup(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	const sha = "02addad336ba19a654f9c857ede546331be7b631"
+	var full string
+	ing := service.NewIngester(store, slowProvider{during: func() {
+		var err error
+		full, err = store.GetOrCreateCommit(ctx, storage.InsertCommitParams{Sha: sha, Repository: testRepo})
+		require.NoError(t, err)
+	}})
+
+	res := ciSubmit(t, ing, ctx, "run", sha[:9], 10)
+
+	row, err := store.GetBenchmarkResultByID(ctx, res.ID)
+	require.NoError(t, err)
+	require.NotNil(t, row.CommitID)
+	assert.Equal(t, full, *row.CommitID)
+}
+
 // TestSubmitWithGitHubProviderEndToEnd drives the full Leaf 2 path: enrichment
 // on first submit, short-circuit on resubmit, degradation to an unknown row
 // for an unknown sha (and a second short-circuited resubmit of that unknown

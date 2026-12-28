@@ -367,8 +367,14 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 	if info == nil {
 		return nil, nil
 	}
+	// The lookup can take seconds and fail. Another submission may have stored
+	// the full SHA by then.
+	sha, err := fullCommitSHA(ctx, i.store, info.Repository, info.Sha)
+	if err != nil {
+		return nil, err
+	}
 	created, err := i.store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
-		Sha:          info.Sha,
+		Sha:          sha,
 		Parent:       info.Parent,
 		Repository:   info.Repository,
 		Message:      info.Message,
