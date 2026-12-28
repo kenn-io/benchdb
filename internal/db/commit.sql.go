@@ -10,6 +10,71 @@ import (
 	"time"
 )
 
+const countCommitsBetween = `-- name: CountCommitsBetween :many
+WITH RECURSIVE pair AS (
+  SELECT earlier.sha AS earlier, later.sha AS later
+  FROM unnest($1::text[]) WITH ORDINALITY AS earlier(sha, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS later(sha, ord) USING (ord)
+), chain AS (
+  SELECT pair.earlier, pair.later, pair.later AS sha, 0::integer AS depth
+  FROM pair
+
+  UNION ALL
+
+  SELECT chain.earlier, chain.later, c.parent, chain.depth + 1
+  FROM chain
+  JOIN commit c ON c.sha = chain.sha AND c.repository || '' = $3::text
+  WHERE chain.sha <> chain.earlier AND c.parent <> '' AND chain.depth < $4::integer
+)
+SELECT chain.earlier::text AS earlier, chain.later::text AS later, chain.depth::integer AS commits
+FROM chain
+WHERE chain.sha = chain.earlier
+`
+
+type CountCommitsBetweenParams struct {
+	Earlier    []string
+	Later      []string
+	Repository string
+	DepthLimit int32
+}
+
+type CountCommitsBetweenRow struct {
+	Earlier string
+	Later   string
+	Commits int32
+}
+
+// Follows the parents of each later commit to its earlier one and counts the
+// steps: the commits after the earlier one, up to and including the later one.
+// A pair has no row if a commit on the way is not stored, if the earlier one is
+// not an ancestor, or if more than depth_limit commits lie between them.
+// The empty text leaves only the index on sha. Right after a large import, the
+// planner would else scan the whole repository for each commit.
+func (q *Queries) CountCommitsBetween(ctx context.Context, arg CountCommitsBetweenParams) ([]CountCommitsBetweenRow, error) {
+	rows, err := q.db.Query(ctx, countCommitsBetween,
+		arg.Earlier,
+		arg.Later,
+		arg.Repository,
+		arg.DepthLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountCommitsBetweenRow{}
+	for rows.Next() {
+		var i CountCommitsBetweenRow
+		if err := rows.Scan(&i.Earlier, &i.Later, &i.Commits); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getCommitByShaRepo = `-- name: GetCommitByShaRepo :one
 SELECT id FROM commit WHERE sha = $1 AND repository = $2
 `

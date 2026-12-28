@@ -113,7 +113,7 @@ describe("buildSection", () => {
     expect(machine.rows[0]!.pieces.map((piece) => piece.fingerprint)).toEqual(["old", "new"]);
     expect(machine.rows[0]!.changePercent).toBe(0);
     expect(sectionEvents(machine)).toEqual([
-      { at: 6, previousAt: 5, total: null, changes: [], newSeries: 1, changedContext: ["compiler", "kernel"] },
+      { at: 6, previousAt: 5, candidates: null, total: null, changes: [], newSeries: 1, changedContext: ["compiler", "kernel"] },
     ]);
   });
 
@@ -146,27 +146,31 @@ describe("histories that ran side by side", () => {
 
   it("puts the new history at the commit where it starts", () => {
     expect(sectionEvents(machine)).toEqual([
-      { at: 4, previousAt: 3, total: null, changes: [], newSeries: 1, changedContext: ["compiler"] },
+      { at: 4, previousAt: 3, candidates: null, total: null, changes: [], newSeries: 1, changedContext: ["compiler"] },
     ]);
   });
 });
 
 describe("sectionEvents", () => {
-  it("gathers the changes of a commit, the largest first, and the widest range of causes", () => {
+  it("gathers the changes that have the same possible causes, the largest first", () => {
     const step = (previous: number, change: number) => ({
-      steps: [{ commit: 5, previous_commit: previous, before: 1, after: 1 + change / 100, change_percent: change,
+      steps: [{ commit: 5, previous_commit: previous, candidates: previous === 4 ? 1 : 7, before: 1, after: 1 + change / 100, change_percent: change,
         status: change < 0 ? "improved" as const : "regressed" as const }],
     });
     const machine = buildSection(SUITE, [trends("bench-01", first(10), [
       series("suite-q1", range(0, 10, 1), step(4, -5)),
       series("suite-q2", range(0, 10, 1), step(2, 30)),
+      series("suite-q3", range(0, 10, 1), step(4, 9)),
       series("suite-total", range(0, 10, 1), step(4, 4)),
     ])]).machines[0]!;
-    expect(sectionEvents(machine)).toMatchObject([{
-      at: 5, previousAt: 2, newSeries: 0, changedContext: [],
-      total: { label: "total", changePercent: 4, status: "regressed" },
-      changes: [{ label: "q2", changePercent: 30, status: "regressed" }, { label: "q1", changePercent: -5, status: "improved" }],
-    }]);
+    expect(sectionEvents(machine)).toMatchObject([
+      {
+        at: 5, previousAt: 4, candidates: 1, newSeries: 0, changedContext: [],
+        total: { label: "total", changePercent: 4, status: "regressed" },
+        changes: [{ label: "q3", changePercent: 9, status: "regressed" }, { label: "q1", changePercent: -5, status: "improved" }],
+      },
+      { at: 5, previousAt: 2, candidates: 7, total: null, changes: [{ label: "q2", changePercent: 30, status: "regressed" }] },
+    ]);
   });
 });
 

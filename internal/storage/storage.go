@@ -82,6 +82,10 @@ type Store interface {
 	// their newest commits, ordered by fingerprint and then commit time. Rows
 	// carry only the measurements and the commit.
 	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
+	// CountCommitsBetween counts, for each range, the commits after its earlier
+	// one, up to and including its later one. It leaves out a range whose
+	// history is not stored completely or is longer than limit.
+	CountCommitsBetween(ctx context.Context, repository string, ranges []CommitRange, limit int) (map[CommitRange]int, error)
 	GetResultForCompare(ctx context.Context, id string) (CompareResultRow, error)
 	SelectResultsForCompare(ctx context.Context, ids []string) ([]CompareResultRow, error)
 	SelectBenchmarkResults(ctx context.Context, p ListResultsParams) ([]ResultListRow, error)
@@ -822,6 +826,12 @@ type TrendRowsParams struct {
 type TrendRows struct {
 	Rows         []HistoryRow
 	OlderCommits bool
+}
+
+// CommitRange names two commits of one repository by their hashes.
+type CommitRange struct {
+	Earlier string
+	Later   string
 }
 
 // SeriesBoundaryQuery asks for the boundary in force just before Before in

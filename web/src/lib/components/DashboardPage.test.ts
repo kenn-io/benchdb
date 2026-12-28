@@ -21,7 +21,7 @@ function trends(hardware: string, scale: number) {
     history_fingerprint: `${hardware}-${name}`, name: `suite-${name}`, tags: {}, context: {}, unit: "s", less_is_better: true,
     points: commits.map((_, i) => ({ commit: i, value: scale * (i < 5 ? before : after), result_id: `${hardware}-${name}-${i}` })),
     steps: before === after ? [] : [{
-      commit: 5, previous_commit: 4, before: scale * before, after: scale * after,
+      commit: 5, previous_commit: 4, candidates: 1, before: scale * before, after: scale * after,
       change_percent: (after / before - 1) * 100, status: after < before ? "improved" : "regressed",
     }],
   });
@@ -74,7 +74,7 @@ function serve(sections: DashboardSection[], answer: (params: { name: string[]; 
   });
 }
 const step = (commit: number) =>
-  [{ commit, previous_commit: commit - 1, before: 2, after: 1, change_percent: -50, status: "improved" as const }];
+  [{ commit, previous_commit: commit - 1, candidates: 1, before: 2, after: 1, change_percent: -50, status: "improved" as const }];
 
 const saved = (view: Partial<DashboardView> = {}): DashboardRoute =>
   ({ name: "dashboard", dashboard: "db", group: null, view: { ...DEFAULT_DASHBOARD_VIEW, ...view } });
@@ -117,7 +117,7 @@ describe("DashboardPage", () => {
     expect(Math.max(...heights)).toBeGreaterThan(chart * 0.8);
   });
 
-  it("names the commit, the size of each change, and links to its possible causes", async () => {
+  it("names the commit that must be the cause, and the size of each change", async () => {
     render(DashboardPage, { props: { route: saved() } });
     const queries = await screen.findByRole("region", { name: "Queries" });
     const changes = await within(queries).findByRole("region", { name: "Changes on bench-01" });
@@ -125,8 +125,23 @@ describe("DashboardPage", () => {
     expect(within(changes).getByRole("link", { name: "#105" })).toHaveAttribute("href", `${repository}/pull/105`);
     expect(within(changes).getByText("total −25%")).toBeInTheDocument();
     expect(within(changes).getByText("q1 −50%")).toBeInTheDocument();
-    const range = encodeURIComponent(`${"4".repeat(40)}...${"5".repeat(40)}`);
-    expect(within(changes).getByRole("link", { name: "Commits since the last result" })).toHaveAttribute("href", `${repository}/compare/${range}`);
+    expect(text(changes)).toContain("#105 Change 5");
+    expect(within(changes).queryByText(/commit/)).toBeNull();
+  });
+
+  it("names no single commit as the cause when others were not measured", async () => {
+    const found = (candidates: number | null, previous: number) => ({ steps: step(6).map((one) => ({ ...one, previous_commit: previous, candidates })) });
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], () => ({
+      count: 12, series: [{ name: "suite-q1", ...found(7, 5) }, { name: "suite-q2", ...found(null, 4) }],
+    }));
+    render(DashboardPage, { props: { route: saved() } });
+    const [first, second] = within(await screen.findByRole("region", { name: "Changes on bench-01" })).getAllByRole("listitem");
+    expect(text(first!)).toContain("Between age6 and age5");
+    expect(text(first!)).not.toContain("Change 5");
+    const compare = (from: string) => `${repository}/compare/${encodeURIComponent(`${from}...age5`)}`;
+    expect(within(first!).getByRole("link", { name: "7 commits" })).toHaveAttribute("href", compare("age6"));
+    expect(text(second!)).toContain("Between age7 and age5");
+    expect(within(second!).getByRole("link", { name: "Commits in this range" })).toHaveAttribute("href", compare("age7"));
   });
 
   it("holds a commit, walks on with the keyboard, and measures from there", async () => {

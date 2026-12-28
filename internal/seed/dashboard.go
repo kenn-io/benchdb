@@ -49,6 +49,10 @@ var queryCommits = []struct {
 	{"Limit the threads of small queries", nil},
 }
 
+// queryUnmeasured is a commit without results, right before one that changes
+// some queries, so either of the two can be the cause.
+const queryUnmeasured = 8
+
 // querySeconds is each query's time on the first commit and the first machine.
 var querySeconds = []float64{4.2, 1.1, 2.6, 0.38, 3.3, 0.92, 5.7, 1.9}
 
@@ -63,7 +67,11 @@ func Dashboard(ctx context.Context, store interface {
 	sha := func(i int) string { return fmt.Sprintf("query-%02d", i+1) }
 	at := func(i int) int { return i - len(queryCommits) - 1 }
 	for i, c := range queryCommits {
-		commits[sha(i)] = commit.Info{Message: c.message, Timestamp: new(day(at(i)))}
+		info := commit.Info{Message: c.message, Timestamp: new(day(at(i)))}
+		if i > 0 {
+			info.Parent = new(sha(i - 1))
+		}
+		commits[sha(i)] = info
 	}
 	ingester := service.NewIngester(store, commit.MapProvider{Commits: commits})
 	noise := rand.New(rand.NewPCG(1, 2))
@@ -83,12 +91,22 @@ func Dashboard(ctx context.Context, store interface {
 		}
 		return nil
 	}
+	unmeasured := commits[sha(queryUnmeasured)]
+	if _, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: sha(queryUnmeasured), Repository: queriesRepo, Parent: unmeasured.Parent, Message: unmeasured.Message,
+		Timestamp: unmeasured.Timestamp, ForkPointSha: new(sha(queryUnmeasured)),
+	}); err != nil {
+		return fmt.Errorf("seed a commit without results: %w", err)
+	}
 	for m, machine := range demoMachines {
 		level := make([]float64, len(querySeconds))
 		for q, seconds := range querySeconds {
 			level[q] = seconds * (1 + 0.35*float64(m))
 		}
 		for i, c := range queryCommits {
+			if i == queryUnmeasured {
+				continue
+			}
 			total := 0.0
 			for q := range level {
 				if factor, ok := c.factors[q+1]; ok {

@@ -98,6 +98,44 @@ func TestTrendsPutsAGroupOfBenchmarksOnSharedCommits(t *testing.T) {
 	assert.Equal(t, "suite-q2", window.Series[0].Name)
 }
 
+func TestTrendsCountsTheCommitsBehindAStep(t *testing.T) {
+	tapi, pool, ctx := seedAPI(t)
+	for i := range 12 {
+		seconds := 2.0
+		if i > 5 {
+			seconds = 1.5
+		}
+		seedResult(t, tapi, seedOpts{name: "suite-q1", sha: shaN(i), ts: day(i), data: []float64{seconds}})
+	}
+	candidates := func() *int {
+		t.Helper()
+		got := getTrends(t, tapi, url.Values{"hardware": {"m1"}, "name": {"suite-*"}})
+		require.Len(t, got.Series, 1)
+		require.Len(t, got.Series[0].Steps, 1)
+		step := got.Series[0].Steps[0]
+		require.Equal(t, shaN(5), got.Commits[step.PreviousCommit].Sha)
+		require.Equal(t, shaN(6), got.Commits[step.Commit].Sha)
+		return step.Candidates
+	}
+	parent := func(sha, parent, repository string) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `INSERT INTO commit (id, sha, parent, repository, message, author_name)
+VALUES ($1 || $3, $1, $2, $3, '', '') ON CONFLICT (sha, repository) DO UPDATE SET parent = excluded.parent`, sha, parent, repository)
+		require.NoError(t, err)
+	}
+
+	parent(shaN(6), "", defaultRepo)
+	assert.Nil(t, candidates(), "the parent is unknown")
+	parent(shaN(6), "unmeasured-2", defaultRepo)
+	parent("unmeasured-2", "unmeasured-1", defaultRepo)
+	parent("unmeasured-1", shaN(5), "https://github.com/org/fork")
+	assert.Nil(t, candidates(), "a commit in between is not stored for this repository")
+	parent("unmeasured-1", shaN(5), defaultRepo)
+	assert.Equal(t, new(3), candidates())
+	parent(shaN(6), shaN(5), defaultRepo)
+	assert.Equal(t, new(1), candidates())
+}
+
 func TestTrendsKeepsSeriesWithDifferentContextsApart(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	for i := range 12 {

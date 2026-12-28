@@ -994,6 +994,23 @@ func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) 
 	return out, nil
 }
 
+// CountCommitsBetween walks the stored parents, so it needs no GitHub request.
+func (s *Store) CountCommitsBetween(ctx context.Context, repository string, ranges []storage.CommitRange, limit int) (map[storage.CommitRange]int, error) {
+	params := CountCommitsBetweenParams{Repository: repository, DepthLimit: int32(limit)}
+	for _, r := range ranges {
+		params.Earlier, params.Later = append(params.Earlier, r.Earlier), append(params.Later, r.Later)
+	}
+	rows, err := s.q.CountCommitsBetween(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[storage.CommitRange]int, len(rows))
+	for _, row := range rows {
+		out[storage.CommitRange{Earlier: row.Earlier, Later: row.Later}] = int(row.Commits)
+	}
+	return out, nil
+}
+
 // GetResultForCompare returns one result's compare fields, or storage.ErrNotFound
 // when no result has that id.
 func (s *Store) GetResultForCompare(ctx context.Context, id string) (storage.CompareResultRow, error) {
