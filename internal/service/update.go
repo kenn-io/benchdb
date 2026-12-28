@@ -47,9 +47,11 @@ func (i *Ingester) mergeChangeAnnotations(ctx context.Context, id string, given 
 }
 
 func validateChangeAnnotations(annotations map[string]any) error {
-	if value := annotations["exclude_from_history"]; value != nil {
-		if _, ok := value.(bool); !ok {
-			return &ValidationError{Message: "change_annotations.exclude_from_history must be a boolean or null"}
+	for _, key := range []string{"exclude_from_history", "begins_distribution_change"} {
+		if value := annotations[key]; value != nil {
+			if _, ok := value.(bool); !ok {
+				return &ValidationError{Message: "change_annotations." + key + " must be a boolean or null"}
+			}
 		}
 	}
 	if value, ok := annotations[baselineOverrideKey]; ok && value != nil {

@@ -88,6 +88,13 @@ func TestNormalizeRepoURL(t *testing.T) {
 		"git@github.com:org/repo":  "https://github.com/org/repo",
 		"git@github.com:org/repo/": "https://github.com/org/repo",
 		"git@gitlab.com:org/repo":  "git@gitlab.com:org/repo", // only github.com is rewritten
+		// Credentials must not reach a stored or shown repository.
+		"https://user:token@github.com/org/repo":       "https://github.com/org/repo",
+		"https://token@github.com/org/repo/":           "https://github.com/org/repo",
+		"HTTPS://user:p@ss%zz@git.example:8443/a/repo": "HTTPS://git.example:8443/a/repo",
+		"ssh://git:secret@git.example/org/repo":        "ssh://git.example/org/repo",
+		"ssh://git@git.example/org/repo":               "ssh://git@git.example/org/repo",
+		"https://git.example/org/repo@v2":              "https://git.example/org/repo@v2",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, commit.NormalizeRepoURL(in), "NormalizeRepoURL(%q)", in)

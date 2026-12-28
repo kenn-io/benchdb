@@ -709,3 +709,36 @@ func TestSubmitWithGitHubProviderEndToEnd(t *testing.T) {
 	assert.Len(t, srv.Requests(), beforeUnknown, "resubmitting an unknown sha must not retry enrichment")
 	assert.Equal(t, int64(1), provider.UnknownCommitCount(), "short-circuit must not re-count the unknown commit")
 }
+
+func TestSubmitRejectsBlankIdentity(t *testing.T) {
+	ing, _, _, ctx := newIngester(t)
+	for want, blank := range map[string]func(*service.SubmitRequest){
+		"run_id must not be blank":            func(r *service.SubmitRequest) { r.RunID = " " },
+		"github.repository must not be blank": func(r *service.SubmitRequest) { r.GitHub.Repository = "/" },
+	} {
+		req := machineReq(samples(1, 2, 3), "s")
+		blank(&req)
+		_, err := ing.Submit(ctx, req)
+		var ve *service.ValidationError
+		require.ErrorAs(t, err, &ve)
+		assert.Equal(t, want, ve.Message)
+	}
+}
+
+func TestDistributionChangeMustBeBoolean(t *testing.T) {
+	ing, _, _, ctx := newIngester(t)
+	res, err := ing.Submit(ctx, machineReq(samples(1, 2, 3), "s"))
+	require.NoError(t, err)
+
+	text := map[string]any{"begins_distribution_change": "true"}
+	req := machineReq(samples(1, 2, 3), "s")
+	req.ChangeAnnotations = text
+	var ve *service.ValidationError
+	_, err = ing.Submit(ctx, req)
+	require.ErrorAs(t, err, &ve)
+	require.ErrorAs(t, ing.UpdateChangeAnnotations(ctx, res.ID, text), &ve)
+
+	for _, value := range []any{true, false, nil} {
+		require.NoError(t, ing.UpdateChangeAnnotations(ctx, res.ID, map[string]any{"begins_distribution_change": value}))
+	}
+}

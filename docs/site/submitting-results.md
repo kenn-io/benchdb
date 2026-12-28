@@ -53,6 +53,7 @@ The server enforces these rules:
   without it is stored with no commit. It never enters history, and CI reports
   cannot find a baseline for it.
 - `github.commit` cannot start or end with whitespace.
+- `run_id` and `github.repository` cannot be blank.
 - `timestamp` must be between 1970 and one day ahead of the server's clock.
 - Send exactly one of `machine_info` or `cluster_info`.
 - Send `stats` for a measurement or an `error` object for a failed benchmark.
@@ -62,6 +63,12 @@ The server enforces these rules:
 
 The CLI also rejects fields the API does not define, so a misspelled field
 fails the submission instead of being dropped.
+
+BenchDB cleans `github.repository` before it stores the value. It removes a
+user name and token such as `https://user:token@`, turns
+`git@github.com:org/project` into `https://github.com/org/project`, and drops
+trailing slashes. It keeps a final `.git`, so `project` and `project.git` are
+two separate projects: always send the same form.
 
 ## Optional fields
 
@@ -150,7 +157,8 @@ BenchDB then leaves the result out of history samples, series and benchmark
 summaries, and lookback distributions. The result keeps its fingerprint. Result
 and run reads and explicit comparisons still return it.
 
-The value must be a boolean or null. Omit it or set it to `false` for normal
+The value must be a boolean or null, like that of
+`begins_distribution_change`. Omit it or set it to `false` for normal
 history membership. To change it later, send
 `PUT /api/benchmark-results/{id}` with a `change_annotations` object. Setting
 `exclude_from_history` to `null` removes the key and restores normal
@@ -246,6 +254,11 @@ old post step with the CLI:
 
 ```python
 payload = result.to_publishable_dict()
+# Conbench's helpers turn machine numbers into text. BenchDB needs integers.
+payload["machine_info"] = {
+    key: int(value) if key.endswith(("_bytes", "_count", "_hz")) else value
+    for key, value in payload["machine_info"].items()
+}
 payload["run_id"] = run_id
 payload["github"] = {
     "repository": repository,
