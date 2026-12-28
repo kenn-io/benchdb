@@ -116,7 +116,9 @@ talk shows only the label. It does not hide the name: the page's address, other
 pages, and the API still have it.
 
 `machines` has to list every machine that gets a label. A machine without one
-keeps its name. The page has to show a different name for each machine.
+keeps its name. The page has to show a different name for each machine. An
+address can also select a machine that `machines` does not list. If its name
+equals a label, the page adds "(unlisted)" to it.
 
 ## Keep the file next to the benchmarks
 

@@ -52,6 +52,13 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/dashboards/db");
 });
 
+/** Changes fields of the definition and keeps every other answer. */
+function define(fields: object) {
+  const answer = GET.getMockImplementation()!;
+  GET.mockImplementation(async (path: string, config: never) =>
+    path === "/api/dashboards/db" ? { status: 200, data: { ...definition, ...fields } } : answer(path, config));
+}
+
 /** Serves a definition, and for each request the series and the number of commits that answer gives. */
 function serve(sections: DashboardSection[], answer: (params: { name: string[]; commits: number }) => { count: number; series: Partial<TrendSeries>[] }) {
   GET.mockImplementation(async (path: string, config: { params: { name: string[]; commits: number } }) => {
@@ -108,11 +115,7 @@ describe("DashboardPage", () => {
   });
 
   it("shows a machine's label in place of its name", async () => {
-    const answer = GET.getMockImplementation()!;
-    GET.mockImplementation(async (path: string, config: never) => {
-      const res = await answer(path, config);
-      return path === "/api/dashboards/db" ? { ...res, data: { ...definition, machine_labels: { "bench-01": "16-core server" } } } : res;
-    });
+    define({ machine_labels: { "bench-01": "16-core server" } });
     const page = render(DashboardPage, { props: { route: saved({ machines: ["bench-01", "bench-02"] }) } });
     const queries = await screen.findByRole("region", { name: "Queries" });
     await fireEvent.click(within(await within(queries).findByRole("region", { name: "Changes on 16-core server" })).getByRole("button", { name: "Show" }));
@@ -120,6 +123,15 @@ describe("DashboardPage", () => {
     expect(text(screen.getByRole("region", { name: "Commit" }))).toContain("total on 16-core server 3 s");
     expect(text(page.container)).toContain("bench-02");
     expect(page.container.innerHTML.replaceAll(/href="[^"]*"/g, "")).not.toContain("bench-01");
+  });
+
+  it("tells a labeled machine from an unlisted one whose name is that label", async () => {
+    define({ machines: ["bench-01"], machine_labels: { "bench-01": "bench-02" } });
+    render(DashboardPage, { props: { route: saved({ machines: ["bench-01", "bench-02"] }) } });
+    const q1 = await within(await screen.findByRole("region", { name: "Queries" })).findByRole("article", { name: "q1" });
+    expect(text(q1)).toContain("bench-02 1 s");
+    expect(text(q1)).toContain("bench-02 (unlisted) 10 s");
+    expect(screen.getByRole("combobox", { name: "Second machine: bench-02 (unlisted)" })).toBeInTheDocument();
   });
 
   it("fits the y axis to the values", async () => {

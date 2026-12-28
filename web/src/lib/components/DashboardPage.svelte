@@ -110,7 +110,10 @@
     navigate(href);
   }
 
-  const labelOf = $derived((machine: string) => dashboard?.machine_labels?.[machine] ?? machine);
+  const labels = $derived(dashboard?.machine_labels ?? {});
+  // The definition gives each machine that it lists its own name. The address can add another machine.
+  const labelOf = $derived((machine: string) =>
+    labels[machine] ?? (Object.values(labels).includes(machine) ? `${machine} (unlisted)` : machine));
   const machineOptions = $derived<SelectDropdownOption[]>(
     [...new Set([...offered, ...machines])].map((name) => ({ value: name, label: labelOf(name) })),
   );
