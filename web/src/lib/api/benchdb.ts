@@ -1331,6 +1331,30 @@ export interface SubmitRequest {
   validation?: SubmitRequestValidation;
 }
 
+export type TrackPointContext = { [key: string]: unknown };
+
+export interface TrackPoint {
+  commit_timestamp: string;
+  context: TrackPointContext;
+  hardware_id: string;
+  history_fingerprint: string;
+  result_id: string;
+  run_id: string;
+  unit: string;
+  value: number;
+}
+
+export interface TrackHistoryOutputBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @nullable */
+  next_page_cursor: string | null;
+  /** @nullable */
+  points: TrackPoint[] | null;
+  /** @nullable */
+  units: string[] | null;
+}
+
 export interface TrendCommit {
   sha: string;
   timestamp: string;
@@ -1430,6 +1454,32 @@ export type AuthCallbackParams = {
 export type AuthCliStartParams = {
   redirect_uri?: string;
   state?: string;
+};
+
+export type GetTrackHistoryParams = {
+  /**
+   * Benchmark identifier from /api/benchmarks.
+   * @pattern ^[0-9a-f]{32}$
+   */
+  benchmark_id: string;
+  /** Exact machine name, from machine_names in /api/benchmarks. Omit or leave empty to select the unnamed machine. */
+  hardware?: string;
+  /** Filter by repository URL. */
+  repository?: string;
+  /** Inclusive lower commit time, RFC3339. */
+  since: string;
+  /** Inclusive upper commit time, at most 31 days after since. */
+  until: string;
+  /** Omit to list the units with results in the time range. Set to list the results in that unit, newest first. */
+  unit?: string;
+  /** Pagination cursor from a previous page with the same benchmark, hardware, repository, and unit. */
+  cursor?: string;
+  /**
+   * Page size (max 100). Results that cannot be summarized count toward it but are left out.
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
 };
 
 export type ListBenchmarkResultsParams = {
@@ -1922,6 +1972,31 @@ const getAuthLogoutUrl = () => {
     url: `/api/auth/logout`,
     baseURL: '',
 
+
+  });
+}
+
+/**
+ * @summary List the units of one benchmark on one machine, or its default-branch results in one unit, over at most 31 days
+ */
+const getTrackHistory = (
+    params: GetTrackHistoryParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<TrackHistoryOutputBody>> => {
+    return axiosInstance.get(
+      `/api/benchmark-points`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getGetTrackHistoryUrl = (params: GetTrackHistoryParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/benchmark-points`,
+    baseURL: '',
+    params,
 
   });
 }
@@ -2756,7 +2831,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2769,6 +2844,7 @@ export type AuthCliExchangeResult = AxiosResponse<CliExchangeOutputBody>
 export type AuthCliStartResult = AxiosResponse<ErrorModel>
 export type AuthLoginResult = AxiosResponse<ErrorModel>
 export type AuthLogoutResult = AxiosResponse<void>
+export type GetTrackHistoryResult = AxiosResponse<TrackHistoryOutputBody>
 export type ListBenchmarkResultsResult = AxiosResponse<ResultPage>
 export type DeleteResultResult = AxiosResponse<void>
 export type GetBenchmarkResultResult = AxiosResponse<ResultDetail>

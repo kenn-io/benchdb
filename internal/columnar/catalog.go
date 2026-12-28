@@ -32,6 +32,10 @@ OR d.on_default_branch IS DISTINCT FROM coalesce(c.sha=c.fork_point_sha,false)`
 // ReadSnapshot.seriesSummaries, and ReadSnapshot.staleSeries.
 var summaryViews = []string{"archive_run_catalog", "archive_series_catalog"}
 
+// Existing series catalogs carry the inputs to the generated benchmark_id
+// column, not the ID itself. Use the same expression for all catalog reads.
+const catalogBenchmarkID = `md5(case_id||commit_repo_url)`
+
 const staleSeriesTable = "archive_stale_series"
 
 var summaryRelations = append(slices.Clone(summaryViews), staleSeriesTable)
@@ -110,24 +114,33 @@ func (s *ReadSnapshot) staleSeries(ctx context.Context) error {
 }
 
 func (s *ReadSnapshot) summaryView(ctx context.Context, catalog summaryCatalog) error {
-	source := catalog.empty
-	if len(s.files) > 0 {
-		keys := make([]string, len(s.files))
-		for i, file := range s.files {
-			keys[i] = catalog.key(file)
-		}
-		locations, err := s.catalogLocations(ctx, keys, catalog.keysSQL)
-		if err != nil {
-			return fmt.Errorf("open archive summary catalogs: %w", err)
-		}
-		paths := make([]string, len(locations))
-		for i, location := range locations {
-			paths[i] = literal(location)
-		}
-		source = `SELECT * FROM read_parquet([` + strings.Join(paths, ",") + `],hive_partitioning=false)`
+	source, err := s.summarySource(ctx, catalog, s.files)
+	if err != nil {
+		return err
 	}
-	_, err := s.tx.ExecContext(ctx, `CREATE TEMP VIEW `+catalog.view+` AS `+source)
+	_, err = s.tx.ExecContext(ctx, `CREATE TEMP VIEW `+catalog.view+` AS `+source)
 	return err
+}
+
+// summarySource also supports windowed reads that only need a subset
+// of the pinned manifest. Do not replace the shared all-files view.
+func (s *ReadSnapshot) summarySource(ctx context.Context, catalog summaryCatalog, files []archiveFile) (string, error) {
+	if len(files) == 0 {
+		return catalog.empty, nil
+	}
+	keys := make([]string, len(files))
+	for i, file := range files {
+		keys[i] = catalog.key(file)
+	}
+	locations, err := s.catalogLocations(ctx, keys, catalog.keysSQL)
+	if err != nil {
+		return "", fmt.Errorf("open archive summary catalogs: %w", err)
+	}
+	paths := make([]string, len(locations))
+	for i, location := range locations {
+		paths[i] = literal(location)
+	}
+	return `SELECT * FROM read_parquet([` + strings.Join(paths, ",") + `],hive_partitioning=false)`, nil
 }
 
 func (e *Engine) buildCatalogs(ctx context.Context, owner *maintenanceOwner, tx *sql.Tx, file *archiveFile) error {

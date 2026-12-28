@@ -61,6 +61,7 @@ lists the exact checks and failure codes.
 | `GET /api/machines` | Names of machines with benchmark history, sorted by name. `repository` limits the list to one repository. |
 | `GET /api/repositories` | Repositories that have results. |
 | `GET /api/series` | List series. Filters: `q`, `hardware`, `repository`, `fingerprint`, `status`, `active_since`, `active_until`. Pages with `cursor` and `page_size` (default 100, max 1000). |
+| `GET /api/benchmark-points` | One benchmark's default-branch results on one machine in one `unit`, newest first, or its units when `unit` is left out. Needs `benchmark_id`, `since`, and `until`, at most 31 days apart. Optional: `hardware` (the unnamed machine when left out), `repository`, `cursor`, `page_size` (max 100). |
 | `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Repeat `name` for more names. Optional: `since`, `until`, `commits` (default 500, max 1000). |
 | `GET /api/dashboards` | List [dashboards](dashboards.md) by name. |
 | `GET /api/dashboards/{name}` | One dashboard's definition. |
@@ -78,8 +79,8 @@ until it is `null`.
 A few limits keep one request from using up the server's memory:
 
 - The server runs four large reads at a time: a CI report, a saved report, a
-  history, a comparison, one benchmark's history, or a page of series. Others
-  wait up to a minute, then get a `503` with `Retry-After`.
+  history, a comparison, one benchmark's history or points, or a page of
+  series. Others wait up to a minute, then get a `503` with `Retry-After`.
 - A request that has to read more than 512 MiB of stored results is refused with
   a `422`. A CI report reads its own results twice, once to find the baseline
   and once to compare, and both count. `GET /api/series` with a `status` filter

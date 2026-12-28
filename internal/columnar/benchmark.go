@@ -88,7 +88,7 @@ func countWindow(ctx context.Context, q *ReadSnapshot, rows []storage.BenchmarkP
 		return err
 	}
 	fingerprints, err := collectRows(ctx, q, `SELECT DISTINCT history_fingerprint FROM archive_series_catalog
-WHERE md5(case_id||commit_repo_url) IN (SELECT unnest($1::VARCHAR[]))`, []any{benchmarks}, scanString)
+WHERE `+catalogBenchmarkID+` IN (SELECT unnest($1::VARCHAR[]))`, []any{benchmarks}, scanString)
 	if err != nil {
 		return err
 	}
