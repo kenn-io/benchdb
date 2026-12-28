@@ -213,12 +213,15 @@ func runAdminTokenCreateReal(
 	}
 	now := time.Now().UTC()
 	tokenID, err := store.CreateAPIToken(ctx, storage.InsertAPITokenParams{
-		UserID:      userID,
+		Login:       user.Login(),
 		Name:        cfg.TokenName,
 		TokenHash:   tok.Hash,
 		TokenPrefix: tok.Prefix,
 		CreatedAt:   now,
 	})
+	if errors.Is(err, storage.ErrLoginEnded) {
+		return adminTokenCreateOutput{}, fmt.Errorf("user %q is disabled; re-enable the account before minting a token", user.Email)
+	}
 	if err != nil {
 		return adminTokenCreateOutput{}, fmt.Errorf("create token: %w", err)
 	}

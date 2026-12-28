@@ -127,7 +127,8 @@ func (s *Store) GetOrCreateUserByEmail(ctx context.Context, email, name, passwor
 	)
 }
 
-// GetUserByID returns the identity fields of a user, or storage.ErrNotFound.
+// GetUserByID returns the identity and lifecycle fields of a user, or
+// storage.ErrNotFound.
 func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error) {
 	row, err := s.q.GetUserByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -136,7 +137,163 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (storage.User, error
 	if err != nil {
 		return storage.User{}, err
 	}
-	return storage.User{ID: row.ID, Email: row.Email, Name: row.Name}, nil
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// GetUserByEmail returns the user with the given email, or storage.ErrNotFound.
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	row, err := s.q.GetUserRowByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.User{}, err
+	}
+	return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+}
+
+// ResolveOIDCUser finds or creates the account bound to (issuer, subject).
+// An existing account bound to that identity is reused (or rejected with
+// storage.ErrUserDisabled if disabled). An unbound pre-migration account with
+// the same email is claimed once when still enabled. A different subject with
+// an email already owned by another account fails closed with
+// storage.ErrEmailConflict instead of taking over that account.
+func (s *Store) ResolveOIDCUser(ctx context.Context, issuer, subject, email, name, password string) (storage.User, error) {
+	if issuer == "" || subject == "" || email == "" {
+		return storage.User{}, errors.New("oidc issuer, subject, and email are required")
+	}
+	iss, sub := issuer, subject
+	if row, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	if row, err := s.q.ClaimUnboundUserForOIDC(ctx, ClaimUnboundUserForOIDCParams{
+		Email: email, OidcIssuer: &iss, OidcSubject: &sub, Name: name,
+	}); err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	id, err := genID()
+	if err != nil {
+		return storage.User{}, err
+	}
+	row, err := s.q.InsertOIDCUser(ctx, InsertOIDCUserParams{
+		ID: id, Email: email, Name: name, Password: password, OidcIssuer: &iss, OidcSubject: &sub,
+	})
+	if err == nil {
+		return userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+
+	// Conflict on either (oidc_issuer, oidc_subject) from a concurrent login or
+	// on email from a different/disabled account.
+	if existing, err := s.q.GetUserByOIDCIdentity(ctx, GetUserByOIDCIdentityParams{
+		OidcIssuer: &iss, OidcSubject: &sub,
+	}); err == nil {
+		user := userFromRow(existing.ID, existing.Email, existing.Name, existing.DisabledAt, existing.SessionVersion, existing.OidcIssuer, existing.OidcSubject)
+		if user.DisabledAt != nil {
+			return storage.User{}, storage.ErrUserDisabled
+		}
+		return user, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return storage.User{}, err
+	}
+	return storage.User{}, storage.ErrEmailConflict
+}
+
+// RevokeUserSessions ends every session the user has, on all devices.
+func (s *Store) RevokeUserSessions(ctx context.Context, userID string) error {
+	return s.q.RevokeUserSessions(ctx, userID)
+}
+
+// DisableUserByEmail disables the user with the given email, ends their
+// sessions and CLI logins, and revokes all active API tokens in one
+// transaction.
+func (s *Store) DisableUserByEmail(ctx context.Context, email string, now time.Time) (storage.User, int64, error) {
+	nowUTC := now.UTC().Truncate(time.Microsecond)
+	var user storage.User
+	var revoked int64
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.DisableUser(ctx, DisableUserParams{ID: existing.ID, Now: nowUTC})
+		if err != nil {
+			return err
+		}
+		revoked, err = q.RevokeAllUserAPITokens(ctx, RevokeAllUserAPITokensParams{
+			UserID:    existing.ID,
+			RevokedAt: &nowUTC,
+		})
+		if err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		return nil
+	})
+	if err != nil {
+		return storage.User{}, 0, err
+	}
+	return user, revoked, nil
+}
+
+// EnableUserByEmail clears disabled_at for the user with the given email.
+// Previously revoked tokens and ended sessions stay that way, and a CLI login
+// that began before the account was enabled has to start again.
+func (s *Store) EnableUserByEmail(ctx context.Context, email string) (storage.User, error) {
+	var user storage.User
+	err := s.inTx(ctx, func(q *Queries) error {
+		existing, err := q.GetUserRowByEmail(ctx, email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		row, err := q.EnableUser(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		user = userFromRow(row.ID, row.Email, row.Name, row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject)
+		return nil
+	})
+	return user, err
+}
+
+func userFromRow(id, email, name string, disabledAt *time.Time, sessionVersion int64, issuer, subject *string) storage.User {
+	return storage.User{
+		ID:             id,
+		Email:          email,
+		Name:           name,
+		DisabledAt:     utcTimePtr(disabledAt),
+		SessionVersion: sessionVersion,
+		OIDCIssuer:     issuer,
+		OIDCSubject:    subject,
+	}
+}
+
+func utcTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // DeleteExpiredCLILoginCodes removes expired one-time CLI login codes.
@@ -145,26 +302,27 @@ func (s *Store) DeleteExpiredCLILoginCodes(ctx context.Context, now time.Time) e
 }
 
 // InsertCLILoginCode stores the hash of a short-lived one-time CLI login code.
-func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash, userID string, createdAt, expiresAt time.Time) error {
+func (s *Store) InsertCLILoginCode(ctx context.Context, codeHash string, login storage.Login, createdAt, expiresAt time.Time) error {
 	return s.q.InsertCLILoginCode(ctx, InsertCLILoginCodeParams{
-		CodeHash:  codeHash,
-		UserID:    userID,
-		CreatedAt: createdAt,
-		ExpiresAt: expiresAt,
+		CodeHash:       codeHash,
+		UserID:         login.UserID,
+		SessionVersion: login.SessionVersion,
+		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 	})
 }
 
 // RedeemCLILoginCode marks an unexpired CLI login code as used and returns its
-// user id. ok is false when the code is unknown, expired, or already redeemed.
-func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (string, bool, error) {
-	userID, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
+// login. ok is false when the code is unknown, expired, or already redeemed.
+func (s *Store) RedeemCLILoginCode(ctx context.Context, codeHash string, now time.Time) (storage.Login, bool, error) {
+	row, err := s.q.RedeemCLILoginCode(ctx, RedeemCLILoginCodeParams{CodeHash: codeHash, RedeemedAt: &now})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return storage.Login{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return storage.Login{}, false, err
 	}
-	return userID, true, nil
+	return storage.Login{UserID: row.UserID, SessionVersion: row.SessionVersion}, true, nil
 }
 
 func (s *Store) CreateAlertRule(ctx context.Context, p storage.InsertAlertRuleParams) (storage.AlertRule, error) {
@@ -1410,16 +1568,21 @@ func seriesBrowseRecentCommitLimit(p storage.SeriesListParams) int32 {
 }
 
 // CreateAPIToken mints an api_token row with a generated id and returns the
-// id. last_used_at and revoked_at start NULL.
+// id. last_used_at and revoked_at start NULL. It returns
+// storage.ErrLoginEnded when p.Login is no longer valid.
 func (s *Store) CreateAPIToken(ctx context.Context, p storage.InsertAPITokenParams) (string, error) {
 	id, err := genID()
 	if err != nil {
 		return "", err
 	}
-	return s.q.InsertAPIToken(ctx, InsertAPITokenParams{
-		ID: id, UserID: p.UserID, Name: p.Name,
+	id, err = s.q.InsertAPIToken(ctx, InsertAPITokenParams{
+		ID: id, UserID: p.UserID, SessionVersion: p.SessionVersion, Name: p.Name,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: p.CreatedAt,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", storage.ErrLoginEnded
+	}
+	return id, err
 }
 
 // GetAPITokenByHash returns the token row with the given hash, or
@@ -1434,6 +1597,20 @@ func (s *Store) GetAPITokenByHash(ctx context.Context, tokenHash string) (storag
 		return storage.APIToken{}, err
 	}
 	return apiTokenFromRow(row), nil
+}
+
+// GetAPITokenAndUserByHash returns the token row with the given hash and its
+// account, both read at the same moment, or storage.ErrNotFound.
+func (s *Store) GetAPITokenAndUserByHash(ctx context.Context, tokenHash string) (storage.APIToken, storage.User, error) {
+	row, err := s.q.GetAPITokenAndUserByHash(ctx, tokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.APIToken{}, storage.User{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.APIToken{}, storage.User{}, err
+	}
+	return apiTokenFromRow(row.ApiToken), userFromRow(row.ApiToken.UserID, row.Email, row.UserName,
+		row.DisabledAt, row.SessionVersion, row.OidcIssuer, row.OidcSubject), nil
 }
 
 // ListAPITokensByUser returns a user's tokens, newest first (secrets included

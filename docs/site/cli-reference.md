@@ -378,7 +378,42 @@ benchdb admin tokens create --email ci@example.com --token-name buildkite
 
 The command creates the user if needed and prints one JSON line with `user_id`,
 `token_id`, `email`, `user_name`, `token_name`, `token`, `prefix`, and
-`created_at`. The plaintext `token` appears only in this output.
+`created_at`. The plaintext `token` appears only in this output. It refuses to
+mint a token for a disabled user.
+
+### `benchdb admin users disable`
+
+End a user's access immediately:
+
+```bash
+benchdb admin users disable --email former@example.com
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--email` | none, required | Email address of the user to disable. |
+| `--format` | `text` | Output format: `text` or `json`. |
+
+In one database transaction, the command marks the account disabled, ends all
+of that user's browser sessions and unfinished CLI logins, and revokes all
+active API tokens. Disabled accounts cannot sign in through
+OIDC or mint tokens until re-enabled.
+
+### `benchdb admin users enable`
+
+Re-enable a previously disabled user account:
+
+```bash
+benchdb admin users enable --email former@example.com
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--email` | none, required | Email address of the user to enable. |
+| `--format` | `text` | Output format: `text` or `json`. |
+
+Re-enabling clears the disabled flag so the user can sign in again or receive a
+new token. Previously revoked tokens and invalidated sessions remain invalid.
 
 ### `benchdb admin repair-commits`
 

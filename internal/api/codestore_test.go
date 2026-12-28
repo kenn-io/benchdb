@@ -6,17 +6,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 func TestCodeStoreSweepsExpiredOnIssue(t *testing.T) {
 	cs := newCodeStore()
 	now := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
 
-	cs.issueAt("u1", now) // never redeemed; expires at now+codeTTL
+	cs.issueAt(storage.Login{UserID: "u1"}, now) // never redeemed; expires at now+codeTTL
 
 	// A later issue (after the first code expired) sweeps the stale entry, so an
 	// abandoned login cannot accumulate in the map.
-	cs.issueAt("u2", now.Add(codeTTL+time.Second))
+	cs.issueAt(storage.Login{UserID: "u2"}, now.Add(codeTTL+time.Second))
 
 	cs.mu.Lock()
 	n := len(cs.entries)
@@ -28,12 +30,13 @@ func TestCodeStoreIssueRedeemSingleUse(t *testing.T) {
 	cs := newCodeStore()
 	now := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
 
-	code := cs.issueAt("user-1", now)
+	login := storage.Login{UserID: "user-1", SessionVersion: 3}
+	code := cs.issueAt(login, now)
 	require.NotEmpty(t, code)
 
-	uid, ok := cs.redeemAt(code, now.Add(time.Second))
+	got, ok := cs.redeemAt(code, now.Add(time.Second))
 	require.True(t, ok)
-	assert.Equal(t, "user-1", uid)
+	assert.Equal(t, login, got)
 
 	// Single use: a second redeem fails.
 	_, ok = cs.redeemAt(code, now.Add(time.Second))
@@ -45,7 +48,7 @@ func TestCodeStoreExpiredCodeIsConsumed(t *testing.T) {
 	// state), so a later in-window retry of the same value also fails.
 	cs := newCodeStore()
 	now := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
-	code := cs.issueAt("user-1", now)
+	code := cs.issueAt(storage.Login{UserID: "user-1"}, now)
 
 	_, ok := cs.redeemAt(code, now.Add(codeTTL+time.Second))
 	require.False(t, ok)

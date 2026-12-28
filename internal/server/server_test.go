@@ -144,7 +144,7 @@ func TestServerServesSeededProductSmokeCorpus(t *testing.T) {
 	require.Len(t, alertSummary.Events, 1)
 	assert.Equal(t, targets.CIRegressionRunID, *alertSummary.Events[0].RunID)
 
-	session := sessions.Sign(userID, time.Now().UTC().Add(time.Hour))
+	session := sessions.Sign(userID, 0, time.Now().UTC().Add(time.Hour))
 	events := getAPIWithCookie[struct {
 		Events []struct {
 			Status       string `json:"status"`

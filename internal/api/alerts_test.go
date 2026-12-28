@@ -26,8 +26,8 @@ func TestAlertRuleAPIUserOwnedCRUDAndEvents(t *testing.T) {
 
 	u1 := dbtest.SeedUser(t, ctx, pool)
 	u2 := dbtest.SeedUser(t, ctx, pool)
-	s1 := "Cookie: benchdb_session=" + sessions.Sign(u1, time.Now().UTC().Add(time.Hour))
-	s2 := "Cookie: benchdb_session=" + sessions.Sign(u2, time.Now().UTC().Add(time.Hour))
+	s1 := "Cookie: benchdb_session=" + sessions.Sign(u1, 0, time.Now().UTC().Add(time.Hour))
+	s2 := "Cookie: benchdb_session=" + sessions.Sign(u2, 0, time.Now().UTC().Add(time.Hour))
 
 	resp := tapi.Post("/api/alert-rules", s1, map[string]any{
 		"name":        "Arrow PR",
@@ -136,7 +136,7 @@ func TestAlertRuleAPIRequiresUserPrincipalAndValidInput(t *testing.T) {
 	api.NewAlertHandler(store, auth.New("static-op", false, store, sessions)).Register(tapi)
 
 	u := dbtest.SeedUser(t, ctx, pool)
-	s := "Cookie: benchdb_session=" + sessions.Sign(u, time.Now().UTC().Add(time.Hour))
+	s := "Cookie: benchdb_session=" + sessions.Sign(u, 0, time.Now().UTC().Add(time.Hour))
 
 	resp := tapi.Post("/api/alert-rules", map[string]any{"name": "x", "repository": "https://github.com/org/repo"})
 	assert.Equal(t, http.StatusUnauthorized, resp.Code)

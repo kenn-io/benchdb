@@ -12,6 +12,8 @@
 //	benchdb auth token list --server URL [--token TOKEN]
 //	benchdb auth token revoke <id> --server URL [--token TOKEN]
 //	benchdb admin tokens create --email EMAIL --token-name NAME [--user-name NAME]
+//	benchdb admin users disable --email EMAIL [--format text|json]
+//	benchdb admin users enable --email EMAIL [--format text|json]
 //	benchdb admin repair-commits [--repository URL] [--limit N] [--cursor CURSOR] [--dry-run] [--backfill] [--backfill-timeout DURATION] [--github-timeout DURATION] [--format text|json]
 //	benchdb admin alerts evaluate [--format text|json]
 //	benchdb admin alerts deliver [--channel webhook|slack|github-check|github-comment|email] [--webhook-url URL] [--slack-webhook-url URL] [--github-repository URL] [--github-token TOKEN] [--github-api-url URL] [--email-smtp-addr HOST:PORT] [--email-from ADDRESS] [--email-to ADDRESS[,ADDRESS...]] [--email-username USERNAME] [--email-password PASSWORD] [--limit N] [--retry-after DURATION] [--timeout DURATION] [--format text|json]
@@ -262,6 +264,7 @@ func adminCommand(stdout, stderr io.Writer) *cobra.Command {
 	tokens := groupCommand("tokens", "Manage reporter API tokens.")
 	tokens.AddCommand(adminTokensCreateCommand(stdout, stderr))
 	cmd.AddCommand(tokens)
+	cmd.AddCommand(adminUsersCommand(stdout, stderr))
 	alerts := groupCommand("alerts", "Run alert operations.")
 	alerts.AddCommand(adminAlertsEvaluateCommand(stdout, stderr))
 	alerts.AddCommand(adminAlertsDeliverCommand(stdout, stderr))

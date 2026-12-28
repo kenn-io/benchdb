@@ -28,11 +28,18 @@ const lastUsedStaleness = 5 * time.Minute
 // background context because the request that triggered it does not wait.
 const touchTimeout = 5 * time.Second
 
+// UserLookup reads the user row to enforce account disablement and server-side
+// session revocation.
+type UserLookup interface {
+	GetUserByID(ctx context.Context, id string) (storage.User, error)
+}
+
 // TokenStore is the slice of the data layer the authenticator needs for
-// database tokens; *db.Store satisfies it. A nil TokenStore disables db-token
-// auth (static token only).
+// database tokens and session revocation; *db.Store satisfies it. A nil
+// TokenStore disables db-token auth (static token only).
 type TokenStore interface {
-	GetAPITokenByHash(ctx context.Context, tokenHash string) (storage.APIToken, error)
+	UserLookup
+	GetAPITokenAndUserByHash(ctx context.Context, tokenHash string) (storage.APIToken, storage.User, error)
 	TouchAPITokenLastUsed(ctx context.Context, id string, lastUsed time.Time) error
 }
 
@@ -65,11 +72,11 @@ func (a *Authenticator) ResolvePrincipal(ctx context.Context, authHeader, sessio
 	if a.disabled {
 		return Principal{}, nil
 	}
-	if uid, ok := a.resolveBearer(ctx, authHeader); ok {
-		return Principal{UserID: uid}, nil
+	if login, ok := a.resolveBearer(ctx, authHeader); ok {
+		return Principal{Login: login}, nil
 	}
-	if uid, ok := a.resolveSession(sessionCookie); ok {
-		return Principal{UserID: uid}, nil
+	if user, ok := a.resolveSession(ctx, sessionCookie); ok {
+		return Principal{Login: user.Login()}, nil
 	}
 	return Principal{}, ErrUnauthorized
 }
@@ -82,63 +89,93 @@ func (a *Authenticator) Authenticate(ctx context.Context, authHeader, sessionCoo
 
 // resolveBearer checks the Authorization header against the static token then
 // the api_token table. The static token authenticates with no user. Returns
-// ("", false) on any miss.
-func (a *Authenticator) resolveBearer(ctx context.Context, authHeader string) (string, bool) {
+// ok false on any miss.
+func (a *Authenticator) resolveBearer(ctx context.Context, authHeader string) (login storage.Login, ok bool) {
 	const prefix = "Bearer "
 	if !strings.HasPrefix(authHeader, prefix) {
-		return "", false
+		return storage.Login{}, false
 	}
 	presented := authHeader[len(prefix):]
 	if presented == "" {
-		return "", false
+		return storage.Login{}, false
 	}
 	if a.token != "" &&
 		subtle.ConstantTimeCompare([]byte(presented), []byte(a.token)) == 1 {
-		return "", true
+		return storage.Login{}, true
 	}
 	if a.tokens == nil {
-		return "", false
+		return storage.Login{}, false
 	}
 	return a.resolveDBToken(ctx, presented)
 }
 
-// resolveSession accepts a valid, unexpired session cookie and returns its
-// user id. A nil signer or empty/invalid value is a miss.
-func (a *Authenticator) resolveSession(sessionCookie string) (string, bool) {
-	if a.sessions == nil || sessionCookie == "" {
-		return "", false
+// ResolveSessionUser verifies a signed session cookie and, when users is
+// non-nil, confirms the account still exists, is not disabled, and has not
+// ended its sessions since the cookie was issued. All session verification
+// sites share this check so logout and account disablement apply consistently
+// across writes, /api/users/me, capabilities, and CLI login. A cookie that is
+// not accepted returns ErrUnauthorized; any other error means the account
+// could not be read, and the caller must not treat the request as signed in.
+func ResolveSessionUser(ctx context.Context, sessions *SessionSigner, users UserLookup, sessionCookie string) (storage.User, error) {
+	if sessions == nil || sessionCookie == "" {
+		return storage.User{}, ErrUnauthorized
 	}
-	uid, err := a.sessions.Verify(sessionCookie, time.Now().UTC())
+	claims, err := sessions.Verify(sessionCookie, time.Now().UTC())
 	if err != nil {
-		return "", false
+		return storage.User{}, ErrUnauthorized
 	}
-	return uid, true
+	if users == nil {
+		return storage.User{ID: claims.UserID, SessionVersion: claims.Version}, nil
+	}
+	user, err := users.GetUserByID(ctx, claims.UserID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return storage.User{}, ErrUnauthorized
+	}
+	if err != nil {
+		slog.Warn("auth: session user lookup failed; failing closed", "error", err)
+		return storage.User{}, err
+	}
+	if user.DisabledAt != nil || user.SessionVersion != claims.Version {
+		return storage.User{}, ErrUnauthorized
+	}
+	return user, nil
+}
+
+// resolveSession accepts a valid, unexpired, unrevoked session cookie and
+// returns its user.
+func (a *Authenticator) resolveSession(ctx context.Context, sessionCookie string) (storage.User, bool) {
+	var users UserLookup
+	if a.tokens != nil {
+		users = a.tokens
+	}
+	user, err := ResolveSessionUser(ctx, a.sessions, users, sessionCookie)
+	return user, err == nil
 }
 
 // resolveDBToken verifies a presented token against the api_token table:
 // lookup by hash (the unique index), constant-time hash comparison as
-// defense-in-depth, revocation check, then a throttled fire-and-forget
-// last_used_at stamp. On success it returns the token's user id.
-func (a *Authenticator) resolveDBToken(ctx context.Context, presented string) (string, bool) {
+// defense-in-depth, revocation check, account-enabled check, then a throttled
+// fire-and-forget last_used_at stamp. On success it returns the login of the token's user.
+func (a *Authenticator) resolveDBToken(ctx context.Context, presented string) (login storage.Login, ok bool) {
 	hash := HashToken(presented)
-	row, err := a.tokens.GetAPITokenByHash(ctx, hash)
+	row, user, err := a.tokens.GetAPITokenAndUserByHash(ctx, hash)
 	if errors.Is(err, storage.ErrNotFound) {
-		return "", false
+		return storage.Login{}, false
 	}
 	if err != nil {
 		slog.Warn("auth: token lookup failed; failing closed", "error", err)
-		return "", false
+		return storage.Login{}, false
 	}
 	if subtle.ConstantTimeCompare([]byte(hash), []byte(row.TokenHash)) != 1 {
-		return "", false
+		return storage.Login{}, false
 	}
-	if row.RevokedAt != nil {
-		return "", false
+	if row.RevokedAt != nil || user.DisabledAt != nil {
+		return storage.Login{}, false
 	}
 	if shouldTouchLastUsed(row.LastUsedAt, time.Now().UTC()) {
 		go a.touchLastUsed(row.ID)
 	}
-	return row.UserID, true
+	return user.Login(), true
 }
 
 // shouldTouchLastUsed decides whether a successful use warrants a last_used_at
