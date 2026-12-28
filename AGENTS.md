@@ -61,6 +61,12 @@ provides browsing, comparison, and regression analysis.
 - Keep pull request titles and descriptions in sync with the current diff.
   Rewrite the description when the change moves instead of appending to it.
 
+Follow [Kit's OKF profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md)
+for Markdown. Stage new pages, then run `make docs-frontmatter` before committing.
+A page without a complete header fails the check. For substantive edits, update
+`generated.by` and `generated.at`; an old edit time only causes a warning. Leave
+`NOTICE.md` and `CONTRIBUTING.md` without a header.
+
 ## CI runners
 
 Public CI profiles use Namespace's

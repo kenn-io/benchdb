@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Dashboards
+description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-27T21:43:12Z"}
+---
 # Dashboards
 
 A dashboard shows the history of many related benchmarks on one page, such as

@@ -44,6 +44,10 @@ check-zensical-version:
 docs-python:
 	@$(STEP) "docs Python" $(DOWNLOAD_RETRY) $(DOCS_PY) -c 'pass'
 
+.PHONY: docs-frontmatter
+docs-frontmatter:
+	@bash scripts/check_docs_frontmatter.sh
+
 .PHONY: docs-link-check
 docs-link-check: docs-python
 	@$(STEP) "docs checker tests" $(DOCS_PY) -m unittest \
