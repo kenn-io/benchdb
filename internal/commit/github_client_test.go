@@ -89,7 +89,7 @@ func TestClientCommitInfoNullAuthor(t *testing.T) {
 
 func TestClientMessageTruncatedTo240Runes(t *testing.T) {
 	long := strings.Repeat("ä", 300) // multibyte: truncation must count runes
-	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
+	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"committer":{"date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
 	srv := githubtest.NewServer(t)
 	srv.HandleJSON("/repos/org/repo/commits/s", []byte(body))
 	c := NewGitHubClient("", srv.URL)
@@ -98,6 +98,32 @@ func TestClientMessageTruncatedTo240Runes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("ä", 240), got.Message)
 	assert.Nil(t, got.Parent, "no parents -> nil parent")
+}
+
+func TestCommitsAreOrderedByWhenTheyLanded(t *testing.T) {
+	landed := func(authored, committed string) time.Time {
+		var raw commitJSON
+		raw.Commit.Author.Date, raw.Commit.Committer.Date = authored, committed
+		parsed, err := parseCommit(raw)
+		require.NoError(t, err)
+		return parsed.Timestamp
+	}
+	pushed := landed("2026-03-10T12:00:00Z", "2026-03-10T12:00:00Z")
+	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), pushed)
+
+	order := []time.Time{
+		pushed,
+		// Written before the commit above, and rebased onto it together.
+		landed("2026-03-07T09:00:00Z", "2026-03-11T08:00:00Z"),
+		landed("2026-03-07T09:30:00Z", "2026-03-11T08:00:00Z"),
+		landed("2026-03-08T09:00:00Z", "2026-03-11T08:00:00Z"),
+		// Written a year ago, committed one second later.
+		landed("2025-03-08T09:00:00Z", "2026-03-11T08:00:01Z"),
+	}
+	for i := 1; i < len(order); i++ {
+		assert.Truef(t, order[i-1].Before(order[i]), "commit %d at %s must come before %s", i, order[i-1], order[i])
+	}
+	assert.Equal(t, pushed, landed("2026-03-12T12:00:00Z", "2026-03-10T12:00:00Z"), "an author's clock may be ahead")
 }
 
 func TestClientDefaultBranchForkAware(t *testing.T) {
