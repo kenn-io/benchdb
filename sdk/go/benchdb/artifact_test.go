@@ -1,6 +1,7 @@
 package benchdb_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -90,7 +91,7 @@ func TestUploadArtifactSendsTheFileUnchanged(t *testing.T) {
 				assert.Equal(t, int64(len(payload)), r.ContentLength)
 				data, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
-				assert.Equal(t, []byte(payload), data)
+				assert.True(t, bytes.Equal([]byte(payload), data), "the file arrived as %q", data)
 				w.WriteHeader(http.StatusCreated)
 			}))
 			t.Cleanup(server.Close)
