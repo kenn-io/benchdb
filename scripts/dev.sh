@@ -17,7 +17,8 @@ cd "$REPO_ROOT"
 PROJECT="benchdb_backend_dev"
 COMPOSE=(docker compose -p "$PROJECT" -f docker-compose.backend-dev.yml)
 
-ADDR="${BENCHDB_ADDR:-:8080}"
+# Sign-in is off below, so only this machine may connect by default.
+ADDR="${BENCHDB_ADDR:-127.0.0.1:8080}"
 # Target the dev compose Postgres explicitly. Do NOT inherit an ambient
 # BENCHDB_DB_URL: this script forces schema-init and seeding, which must never
 # hit a real database. Use BENCHDB_DEV_DB_URL to point at a different dev DB.

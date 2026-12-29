@@ -65,9 +65,12 @@ requests to `kenn-io/benchdb`, not to the original Conbench repository.
 ## Run BenchDB locally
 
 `make dev` starts PostgreSQL in Docker on `127.0.0.1:5432`, then runs
-`benchdb serve` on port 8080. The server creates the schema if it is missing,
-loads deterministic demo data, and runs with auth disabled. Ctrl-C stops the
-server. The database keeps running until you run `make dev-down`.
+`benchdb serve` on `127.0.0.1:8080`. The server creates the schema if it is
+missing, loads deterministic demo data, and runs with auth disabled. Ctrl-C stops
+the server. The database keeps running until you run `make dev-down`.
+
+Only your machine can reach the server. To open it to your network, run
+`BENCHDB_ADDR=:8080 make dev`. Anyone who can connect can then change the data.
 
 Go builds require `CGO_ENABLED=1` and a C/C++ compiler; the Makefile enables
 CGO. `make build` and the Go test targets prepare the matching DuckDB
