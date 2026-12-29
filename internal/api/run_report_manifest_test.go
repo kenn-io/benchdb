@@ -32,7 +32,7 @@ func TestSavedRunReportFinalizesCommitlessMeasurements(t *testing.T) {
 	assert.JSONEq(t, response.Body.String(), tapi.Post("/api/ci/reports/commitless", "Authorization: Bearer "+testToken, body).Body.String())
 }
 
-func TestSavedRunReportFinalizesMultipleMetadataGroups(t *testing.T) {
+func TestSavedRunReportFinalizesShardsWithDifferentReasons(t *testing.T) {
 	for _, baseline := range []string{"latest_default", "explicit_run"} {
 		t.Run(baseline, func(t *testing.T) {
 			tapi, pool, ctx := seedCIReportAPI(t, "")
@@ -45,7 +45,7 @@ func TestSavedRunReportFinalizesMultipleMetadataGroups(t *testing.T) {
 			_, err := pool.Exec(ctx, `UPDATE commit SET parent = 'c1', fork_point_sha = 'c1' WHERE repository = $1 AND sha = 'c2'`, defaultRepo)
 			require.NoError(t, err)
 			live := decodeCIReport(t, tapi.Get("/api/ci/report?run_ids=pull&baseline=latest_default"))
-			require.Len(t, live.Runs, 2)
+			require.Len(t, live.Runs, 1)
 			body := map[string]any{"result_ids": []string{first, second}, "baseline": baseline}
 			if baseline == "explicit_run" {
 				body["baseline_run_id"] = "main"

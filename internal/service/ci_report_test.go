@@ -77,6 +77,50 @@ func seedEarlierHistory(
 	}
 }
 
+// CI shards share a run ID and tag their results differently.
+func TestCIReportMergesShardsOfOneRun(t *testing.T) {
+	_, store, _, ctx := newIngester(t)
+	t0 := time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC)
+	provider := ciCommitProvider{
+		"base": ciCommitInfo("base", nil, "base", t0),
+		"head": ciCommitInfo("head", new("base"), "base", t0.Add(24*time.Hour)),
+	}
+	ing := service.NewIngester(store, provider)
+	submit := func(runID, sha, shard, reason string, value float64) {
+		req := machineReq(samples(value, value+1, value+2), "s")
+		req.Tags = map[string]any{"name": "sort", "shard": shard}
+		req.RunID, req.RunReason = runID, reason
+		req.RunTags = map[string]any{"suite": "gbench", "shard": shard}
+		req.GitHub.Commit = sha
+		_, err := ing.Submit(ctx, req)
+		require.NoError(t, err)
+	}
+	for _, shard := range []string{"1", "2"} {
+		submit("baseline", "base", shard, "commit", 10)
+		submit("sharded", "head", shard, "attempt "+shard, 11)
+	}
+	reporter := service.NewCIReporter(store, "")
+
+	for name, query := range map[string]service.CIReportQuery{
+		"by commit":                  {Repository: testRepo, CommitSHA: "head", Baseline: service.CIReportBaselineParent},
+		"by run ID":                  {RunIDs: []string{"sharded"}, Baseline: service.CIReportBaselineParent},
+		"against a sharded baseline": {RunIDs: []string{"sharded"}, BaselineRunIDs: []string{"baseline"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, err := reporter.Report(ctx, query)
+			require.NoError(t, err)
+			require.Len(t, report.Runs, 1)
+			run := report.Runs[0]
+			assert.Equal(t, map[string]any{"suite": "gbench"}, run.RunTags)
+			assert.Nil(t, run.RunReason)
+			assert.Nil(t, run.BaselineError)
+			assert.Equal(t, "baseline", *run.BaselineRunID)
+			assert.Len(t, run.Comparisons, 2)
+			assert.Equal(t, 2, report.Summary.Compared)
+		})
+	}
+}
+
 func TestCIReportRunOnlyCommitlessAndMissing(t *testing.T) {
 	ing, store, _, ctx := newIngester(t)
 	reporter := service.NewCIReporter(store, "")

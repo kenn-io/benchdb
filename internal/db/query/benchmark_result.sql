@@ -219,7 +219,7 @@ SELECT
   latest.id AS latest_result_id,
   latest.run_reason,
   latest.run_tags,
-  latest.batch_id AS latest_batch_id,
+  latest_batch.batch_id AS latest_batch_id,
   latest.commit_repo_url,
   c.sha AS commit_sha,
   c.repository AS commit_repository,
@@ -231,9 +231,9 @@ SELECT
   coalesce(c.sha = c.fork_point_sha, false)::boolean AS commit_is_default_branch
 FROM run_agg a
 JOIN LATERAL (
-  SELECT br.id, br.run_reason, br.run_tags, br.batch_id, br.commit_repo_url, br.commit_id, br."timestamp"
+  SELECT br.id, br.run_reason, br.run_tags, br.commit_repo_url, br.commit_id, br."timestamp"
   FROM (
-    SELECT id, run_reason, run_tags, batch_id, commit_repo_url, commit_id, "timestamp"
+    SELECT id, run_reason, run_tags, commit_repo_url, commit_id, "timestamp"
     FROM benchmark_result_local
     WHERE run_id = a.run_id
     OFFSET 0
@@ -242,5 +242,19 @@ JOIN LATERAL (
   ORDER BY br."timestamp" DESC, br.id DESC
   LIMIT 1
 ) latest ON true
+-- The latest result can have no batch while earlier ones do.
+LEFT JOIN LATERAL (
+  SELECT br.batch_id
+  FROM (
+    SELECT id, batch_id, commit_repo_url, "timestamp"
+    FROM benchmark_result_local
+    WHERE run_id = a.run_id
+    OFFSET 0
+  ) br
+  WHERE br.batch_id IS NOT NULL
+    AND (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
+  ORDER BY br."timestamp" DESC, br.id DESC
+  LIMIT 1
+) latest_batch ON true
 LEFT JOIN commit c ON c.id = latest.commit_id
 ORDER BY a.last_result_at DESC, a.run_id DESC;

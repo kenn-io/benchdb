@@ -300,6 +300,23 @@ func TestListRecentRunsGroupsResultsByRun(t *testing.T) {
 	}
 }
 
+func TestListRecentRunsKeepsTheLatestBatch(t *testing.T) {
+	tapi, pool, ctx := seedAPI(t)
+	var last string
+	for i, batch := range []string{"batch-1", "batch-2", "batch-3"} {
+		last = seedResult(t, tapi, seedOpts{sha: "c1", ts: day(i + 1), data: []float64{10}, runID: "run-a", batchID: batch})
+	}
+	dbtest.UpdateResultFixture(t, ctx, pool, `UPDATE benchmark_result SET batch_id = NULL WHERE id = $1`, last)
+
+	resp := tapi.Get("/api/runs/recent")
+	require.Equal(t, http.StatusOK, resp.Code, "recent runs: %s", resp.Body.String())
+
+	var page service.RecentRunsPage
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
+	require.Len(t, page.Runs, 1)
+	assert.Equal(t, new("batch-2"), page.Runs[0].LatestBatchID)
+}
+
 func TestListRepositoriesMostRecentFirst(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	resp := tapi.Get("/api/repositories")
