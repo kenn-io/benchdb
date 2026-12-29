@@ -190,8 +190,8 @@ Upload rules:
   punctuation. URL-encode it in the query string. Two attachments may share a
   name because each has its own ID.
 - `kind` is a free-form label and defaults to `diagnostics`.
-- `Content-Type` must be a valid MIME type and defaults to
-  `application/octet-stream`.
+- `Content-Type` must be a full MIME type without wildcards, such as
+  `application/json`. It defaults to `application/octet-stream`.
 - Empty files are accepted.
 - Uploads need the same write authentication as result submission.
 

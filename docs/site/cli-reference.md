@@ -92,7 +92,8 @@ Quote globs so the CLI expands them instead of the shell:
 benchdb results submit "bench-results/*.json" --server "$BENCHDB_SERVER_URL" --jobs 16
 ```
 
-A glob that matches no files is a usage error. Each file can hold one result
+A glob that matches no files is a usage error, unless a file has exactly that
+name, such as `sort[1000].json`. Each file can hold one result
 object or an array of result objects. The CLI rejects payloads with unknown
 fields.
 
