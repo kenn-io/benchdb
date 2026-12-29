@@ -720,6 +720,10 @@ docker buildx imagetools inspect ghcr.io/kenn-io/benchdb:X.Y.Z
 Use the archives for the command line. They hold only the `benchdb` program,
 without the DuckDB extensions that a server needs, so run servers from the image.
 
+On amd64 Linux and Windows, a release needs a processor with AVX2, which Intel
+added in 2013 and AMD in 2015. On an older one, `benchdb` stops with `Illegal
+instruction`.
+
 A release does not migrate live installs.
 
 Release builds use the `oci-amd64` and `oci-arm64` targets in `docker-bake.hcl`.
