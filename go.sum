@@ -213,6 +213,8 @@ github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+github.com/ebitengine/purego v0.12.0-alpha.1.0.20261015130536-d456b1bb95e8 h1:l5iZODQBpef/JRTKyr32A+0uzYmtNhglAg42fFgK3+0=
+github.com/ebitengine/purego v0.12.0-alpha.1.0.20261015130536-d456b1bb95e8/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/envoyproxy/go-control-plane v0.14.0 h1:hbG2kr4RuFj222B6+7T83thSPqLjwBIfQawTkC++2HA=
 github.com/envoyproxy/go-control-plane v0.14.0/go.mod h1:NcS5X47pLl/hfqxU70yPwL9ZMkUlwlKxtAohpi2wBEU=
 github.com/envoyproxy/go-control-plane/envoy v1.39.1-0.20260819172001-e6e3fd93e4be h1:SWe0x6yfglnxuvOiYgTTnNq7QD/yvqthOh1RBI8Bj8w=
@@ -461,6 +463,8 @@ go.kenn.io/kit v0.74.0 h1:W+WaS/HncPU/OEQvSXKKYj+WvD6yZsNv7ZdY7cc1PHQ=
 go.kenn.io/kit v0.74.0/go.mod h1:7xUb7MZWek+5snd96gY9ylkctw2WdId0abaQuS1jiKE=
 go.kenn.io/kit v0.74.1 h1:cB02+ZssUynJ57QFIlk0RRm+GM7SdtoDOV2KAXjijZA=
 go.kenn.io/kit v0.74.1/go.mod h1:TIAzh78tDJp07PRuBDWZ2KWEMU/u3+HmIFiP9RmeicQ=
+go.kenn.io/kit v0.76.0 h1:1yynSArwgUaagCKSHvF5eawjS0tBGcUpHOFM7eJLzdM=
+go.kenn.io/kit v0.76.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
 go.opencensus.io v0.24.0 h1:y73uSU6J157QMP2kn2r30vwW1A2W2WFwSCGnAVxeaD0=
 go.opencensus.io v0.24.0/go.mod h1:vNK8G9p7aAivkbmorf4v+7Hgx+Zs0yY+0fOtgBfjQKo=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
