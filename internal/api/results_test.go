@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -181,6 +183,78 @@ func TestPostResultsValidationReturns422(t *testing.T) {
 // TestSubmitErrorNullRejected422 pins that an explicit `error: null` is rejected
 // at decode (legacy marshmallow refuses nulls), even though huma maps a nil map
 // the same as an absent field — the JSONObject presence tracking distinguishes.
+func TestSubmitStoresAFailureWithNULCharacters(t *testing.T) {
+	tapi, store, ctx := newAPI(t)
+	body := validBody()
+	delete(body, "stats")
+	body["error"] = map[string]any{"stack\x00trace": []any{"signal\x00 11"}}
+
+	resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, body)
+
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	var out struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
+	stored, err := store.GetBenchmarkResultByID(ctx, out.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"stacktrace":["signal 11"]}`, string(stored.Error))
+}
+
+func TestSubmitNamesTheFieldItCannotStore(t *testing.T) {
+	tapi, _, _ := newAPI(t)
+	// Random text, because PostgreSQL compresses index entries.
+	random := func(n int) string {
+		raw := make([]byte, n)
+		_, _ = rand.Read(raw)
+		return hex.EncodeToString(raw)[:n]
+	}
+	for _, tc := range []struct {
+		field string
+		set   func(body map[string]any)
+		want  string
+	}{
+		{"nested value", func(b map[string]any) { b["context"] = map[string]any{"os": []any{"linux", "a\x00b"}} }, "context.os[1] must not contain NUL"},
+		{"key", func(b map[string]any) { b["info"] = map[string]any{"a\x00b": 1} }, "keys of info must not contain NUL"},
+		{"run", func(b map[string]any) { b["run_id"] = "a\x00b" }, "run_id must not contain NUL"},
+		{"commit", func(b map[string]any) { b["github"].(map[string]any)["commit"] = "a\x00b" }, "github.commit must not contain NUL"},
+		{"unit of a failure", func(b map[string]any) {
+			b["error"] = map[string]any{"message": "failed"}
+			b["stats"] = map[string]any{"data": []any{}, "unit": "\x00"}
+		}, "stats.unit must not contain NUL"},
+		{"long commit", func(b map[string]any) { b["github"].(map[string]any)["commit"] = random(51) }, "github.commit must be at most 50 characters"},
+		{"long repository", func(b map[string]any) {
+			b["github"].(map[string]any)["repository"] = "https://github.com/org/" + random(300)
+		}, "github.repository must be at most 300 characters"},
+		{"long branch", func(b map[string]any) { b["github"].(map[string]any)["branch"] = random(511) }, "github.branch must be at most 510 characters"},
+		{"large tags", func(b map[string]any) { b["tags"] = map[string]any{"name": "bench", "log": random(6000)} }, "tags are too large"},
+		{"large context", func(b map[string]any) { b["context"] = map[string]any{"cpuinfo": random(6000)} }, "context is too large"},
+		{"long machine name", func(b map[string]any) { b["machine_info"].(map[string]any)["name"] = random(1100) }, "machine_info is too large"},
+		{"long run", func(b map[string]any) { b["run_id"] = random(6000) }, "run_id is too long"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			body := validBody()
+			tc.set(body)
+
+			resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, body)
+
+			assert.Equal(t, http.StatusUnprocessableEntity, resp.Code)
+			assert.Contains(t, resp.Body.String(), tc.want)
+		})
+	}
+}
+
+func TestUpdateRefusesNULCharacters(t *testing.T) {
+	tapi, _, _ := newAPI(t)
+	id := seedResult(t, tapi, seedOpts{sha: "c1", ts: day(1), data: []float64{1}, runID: "run"})
+
+	resp := tapi.Put("/api/benchmark-results/"+id, "Authorization: Bearer "+testToken,
+		map[string]any{"change_annotations": map[string]any{"note": "a\x00b"}})
+
+	assert.Equal(t, http.StatusUnprocessableEntity, resp.Code)
+	assert.Contains(t, resp.Body.String(), "change_annotations.note must not contain NUL")
+}
+
 func TestSubmitErrorNullRejected422(t *testing.T) {
 	tapi, _, _ := newAPI(t)
 

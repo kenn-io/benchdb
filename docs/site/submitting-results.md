@@ -108,6 +108,19 @@ a branch and then fast-forward `main` to it, results for that commit never enter
 the history of `main`, and `benchdb admin repair-commits` does not change that.
 Squash and rebase merges create new commits, so they are not affected.
 
+## Values BenchDB cannot store
+
+BenchDB answers `422` and names the field when a value cannot be stored. Sending
+the same result again cannot help.
+
+- `tags` and `context` identify a benchmark's history, and each must stay under
+  roughly 2,700 bytes after compression. Put long text, such as captured tool
+  output, in `info`, which has no such limit.
+- `github.commit` holds up to 50 characters, `github.repository` up to 300, and
+  `github.branch` up to 510.
+- Text cannot contain NUL characters. In `error`, BenchDB removes them instead, so
+  that a crash with binary output is still recorded.
+
 ## Submitting many results
 
 One file per result works well:
