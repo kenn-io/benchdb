@@ -13,10 +13,8 @@ workflows:
         - 'kenn-io/actions@main'
         - 'kenn-io/kit@v0.74.1'
         - 'step-security/setup-bun@v2.1.3'
-    '.github/workflows/release.yml':
+    '.github/workflows/server-image.yml':
         - 'actions/checkout@v7.0.1'
-        - 'step-security/docker-build-push-action@v7.4.0'
-        - 'step-security/docker-login-action@v4.6.0'
         - 'step-security/setup-buildx-action@v4.4.1'
         - 'step-security/setup-qemu-action@v4.4.0'
     '.github/workflows/storage-provider-tests.yml':
@@ -90,16 +88,6 @@ dependencies:
         commit: 'sha1-849dfc9e7e0dcb694b41083aa546b12721e52010'
         owner_id: 259885253
         repo_id: 1238000987
-    'step-security/docker-build-push-action@v7.4.0':
-        ref: 'v7.4.0'
-        commit: 'sha1-b736dc8a921e02a288f956d3dd9111e276a4cfec'
-        owner_id: 88700172
-        repo_id: 1128109766
-    'step-security/docker-login-action@v4.6.0':
-        ref: 'v4.6.0'
-        commit: 'sha1-8c7b695d8738c5699a679ff5254baf0f19f20a94'
-        owner_id: 88700172
-        repo_id: 1117327531
     'step-security/setup-buildx-action@v4.4.1':
         ref: 'v4.4.1'
         commit: 'sha1-e50058a0fcd8d1a7d626c905502d010a468bf238'

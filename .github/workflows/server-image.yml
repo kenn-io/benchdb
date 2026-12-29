@@ -1,0 +1,42 @@
+name: server image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/server-image.yml
+      - docker-bake.hcl
+      - Dockerfile.server
+      - Dockerfile.server.dockerignore
+      - go.mod
+      - go.sum
+      - web/**
+      - cmd/**
+      - internal/**
+      - sdk/go/**
+      - scripts/install_duckdb_extensions.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: namespace-profile-linux-8cpu
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: step-security/setup-qemu-action@v4.4.0
+        with:
+          platforms: arm64
+      - uses: step-security/setup-buildx-action@v4.4.1
+      # Releases build the same targets.
+      - name: Build the image for both platforms
+        run: docker buildx bake --set '*.output=type=cacheonly' oci
+      - name: Load packaged DuckDB extensions offline on both platforms
+        run: docker buildx bake extension-check

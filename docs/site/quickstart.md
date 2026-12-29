@@ -10,7 +10,12 @@ This page takes you from a source checkout to one result stored in BenchDB. You
 need a BenchDB server URL and an API token. If you do not have a server yet,
 [run one locally](#run-a-local-server) first.
 
-## Build the CLI
+## Get the CLI
+
+Download the archive for your system from the
+[releases page](https://github.com/kenn-io/benchdb/releases) and put `benchdb`
+from it on your `PATH`. If there is no release yet, or to run your own changes,
+build it instead.
 
 `make build` needs Go, [Bun](https://bun.sh/), and a C/C++ compiler for DuckDB.
 It enables CGO, prepares DuckDB's extensions, builds the dashboard, and writes

@@ -46,6 +46,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/benchdb/internal/buildinfo"
 	"go.kenn.io/benchdb/internal/prodclone"
 	"go.kenn.io/benchdb/internal/server"
 	"go.kenn.io/benchdb/internal/serverapp"
@@ -129,8 +130,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 	cmd := configureCommand(&cobra.Command{
-		Use:   "benchdb",
-		Short: "BenchDB CLI",
+		Use:     "benchdb",
+		Short:   "BenchDB CLI",
+		Version: buildinfo.Summary(),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return commandUsageError(cmd, "unknown command %q", args[0])

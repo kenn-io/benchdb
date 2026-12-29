@@ -28,6 +28,8 @@ long as the server asks and tries again, for up to 5 minutes. Operators set the
 limit with `BENCHDB_RATE_LIMIT_RPS`; see
 [Operations](operations.md#configuration).
 
+`benchdb --version` prints the release, the commit, and the commit's date.
+
 Exit codes follow one rule across commands:
 
 | Exit code | Meaning |
