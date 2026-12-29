@@ -50,8 +50,9 @@ window position, so retries and multi-machine runs do not shrink the window by
 submitting more rows.
 
 With GitHub credentials, commits are ordered by when they were committed, which
-for a rebase or squash merge is when they landed. The commits of one rebased pull
-request keep the order they were written in. Commits that BenchDB stored before
+for a rebase or squash merge is when they landed. Several commits of one rebased
+pull request can share that time; when more than one of them has results, the
+result submitted last counts as the latest. Commits that BenchDB stored before
 this rule keep the date they were written. Without credentials, a commit gets the
 time of its first result.
 

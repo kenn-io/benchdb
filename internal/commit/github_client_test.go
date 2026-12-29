@@ -87,30 +87,16 @@ func TestClientCommitInfoNullAuthor(t *testing.T) {
 	assert.NotEmpty(t, got.AuthorName, "commit.author.name is still present")
 }
 
-func TestCommitsAreOrderedByWhenTheyLanded(t *testing.T) {
-	landed := func(authored, committed string) time.Time {
-		var raw commitJSON
-		raw.Commit.Author.Date, raw.Commit.Committer.Date = authored, committed
-		parsed, err := parseCommit(raw)
-		require.NoError(t, err)
-		return parsed.Timestamp
-	}
-	pushed := landed("2026-03-10T12:00:00Z", "2026-03-10T12:00:00Z")
-	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), pushed)
+// A rebase or squash merge keeps the date a commit was written.
+func TestCommitTimeIsWhenItLanded(t *testing.T) {
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo/commits/s", []byte(`{"sha":"s","commit":{
+		"author":{"name":"a","date":"2026-03-07T09:00:00Z"},"committer":{"date":"2026-03-10T14:00:00+02:00"},"message":"m"},"parents":[]}`))
 
-	order := []time.Time{
-		pushed,
-		// Written before the commit above, and rebased onto it together.
-		landed("2026-03-07T09:00:00Z", "2026-03-11T08:00:00Z"),
-		landed("2026-03-07T09:30:00Z", "2026-03-11T08:00:00Z"),
-		landed("2026-03-08T09:00:00Z", "2026-03-11T08:00:00Z"),
-		// Written a year ago, committed one second later.
-		landed("2025-03-08T09:00:00Z", "2026-03-11T08:00:01Z"),
-	}
-	for i := 1; i < len(order); i++ {
-		assert.Truef(t, order[i-1].Before(order[i]), "commit %d at %s must come before %s", i, order[i-1], order[i])
-	}
-	assert.Equal(t, pushed, landed("2026-03-12T12:00:00Z", "2026-03-10T12:00:00Z"), "an author's clock may be ahead")
+	got, err := NewGitHubClient("", srv.URL).commitInfo(t.Context(), "org/repo", "s")
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), got.Timestamp)
 }
 
 func TestClientMessageTruncatedTo240Runes(t *testing.T) {

@@ -147,7 +147,6 @@ type commitJSON struct {
 	Commit struct {
 		Author struct {
 			Name string `json:"name"`
-			Date string `json:"date"`
 		} `json:"author"`
 		Committer struct {
 			Date string `json:"date"`
@@ -164,22 +163,20 @@ type commitJSON struct {
 }
 
 // parseCommit converts a GitHub commit object to the column subset: first
-// parent, landing time (see landedAt), first
-// message line truncated to 240 characters, and the author identity (login and
-// avatar are null when GitHub cannot associate a user account). The name is cut
+// parent, commit date, first message line truncated to 240 characters, and the
+// author identity (login and avatar are null when GitHub cannot associate a user
+// account). The commit date orders history: a rebase or squash merge sets it to
+// the merge, while the author date can be older than commits already on the
+// branch. The name is cut
 // to the column's 100 characters, because Git does not limit it.
 func parseCommit(cj commitJSON) (parsedCommit, error) {
-	authored, err := time.Parse(time.RFC3339, cj.Commit.Author.Date)
-	if err != nil {
-		return parsedCommit{}, fmt.Errorf("parse commit author date %q: %w", cj.Commit.Author.Date, err)
-	}
-	committed, err := time.Parse(time.RFC3339, cj.Commit.Committer.Date)
+	ts, err := time.Parse(time.RFC3339, cj.Commit.Committer.Date)
 	if err != nil {
 		return parsedCommit{}, fmt.Errorf("parse commit date %q: %w", cj.Commit.Committer.Date, err)
 	}
 	p := parsedCommit{
 		Sha:        cj.Sha,
-		Timestamp:  landedAt(authored, committed).UTC(),
+		Timestamp:  ts.UTC(),
 		Message:    firstLine240(cj.Commit.Message),
 		AuthorName: truncateRunes(cj.Commit.Author.Name, 100),
 	}
@@ -191,20 +188,6 @@ func parseCommit(cj commitJSON) (parsedCommit, error) {
 		p.AuthorAvatar = &cj.Author.AvatarURL
 	}
 	return p, nil
-}
-
-// landedAt returns the time that orders a commit in history: when it was
-// committed, which a rebase or squash merge sets to the merge. The author date
-// would put commits that were written long ago, and merged today, behind older
-// ones.
-//
-// "Rebase and merge" gives all commits of a pull request about the same commit
-// date, in whole seconds. To keep them in the order they were written, a commit
-// moves back one microsecond for each second between the two dates, but by less
-// than a second, so it never passes a commit from an earlier second.
-func landedAt(authored, committed time.Time) time.Time {
-	age := max(0, committed.Sub(authored)/time.Second)
-	return committed.Add(-min(age*time.Microsecond, time.Second-time.Microsecond))
 }
 
 // firstLine240 keeps the first message line truncated to 240 characters
