@@ -112,7 +112,7 @@ func TestClientMessageTruncatedTo240Runes(t *testing.T) {
 	assert.Nil(t, got.Parent, "no parents -> nil parent")
 }
 
-func TestClientDefaultBranchForkAware(t *testing.T) {
+func TestClientDefaultBranch(t *testing.T) {
 	srv := githubtest.NewServer(t)
 	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
 	srv.HandleJSON("/repos/fork/repo", []byte(`{"fork":true,"owner":{"login":"fork"},"default_branch":"main","source":{"owner":{"login":"upstream"},"default_branch":"trunk"}}`))
@@ -124,7 +124,7 @@ func TestClientDefaultBranchForkAware(t *testing.T) {
 
 	b, err = c.defaultBranch(t.Context(), "fork/repo")
 	require.NoError(t, err)
-	assert.Equal(t, "upstream:trunk", b, "forks follow source")
+	assert.Equal(t, "fork:main", b, "a fork has its own default branch")
 }
 
 func TestClientPRBranchAndMergeBase(t *testing.T) {

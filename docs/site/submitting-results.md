@@ -98,6 +98,7 @@ Only results for commits on the default branch enter a benchmark's history.
   It also turns a shortened SHA of at least seven digits into the full one.
   Prefer the full SHA: a shortened one stays as it is when GitHub does not
   answer, and its results then never enter the history of `main`.
+  For a repository that is a GitHub fork, the default branch is the fork's own.
 - **Without them**, it goes by your fields. A result that sets `github.branch` or
   `github.pr_number` is not on the default branch, whatever the branch is
   called. A CI job that sends `github.branch` on every run, `main` included,
