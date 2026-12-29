@@ -153,6 +153,11 @@ func expandSubmitPositionals(cmd *cobra.Command, positionals []string) ([]string
 			return nil, commandUsageError(cmd, "malformed glob %q: %s", positional, err)
 		}
 		if len(matches) == 0 {
+			// Harnesses put brackets in file names, such as sort[1000].json.
+			if _, err := os.Stat(positional); err == nil {
+				fixtures = append(fixtures, positional)
+				continue
+			}
 			return nil, commandUsageError(cmd, "glob %q matched no files", positional)
 		}
 		fixtures = append(fixtures, matches...)
@@ -343,6 +348,13 @@ func submitBody(
 	})
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		err = fmt.Errorf("submit to %s: %w", server, err)
+		result.Error = err.Error()
+		return result, err
+	}
+	// After some redirects, HTTP clients repeat a POST as a GET. The answer to
+	// that is not about the result, so report the address instead.
+	if final := resp.HTTPResponse.Request; final != nil && final.Method != http.MethodPost {
+		err = fmt.Errorf("submit to %s: the server redirects to %s and the result was not stored; use that server's address", server, final.URL)
 		result.Error = err.Error()
 		return result, err
 	}

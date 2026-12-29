@@ -34,7 +34,7 @@ func ciReevaluateCommand(stdout io.Writer) *cobra.Command {
 			if response.JSON200 == nil {
 				return statusError(response.HTTPResponse, response.Body)
 			}
-			return json.MarshalWrite(stdout, response.JSON200)
+			return json.MarshalWrite(stdout, response.JSON200, keepNull)
 		},
 	})
 	cmd.Flags().StringVar(&server, "server", "", "BenchDB server URL")

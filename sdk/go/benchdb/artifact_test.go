@@ -1,6 +1,7 @@
 package benchdb_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -67,6 +68,46 @@ func TestUploadArtifactContentLength(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusCreated, response.StatusCode)
+		})
+	}
+}
+
+func TestUploadArtifactSendsTheFileUnchanged(t *testing.T) {
+	const payload = `{"samples": [1, 2]}`
+	for _, tc := range []struct {
+		name        string
+		contentType *string
+		want        string
+	}{
+		{name: "no content type", want: "application/octet-stream"},
+		{name: "JSON", contentType: new("application/json"), want: "application/json"},
+		{name: "JSON with charset", contentType: new("application/json; charset=utf-8"), want: "application/json; charset=utf-8"},
+		{name: "vendor JSON", contentType: new("application/vnd.example.trace+json"), want: "application/vnd.example.trace+json"},
+		{name: "text", contentType: new("text/plain"), want: "text/plain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, tc.want, r.Header.Get("Content-Type"))
+				assert.Equal(t, int64(len(payload)), r.ContentLength)
+				data, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.True(t, bytes.Equal([]byte(payload), data), "the file arrived as %q", data)
+				w.WriteHeader(http.StatusCreated)
+			}))
+			t.Cleanup(server.Close)
+			client, err := benchdb.NewHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			var body benchdb.UploadResultArtifactBody
+			body.InitFromBytes([]byte(payload), "trace.json")
+
+			_, err = client.UploadResultArtifactWithResponse(t.Context(), &benchdb.UploadResultArtifactRequestOptions{
+				PathParams: &benchdb.UploadResultArtifactPath{ID: "result-1"},
+				Query:      &benchdb.UploadResultArtifactQuery{Name: "trace.json"},
+				Header:     &benchdb.UploadResultArtifactHeaders{ContentType: tc.contentType},
+				Body:       &body,
+			})
+
+			require.NoError(t, err)
 		})
 	}
 }

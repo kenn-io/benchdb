@@ -130,8 +130,12 @@ func bearerRequestEditor(bearer string) runtime.RequestEditorFn {
 	}
 }
 
+// keepNull prints an object that the server sent as null as null again. The
+// default is {}, which makes a successful result look like a failed one.
+var keepNull = json.FormatNilMapAsNull(true)
+
 func writeJSONLine(stdout io.Writer, value any) error {
-	out, err := json.Marshal(value)
+	out, err := json.Marshal(value, keepNull)
 	if err != nil {
 		return fmt.Errorf("encode output: %w", err)
 	}

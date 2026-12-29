@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"mime"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,7 +42,7 @@ func (a *Artifacts) Upload(ctx context.Context, resultID, name, kind, mediaType 
 	if name == "" {
 		return nil, &ValidationError{Message: "artifact name is required"}
 	}
-	if _, _, err := mime.ParseMediaType(mediaType); err != nil {
+	if parsed, _, err := mime.ParseMediaType(mediaType); err != nil || !strings.Contains(parsed, "/") || strings.Contains(parsed, "*") {
 		return nil, &ValidationError{Message: "artifact media type must be a valid MIME type"}
 	}
 	if _, err := a.store.GetBenchmarkResultByID(ctx, resultID); err != nil {

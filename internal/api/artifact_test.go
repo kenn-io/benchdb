@@ -144,6 +144,11 @@ func TestArtifactStorageLifecycle(t *testing.T) {
 		})
 	}
 
+	for _, mediaType := range []string{"json", "*/*", "text/*"} {
+		refused := tapi.Post(uploadPath+"?name=file", "Authorization: Bearer "+testToken, "Content-Type: "+mediaType, bytes.NewReader(nil))
+		assert.Equal(t, http.StatusUnprocessableEntity, refused.Code, mediaType)
+	}
+
 	// Each upload gets an identity, even when filenames repeat. Empty files
 	// and arbitrary kinds/media types are valid attachments.
 	for range 17 {

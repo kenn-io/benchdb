@@ -2603,6 +2603,69 @@ func TestSubmitArrayFilePrintsReceiptsBeforeAnInvalidEntry(t *testing.T) {
 	assert.Contains(t, got[2].Error, path+"[2]")
 }
 
+func TestSubmitAcceptsAFileNameWithBrackets(t *testing.T) {
+	var submissions atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		submissions.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":"one","history_fingerprint":"fp"}`)
+	}))
+	t.Cleanup(server.Close)
+	result, err := os.ReadFile(filepath.Join("testdata", "result.json"))
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "sort[1000].json")
+	require.NoError(t, os.WriteFile(path, result, 0o600))
+
+	var stderr bytes.Buffer
+	code := run([]string{"results", "submit", path, "--server", server.URL}, io.Discard, &stderr)
+
+	assert.Zero(t, code, stderr.String())
+
+	assert.EqualValues(t, 1, submissions.Load())
+}
+
+func TestSubmitThroughARedirect(t *testing.T) {
+	path := filepath.Join("testdata", "result.json")
+	result, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var stored atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					http.NotFound(w, r)
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.JSONEq(t, string(result), string(body))
+				stored.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, `{"id":"one","history_fingerprint":"fp"}`)
+			}))
+			t.Cleanup(target.Close)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+r.URL.Path, status)
+			}))
+			t.Cleanup(server.Close)
+			var stderr bytes.Buffer
+
+			code := run([]string{"results", "submit", path, "--server", server.URL}, io.Discard, &stderr)
+
+			if status == http.StatusPermanentRedirect {
+				assert.Zero(t, code, stderr.String())
+				assert.EqualValues(t, 1, stored.Load())
+				return
+			}
+			assert.Equal(t, 1, code)
+			assert.Contains(t, stderr.String(), target.URL)
+			assert.Zero(t, stored.Load())
+		})
+	}
+}
+
 func TestSubmitPreservesExplicitNullError(t *testing.T) {
 	pool, _ := dbtest.NewPool(t)
 	store := db.NewStore(pool)
@@ -2668,6 +2731,13 @@ func TestResultsGetIntegration(t *testing.T) {
 	assert.Equal(t, submitted.ID, got.ID)
 	assert.Equal(t, submitted.HistoryFingerprint, got.HistoryFingerprint)
 	assert.True(t, strings.HasSuffix(stdout.String(), "\n"), "stdout should be one JSON line")
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &raw))
+	for _, field := range []string{"error", "validation", "optional_benchmark_info"} {
+		value, present := raw[field]
+		assert.True(t, present, field)
+		assert.Nil(t, value, field)
+	}
 }
 
 func TestCompareCommandIntegration(t *testing.T) {
