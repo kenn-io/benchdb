@@ -87,19 +87,6 @@ func TestClientCommitInfoNullAuthor(t *testing.T) {
 	assert.NotEmpty(t, got.AuthorName, "commit.author.name is still present")
 }
 
-func TestClientMessageTruncatedTo240Runes(t *testing.T) {
-	long := strings.Repeat("ä", 300) // multibyte: truncation must count runes
-	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"committer":{"date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
-	srv := githubtest.NewServer(t)
-	srv.HandleJSON("/repos/org/repo/commits/s", []byte(body))
-	c := NewGitHubClient("", srv.URL)
-
-	got, err := c.commitInfo(t.Context(), "org/repo", "s")
-	require.NoError(t, err)
-	assert.Equal(t, strings.Repeat("ä", 240), got.Message)
-	assert.Nil(t, got.Parent, "no parents -> nil parent")
-}
-
 func TestCommitsAreOrderedByWhenTheyLanded(t *testing.T) {
 	landed := func(authored, committed string) time.Time {
 		var raw commitJSON
@@ -124,6 +111,19 @@ func TestCommitsAreOrderedByWhenTheyLanded(t *testing.T) {
 		assert.Truef(t, order[i-1].Before(order[i]), "commit %d at %s must come before %s", i, order[i-1], order[i])
 	}
 	assert.Equal(t, pushed, landed("2026-03-12T12:00:00Z", "2026-03-10T12:00:00Z"), "an author's clock may be ahead")
+}
+
+func TestClientMessageTruncatedTo240Runes(t *testing.T) {
+	long := strings.Repeat("ä", 300) // multibyte: truncation must count runes
+	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"committer":{"date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo/commits/s", []byte(body))
+	c := NewGitHubClient("", srv.URL)
+
+	got, err := c.commitInfo(t.Context(), "org/repo", "s")
+	require.NoError(t, err)
+	assert.Equal(t, strings.Repeat("ä", 240), got.Message)
+	assert.Nil(t, got.Parent, "no parents -> nil parent")
 }
 
 func TestClientDefaultBranchForkAware(t *testing.T) {
