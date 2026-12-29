@@ -646,9 +646,9 @@ Pass the commit being built as
 `--build-arg BENCHDB_REVISION=$(git rev-parse HEAD)`. The build context
 excludes `.git`, so without this argument the image does not know its
 revision. `GET /api/ping` reports the revision, and the dashboard shows its
-first seven characters at the bottom of the sidebar. The release workflow, the
+first seven characters at the bottom of the sidebar. Released images, the
 `make build-benchdb-container-image` target, and `scripts/go_deploy_runtime.sh`
-already pass it.
+already have it. `benchdb --version` prints the release and the revision.
 
 The image is based on [distroless](https://github.com/GoogleContainerTools/distroless)
 Debian and runs as UID and GID `65532`. It has no shell, package manager, or
@@ -701,30 +701,30 @@ and code-generation commands for development.
 
 ## Releases and CI
 
-Publishing a stable GitHub release in `kenn-io/benchdb` runs
-`.github/workflows/release.yml`. Drafts and prereleases do not publish.
+Maintainers publish releases from commits on `main` that passed CI. Each stable
+release `vX.Y.Z` has:
 
-1. The workflow checks the tag. It must have the form `vMAJOR.MINOR.PATCH`,
-   with no leading zeroes and no prerelease suffix, and its commit must
-   already be merged into `origin/main`.
-2. It builds that exact commit from `Dockerfile.server` for `linux/amd64` and
-   `linux/arm64`.
-3. It publishes only `ghcr.io/kenn-io/benchdb:<tag>`, for example
-   `ghcr.io/kenn-io/benchdb:v1.2.3`.
-4. It records the immutable `ghcr.io/kenn-io/benchdb@sha256:...` reference in
-   the job summary. Pin deployments to that digest.
+- the server image `ghcr.io/kenn-io/benchdb:X.Y.Z` for `linux/amd64` and
+  `linux/arm64`. The image version has no `v`. The `stable` tag follows the newest
+  stable release.
+- a [GitHub release](https://github.com/kenn-io/benchdb/releases) with notes, one
+  `benchdb` archive for each of Linux, macOS, and Windows on amd64 and arm64, and
+  `SHA256SUMS`.
 
-The workflow does not create tags, publish prereleases, or migrate live
-installs. Pull requests that change image inputs or the workflow build both
-platforms without publishing. Run
-`python3 -B -m unittest scripts.test_release_image` to test tag validation
-locally.
+Pin deployments to the image digest. To look it up:
 
-Before the first release reaches app-store packaging, an operator must
-publish the first stable GitHub release, make the GHCR package public in its
-package settings, and verify an unauthenticated pull by digest. New packages
-are private by default; see GitHub's
-[container registry documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#pushing-container-images).
+```bash
+docker buildx imagetools inspect ghcr.io/kenn-io/benchdb:X.Y.Z
+```
+
+Use the archives for the command line. They hold only the `benchdb` program,
+without the DuckDB extensions that a server needs, so run servers from the image.
+
+A release does not migrate live installs.
+
+Release builds use the `oci-amd64` and `oci-arm64` targets in `docker-bake.hcl`.
+Pull requests that change the image build the same targets and load the packaged
+DuckDB extensions, without publishing anything.
 
 Continuous integration runs `.github/workflows/ci.yml`. Its jobs cover Go,
 web, docs, dashboard screenshots, code-generation drift, binary builds, the

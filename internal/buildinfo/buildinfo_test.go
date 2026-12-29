@@ -8,16 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The image build sets the revision with this exact link flag; renaming the
-// package or variable would otherwise make it silently do nothing.
-func TestImageLinkFlagSetsRevision(t *testing.T) {
+// Image and release builds set these with link flags; renaming the package or a
+// variable would otherwise make them silently do nothing.
+func TestLinkFlagsDescribeTheBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a binary")
 	}
-	const commit = "0123456789abcdef0123456789abcdef01234567"
-	out, err := exec.CommandContext(t.Context(), "go", "run",
-		"-ldflags", "-X go.kenn.io/benchdb/internal/buildinfo.revision="+commit,
-		"./testdata/printrevision").CombinedOutput()
+	const buildinfo = "-X go.kenn.io/benchdb/internal/buildinfo."
+	out, err := exec.CommandContext(t.Context(), "go", "run", "-ldflags",
+		buildinfo+"version=v1.2.3 "+buildinfo+"revision=0123456789abcdef0123456789abcdef01234567 "+
+			buildinfo+"date=2026-12-29T10:00:00Z",
+		"./testdata/printsummary").CombinedOutput()
 	require.NoError(t, err, string(out))
-	assert.Equal(t, commit, string(out))
+	assert.Equal(t, "v1.2.3 (0123456789ab, 2026-12-29T10:00:00Z)", string(out))
 }

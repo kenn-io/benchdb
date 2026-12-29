@@ -19,8 +19,10 @@ ARG TARGETOS
 ARG TARGETARCH
 # The build context excludes .git, so the commit comes in as a build argument.
 ARG BENCHDB_REVISION=""
+ARG BENCHDB_VERSION=""
+ARG BENCHDB_BUILD_DATE=""
 RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-    -ldflags "-X go.kenn.io/benchdb/internal/buildinfo.revision=${BENCHDB_REVISION}" \
+    -ldflags "-X go.kenn.io/benchdb/internal/buildinfo.revision=${BENCHDB_REVISION} -X go.kenn.io/benchdb/internal/buildinfo.version=${BENCHDB_VERSION} -X go.kenn.io/benchdb/internal/buildinfo.date=${BENCHDB_BUILD_DATE}" \
     -o /out/benchdb ./cmd/benchdb
 RUN scripts/install_duckdb_extensions.sh /out/duckdb/extensions
 # The final image has no shell to create the archive directory.

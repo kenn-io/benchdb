@@ -15,9 +15,8 @@ through backup, restore, and deployment.
 
 ## How versions and migrations work
 
-Stable releases publish the server image as `ghcr.io/kenn-io/benchdb:<tag>`,
-for example `ghcr.io/kenn-io/benchdb:v1.2.3`. Each release's workflow summary
-records the image digest. Pin deployments to that digest. See
+Stable releases publish the server image as `ghcr.io/kenn-io/benchdb:X.Y.Z`,
+for example `ghcr.io/kenn-io/benchdb:1.2.3`. Pin deployments to its digest. See
 [Releases and CI](operations.md#releases-and-ci). Until the first release,
 build the image from a commit on `main`.
 
@@ -128,9 +127,9 @@ with `--cursor`. See
 
 ## Upgrade in place
 
-1. Choose the new image and note its digest. For a release, copy the
-   `ghcr.io/kenn-io/benchdb@sha256:...` reference from the release workflow
-   summary. Retain the current image or binary for rollback.
+1. Choose the new image and note its digest. For a release, look it up as
+   described in [Releases and CI](operations.md#releases-and-ci). Retain the
+   current image or binary for rollback.
 2. Stop every server and result publisher. Keep them stopped through backup
    and migration. A running server's status worker takes work from the queue
    that migrations fill. An old server would score re-queued statuses with
