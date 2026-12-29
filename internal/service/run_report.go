@@ -179,7 +179,8 @@ func (r *RunReports) Reevaluate(ctx context.Context, runID string) (*RunReportSu
 		}
 		// Finalization checks the stored manifest under the run lock. Recheck
 		// those logical measurements here, including archived results. Report
-		// rows may omit commitless runs or repeat results across metadata groups.
+		// rows may omit commitless runs, and older reports repeat a run for each
+		// variant of its tags.
 		actual, err := transaction.SelectRunResultIDs(ctx, runID)
 		if err != nil {
 			return storage.RunReport{}, err

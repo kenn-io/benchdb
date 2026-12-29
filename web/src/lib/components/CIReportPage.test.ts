@@ -31,6 +31,13 @@ it("opens a saved report without requesting a live comparison", async () => {
   expect(screen.getByText(/Saved report/)).toBeInTheDocument();
 });
 
+it("opens a saved report that lists one run twice", async () => {
+  const [run] = report.runs;
+  GET.mockResolvedValue({ status: 200, data: { ...report, runs: [run, { ...run }], evaluated_at: "2026-09-30T12:00:00Z", analysis_version: 1 } });
+  render(CIReportPage, { props: { query: { ...QUERY, saved: true } } });
+  expect(await screen.findAllByRole("region", { name: "Run ci-run" })).toHaveLength(2);
+});
+
 const report = {
   repository: "https://github.com/benchdb/demo",
   commit_sha: "c4",

@@ -110,11 +110,12 @@ SELECT br.run_id,min(br."timestamp") AS first_result_at,max(br."timestamp") AS l
 count(*) AS result_count,count(*) FILTER(WHERE br.error IS NOT NULL) AS error_count,
 count(DISTINCT br.history_fingerprint) AS series_count,count(DISTINCT br.batch_id) AS batch_count,
 list(DISTINCT h.name ORDER BY h.name) AS machine_names,
-arg_max(struct_pack(id:=br.id,run_reason:=br.run_reason,run_tags:=br.run_tags,batch_id:=br.batch_id,
+arg_max(br.batch_id,(br."timestamp",br.id)) FILTER(WHERE br.batch_id IS NOT NULL) AS latest_batch_id,
+arg_max(struct_pack(id:=br.id,run_reason:=br.run_reason,run_tags:=br.run_tags,
 commit_repo_url:=br.commit_repo_url,commit_id:=br.commit_id),(br."timestamp",br.id)) AS latest
 FROM @results br JOIN @hardware h ON h.id=br.hardware_id GROUP BY br.run_id)
 SELECT a.run_id,a.first_result_at,a.last_result_at,a.result_count,a.error_count,a.series_count,a.batch_count,
-a.machine_names,a.latest.id,a.latest.run_reason,a.latest.run_tags,a.latest.batch_id,a.latest.commit_repo_url,
+a.machine_names,a.latest.id,a.latest.run_reason,a.latest.run_tags,a.latest_batch_id,a.latest.commit_repo_url,
 c.sha,c.repository,c.message,c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
 FROM aggregated a LEFT JOIN @commit c ON c.id=a.latest.commit_id
 ORDER BY a.last_result_at DESC,a.run_id DESC`

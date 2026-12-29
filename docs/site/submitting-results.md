@@ -79,7 +79,7 @@ These fields make results easier to compare and audit:
 | `tags` | Every benchmark dimension that defines the time series, such as row count or codec. |
 | `context` | Toolchain, language, runtime, and other settings that must match for two results to be compared. |
 | `run_reason` | `pull request`, `nightly`, `manual`, or similar. When two baseline runs cover the same benchmarks, CI reports prefer the one with the same reason. It does not control history membership. |
-| `run_tags` | CI system, suite, shard, language, or benchmark family. |
+| `run_tags` | CI system, suite, shard, language, or benchmark family. Jobs that share a `run_id` may use different tags; a CI report shows the run once, with the tags that all its results share. |
 | `run_tags.base-sha` | For a pull-request run that measures the pull request merged onto the default branch, the full 40-character lowercase SHA of the default-branch commit it was merged onto. CI reports and Runs page verdicts then compare against that commit instead of the fork point. See [baseline modes](ci-reporting.md#baseline-modes). |
 | `batch_id` | Groups related runs. |
 | `github.pr_number` | Pull request number. BenchDB uses it to look up the branch through the GitHub API. |

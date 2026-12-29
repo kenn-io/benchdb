@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -374,6 +377,63 @@ func validateExplicitBaselineRunIDs(q CIReportQuery) error {
 	}
 }
 
+// runsByCommits and runsByIDs read each run once, whatever the tags and
+// reasons of its results.
+func (r *CIReporter) runsByCommits(ctx context.Context, repository string, shas []string) ([]storage.CIReportRunRow, error) {
+	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, shas)
+	if err != nil {
+		return nil, err
+	}
+	return mergeCIReportRuns(rows)
+}
+
+func (r *CIReporter) runsByIDs(ctx context.Context, runIDs []string) ([]storage.CIReportRunRow, error) {
+	rows, err := r.store.SelectCIReportRunsByIDs(ctx, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	return mergeCIReportRuns(rows)
+}
+
+// mergeCIReportRuns joins the rows of one run on one commit. CI jobs that
+// share a run ID can tag their results differently, for example by shard, and
+// the store returns a row for each variant. The merged run keeps the reason
+// and the tags that every variant has.
+func mergeCIReportRuns(rows []storage.CIReportRunRow) ([]storage.CIReportRunRow, error) {
+	type runKey struct{ runID, commitID, repository string }
+	out := make([]storage.CIReportRunRow, 0, len(rows))
+	index := make(map[runKey]int, len(rows))
+	for _, row := range rows {
+		key := runKey{row.RunID, metaCommitID(row), commit.NormalizeRepoURL(row.CommitRepoURL)}
+		at, seen := index[key]
+		if !seen {
+			index[key] = len(out)
+			out = append(out, row)
+			continue
+		}
+		run := &out[at]
+		if derefString(run.RunReason) != derefString(row.RunReason) {
+			run.RunReason = nil
+		}
+		tags, err := jsonObject(run.RunTags)
+		if err != nil {
+			return nil, err
+		}
+		others, err := jsonObject(row.RunTags)
+		if err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(tags, func(name string, value any) bool {
+			other, ok := others[name]
+			return !ok || !reflect.DeepEqual(value, other)
+		})
+		if run.RunTags, err = json.Marshal(tags, json.Deterministic(true)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 type ciReportRunSelection struct {
 	repository     string
 	commitSHA      *string
@@ -403,13 +463,13 @@ func (r *CIReporter) selectCIReportRuns(ctx context.Context, q CIReportQuery) (c
 func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) (ciReportRunSelection, error) {
 	repository := commit.NormalizeRepoURL(q.Repository)
 	sha := strings.TrimSpace(q.CommitSHA)
-	rows, err := r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+	rows, err := r.runsByCommits(ctx, repository, []string{sha})
 	if err == nil && len(rows) == 0 {
 		// Same order as for submissions: the SHA as given, then the full one.
 		if sha, err = fullCommitSHA(ctx, r.store, repository, sha); err != nil {
 			return ciReportRunSelection{}, err
 		}
-		rows, err = r.store.SelectCIReportRunsByCommits(ctx, repository, []string{sha})
+		rows, err = r.runsByCommits(ctx, repository, []string{sha})
 	}
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by commit: %w", err)
@@ -428,7 +488,7 @@ func (r *CIReporter) selectCommitModeRuns(ctx context.Context, q CIReportQuery) 
 }
 
 func (r *CIReporter) selectRunOnlyRuns(ctx context.Context, runIDs []string) (ciReportRunSelection, error) {
-	rows, err := r.store.SelectCIReportRunsByIDs(ctx, runIDs)
+	rows, err := r.runsByIDs(ctx, runIDs)
 	if err != nil {
 		return ciReportRunSelection{}, fmt.Errorf("select ci report runs by ids: %w", err)
 	}
@@ -728,7 +788,7 @@ func (r *CIReporter) selectExplicitBaselineRuns(
 		baselineByRunID[runID] = baselineRunIDs[i]
 	}
 
-	baselineRows, err := r.store.SelectCIReportRunsByIDs(ctx, baselineRunIDs)
+	baselineRows, err := r.runsByIDs(ctx, baselineRunIDs)
 	if err != nil {
 		return nil, fmt.Errorf("select ci report explicit baseline runs: %w", err)
 	}
@@ -768,7 +828,7 @@ func (r *CIReporter) selectExplicitBaselineRuns(
 		case len(rows) > 1:
 			selection.baselineError = &CIReportBaselineError{
 				Code:     CIReportBaselineErrorAmbiguousBaselineRun,
-				Message:  "explicit baseline run id matched multiple commits or run metadata groups",
+				Message:  "explicit baseline run id matched multiple commits",
 				RunID:    run.RunID,
 				Baseline: baseline,
 			}
@@ -924,7 +984,7 @@ func (r *CIReporter) findBaselineRun(
 	// more analytical reads. Run IDs can repeat on different commits.
 	shas := ciReportCommitSHAs(ancestry)
 	repository := commit.NormalizeRepoURL(contender.CommitRepoURL)
-	runs, err := r.store.SelectCIReportRunsByCommits(ctx, repository, shas)
+	runs, err := r.runsByCommits(ctx, repository, shas)
 	if err != nil {
 		return ciReportBaselineCandidate{}, nil, false, fmt.Errorf("select ci report baseline runs: %w", err)
 	}

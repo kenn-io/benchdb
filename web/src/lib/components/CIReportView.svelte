@@ -469,7 +469,7 @@
         <h2>No comparisons match the current filters</h2>
       </section>
     {:else}
-      {#each filteredRuns as entry (entry.run.run_id)}
+      {#each filteredRuns as entry (entry.run)}
         {@const run = entry.run}
         {@const comparisons = entry.comparisons}
         {@const missingComparisons = missingBaselineComparisons(comparisons)}
