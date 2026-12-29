@@ -737,9 +737,9 @@ func TestSubmitWithGitHubProviderEndToEnd(t *testing.T) {
 	srv.HandleStatus("/repos/org/repo/commits/deadbeef", http.StatusNotFound)
 	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, _ *http.Request) {
 		body := `[
-		 {"sha":"` + sha + `","commit":{"author":{"name":"Diana Clarke","date":"2021-02-25T01:02:51Z"},"message":"m"},"author":null,"parents":[]},
-		 {"sha":"gapcommit","commit":{"author":{"name":"dev","date":"2021-02-24T00:00:00Z"},"message":"gap"},"author":null,"parents":[]},
-		 {"sha":"oldtracked","commit":{"author":{"name":"dev","date":"2021-02-20T00:00:00Z"},"message":"old"},"author":null,"parents":[]}
+		 {"sha":"` + sha + `","commit":{"author":{"name":"Diana Clarke","date":"2021-02-25T01:02:51Z"},"committer":{"date":"2021-02-25T01:02:51Z"},"message":"m"},"author":null,"parents":[]},
+		 {"sha":"gapcommit","commit":{"author":{"name":"dev","date":"2021-02-24T00:00:00Z"},"committer":{"date":"2021-02-24T00:00:00Z"},"message":"gap"},"author":null,"parents":[]},
+		 {"sha":"oldtracked","commit":{"author":{"name":"dev","date":"2021-02-20T00:00:00Z"},"committer":{"date":"2021-02-20T00:00:00Z"},"message":"old"},"author":null,"parents":[]}
 		]`
 		_, _ = w.Write([]byte(body))
 	})

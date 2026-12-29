@@ -76,8 +76,9 @@ func serveHistory(t *testing.T, srv *githubtest.Server, n int, fail func(sha str
 			list = append(list, map[string]any{
 				"sha": fmt.Sprintf("c%d", i),
 				"commit": map[string]any{
-					"author":  map[string]any{"name": strings.Repeat("ü", 150), "date": historyDate(n - i).Format(time.RFC3339)},
-					"message": "msg",
+					"author":    map[string]any{"name": strings.Repeat("ü", 150), "date": historyDate(n - i).Format(time.RFC3339)},
+					"committer": map[string]any{"date": historyDate(n - i).Format(time.RFC3339)},
+					"message":   "msg",
 				},
 				"parents": parents,
 			})

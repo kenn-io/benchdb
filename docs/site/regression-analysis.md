@@ -49,6 +49,13 @@ rows and not a span of time. Results that share a commit timestamp share one
 window position, so retries and multi-machine runs do not shrink the window by
 submitting more rows.
 
+With GitHub credentials, commits are ordered by when they were committed, which
+for a rebase or squash merge is when they landed. Several commits of one rebased
+pull request can share that time; when more than one of them has results, the
+result submitted last counts as the latest. Commits that BenchDB stored before
+this rule keep the date they were written. Without credentials, a commit gets the
+time of its first result.
+
 - The rolling mean is the mean of the values in the window. Marking a result
   with `begins_distribution_change` restarts the rolling mean at that commit.
   The marked result starts the new level, so it reports no change of its own.

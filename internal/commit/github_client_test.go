@@ -87,9 +87,21 @@ func TestClientCommitInfoNullAuthor(t *testing.T) {
 	assert.NotEmpty(t, got.AuthorName, "commit.author.name is still present")
 }
 
+// A rebase or squash merge keeps the date a commit was written.
+func TestCommitTimeIsWhenItLanded(t *testing.T) {
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo/commits/s", []byte(`{"sha":"s","commit":{
+		"author":{"name":"a","date":"2026-03-07T09:00:00Z"},"committer":{"date":"2026-03-10T14:00:00+02:00"},"message":"m"},"parents":[]}`))
+
+	got, err := NewGitHubClient("", srv.URL).commitInfo(t.Context(), "org/repo", "s")
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), got.Timestamp)
+}
+
 func TestClientMessageTruncatedTo240Runes(t *testing.T) {
 	long := strings.Repeat("ä", 300) // multibyte: truncation must count runes
-	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
+	body := fmt.Sprintf(`{"sha":"s","commit":{"author":{"name":"a","date":"2021-01-01T00:00:00Z"},"committer":{"date":"2021-01-01T00:00:00Z"},"message":%q},"author":null,"parents":[]}`, long+"\nsecond line")
 	srv := githubtest.NewServer(t)
 	srv.HandleJSON("/repos/org/repo/commits/s", []byte(body))
 	c := NewGitHubClient("", srv.URL)

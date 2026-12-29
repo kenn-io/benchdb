@@ -147,8 +147,10 @@ type commitJSON struct {
 	Commit struct {
 		Author struct {
 			Name string `json:"name"`
-			Date string `json:"date"`
 		} `json:"author"`
+		Committer struct {
+			Date string `json:"date"`
+		} `json:"committer"`
 		Message string `json:"message"`
 	} `json:"commit"`
 	Author *struct {
@@ -161,14 +163,16 @@ type commitJSON struct {
 }
 
 // parseCommit converts a GitHub commit object to the column subset: first
-// parent, author date (the authored-at time, not the commit date), first
-// message line truncated to 240 characters, and the author identity (login and
-// avatar are null when GitHub cannot associate a user account). The name is cut
+// parent, commit date, first message line truncated to 240 characters, and the
+// author identity (login and avatar are null when GitHub cannot associate a user
+// account). The commit date orders history: a rebase or squash merge sets it to
+// the merge, while the author date can be older than commits already on the
+// branch. The name is cut
 // to the column's 100 characters, because Git does not limit it.
 func parseCommit(cj commitJSON) (parsedCommit, error) {
-	ts, err := time.Parse(time.RFC3339, cj.Commit.Author.Date)
+	ts, err := time.Parse(time.RFC3339, cj.Commit.Committer.Date)
 	if err != nil {
-		return parsedCommit{}, fmt.Errorf("parse commit author date %q: %w", cj.Commit.Author.Date, err)
+		return parsedCommit{}, fmt.Errorf("parse commit date %q: %w", cj.Commit.Committer.Date, err)
 	}
 	p := parsedCommit{
 		Sha:        cj.Sha,
