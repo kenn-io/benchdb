@@ -210,32 +210,23 @@ func (c *GitHubClient) commitInfo(ctx context.Context, spec, sha string) (parsed
 	return parseCommit(cj)
 }
 
-// defaultBranch returns the repo's default branch in "org:branch" form,
-// following source when the repo is a fork (legacy commit.py:657-674). It
+// defaultBranch returns the repo's default branch in "org:branch" form. A fork
+// uses its own branch, not the one of the project it was forked from: results
+// are kept per repository, and its own commits may never reach that project. It
 // fails for a private repository that the operator did not list.
 func (c *GitHubClient) defaultBranch(ctx context.Context, spec string) (string, error) {
 	var repo struct {
 		Private       bool   `json:"private"`
-		Fork          bool   `json:"fork"`
 		DefaultBranch string `json:"default_branch"`
 		Owner         struct {
 			Login string `json:"login"`
 		} `json:"owner"`
-		Source *struct {
-			DefaultBranch string `json:"default_branch"`
-			Owner         struct {
-				Login string `json:"login"`
-			} `json:"owner"`
-		} `json:"source"`
 	}
 	if err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s", c.baseURL, spec), &repo); err != nil {
 		return "", err
 	}
 	if repo.Private && !c.private[strings.ToLower(spec)] {
 		return "", errPrivateRepository
-	}
-	if repo.Fork && repo.Source != nil {
-		return repo.Source.Owner.Login + ":" + repo.Source.DefaultBranch, nil
 	}
 	return repo.Owner.Login + ":" + repo.DefaultBranch, nil
 }
