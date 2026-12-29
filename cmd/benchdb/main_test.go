@@ -2731,6 +2731,13 @@ func TestResultsGetIntegration(t *testing.T) {
 	assert.Equal(t, submitted.ID, got.ID)
 	assert.Equal(t, submitted.HistoryFingerprint, got.HistoryFingerprint)
 	assert.True(t, strings.HasSuffix(stdout.String(), "\n"), "stdout should be one JSON line")
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &raw))
+	for _, field := range []string{"error", "validation", "optional_benchmark_info"} {
+		value, present := raw[field]
+		assert.True(t, present, field)
+		assert.Nil(t, value, field)
+	}
 }
 
 func TestCompareCommandIntegration(t *testing.T) {

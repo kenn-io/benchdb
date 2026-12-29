@@ -222,7 +222,7 @@ func writeCIReport(cfg ciReportConfig, stdout io.Writer, report *benchdb.CIRepor
 	var err error
 	switch cfg.format {
 	case "json":
-		rendered, err = json.Marshal(report)
+		rendered, err = json.Marshal(report, keepNull)
 		if err != nil {
 			return fmt.Errorf("encode ci report: %w", err)
 		}
