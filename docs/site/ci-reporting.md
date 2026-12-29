@@ -50,6 +50,7 @@ or password login.
     printf 'run_ids=%s\n' "$RUN_IDS" >> "$GITHUB_OUTPUT"
 
 - name: Submit benchmark results
+  shell: bash # stops the job when a result is rejected, despite the pipe
   run: |
     benchdb results submit "bench-results/*.json" \
       --server "$BENCHDB_SERVER_URL" | tee benchdb-submit.jsonl
@@ -58,6 +59,7 @@ or password login.
   env:
     RUN_IDS: ${{ steps.run_ids.outputs.run_ids }}
   run: |
+    rm -f benchdb-report.md
     set +e
     benchdb ci report \
       --server "$BENCHDB_SERVER_URL" \
@@ -78,6 +80,13 @@ or password login.
 The `jq` expression reads `run_id` from both single-result files and array
 files. [Submitting results](submitting-results.md) covers file formats and
 `--jobs`.
+
+Keep `shell: bash` on the submit step. Without it, GitHub ignores the exit code
+of a command that is piped into `tee`: the job stays green when BenchDB rejects a
+result, and the report does not mention the missing benchmark.
+
+Delete the previous report before you make a new one. Otherwise a retry in the
+same workspace that cannot reach BenchDB publishes the old report and its status.
 
 Publish the Markdown summary even when the report exits `1`. A failing or
 `action_required` report is when the summary is most useful.
