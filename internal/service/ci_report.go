@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -427,7 +427,7 @@ func mergeCIReportRuns(rows []storage.CIReportRunRow) ([]storage.CIReportRunRow,
 			other, ok := others[name]
 			return !ok || !reflect.DeepEqual(value, other)
 		})
-		if run.RunTags, err = json.Marshal(tags); err != nil {
+		if run.RunTags, err = json.Marshal(tags, json.Deterministic(true)); err != nil {
 			return nil, err
 		}
 	}
