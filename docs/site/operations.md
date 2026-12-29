@@ -600,12 +600,15 @@ explicit operator authorization.
    from the current BenchDB baseline`.
    [Upgrading](upgrading.md#rebuild-a-database-from-a-pre-reset-build)
    explains the rebuild. It also refuses a ledger without BenchDB tables.
-4. Refuses a ledger left dirty by a failed migration, with `database is in a
-   dirty migration state at version N`.
+4. Refuses a ledger left dirty by a migration whose result is unknown, for
+   example after a lost connection, with `database is in a dirty migration state
+   at version N`.
 5. Refuses a database that is newer than the binary, with `database schema
    version N is newer than this binary (expects M); upgrade BenchDB`.
 6. Applies every pending migration in order and records each one in
-   `schema_migrations`. On an empty database it applies all of them.
+   `schema_migrations`. On an empty database it applies all of them. When
+   PostgreSQL refuses a migration, it undoes that migration, and the ledger
+   returns to the version before it. Fix the cause and run the command again.
 7. Checks that the database reached the binary's latest version and that key
    columns, constraints, and indexes exist, then prints
    `database schema is current`.
@@ -881,8 +884,8 @@ The script provides these deployment functions:
 | `build_and_push` | Builds the image with `BENCHDB_REVISION`, tags it with `BENCHDB_DEPLOY_VERSION`, and pushes it to ECR. |
 | `deploy_secrets_and_config` | Applies the Secret, the optional GitHub App key Secret, and the ConfigMap. |
 | `stop_serving` | Checks that the `benchdb-data` claim exists, scales the Deployment to zero, and waits for its pods to exit. |
-| `run_migrations` | Calls `stop_serving`, replaces any previous `benchdb-migration` Job, and starts `benchdb migrate`. It waits up to 24 hours and prints the completed Job's logs. It calls `exit` after checking success, so call it in a subshell. The Job has `backoffLimit: 0`, so a failed migration is not retried. |
-| `deploy` | Checks the archive claim, applies the Deployment and restarts it, then applies the Service, the ServiceMonitor when the cluster has its CRD, and the ingress on the clusters the script lists. Waits for the rollout. |
+| `run_migrations` | Calls `stop_serving`, replaces any previous `benchdb-migration` Job, and starts `benchdb migrate`. It waits up to 24 hours, stops as soon as the Job fails, and prints the Job's logs in both cases. The Job has `backoffLimit: 0`, so a failed migration is not retried. |
+| `deploy` | Checks the archive claim, applies the Deployment, which restarts the server and adds one revision, then applies the Service, the ServiceMonitor when the cluster has its CRD, and the ingress on the clusters the script lists. Waits for the rollout. |
 | `rollback` | Restores the previous Deployment revision, scales it to one replica, and waits for the rollout. It does not restore data or revert the schema. |
 
 After configuring the deployment environment and provisioning `benchdb-data`,
@@ -898,14 +901,14 @@ use this order:
    migration succeeds. A failed migration leaves serving stopped.
 
 After the backup succeeds, continue from a script that stops at the first
-failure. Because `run_migrations` ends with `exit`, call it in a subshell:
+failure:
 
 ```bash
 #!/usr/bin/env bash
 set -eo pipefail
 source scripts/go_deploy_runtime.sh
 
-( run_migrations )
+run_migrations
 deploy
 ```
 

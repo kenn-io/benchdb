@@ -170,8 +170,9 @@ with `--cursor`. See
     ```
 
     It prints `database schema is current` on success. On failure it exits
-    non-zero. Do not start the new server. Fix the cause, or
-    [roll back](#roll-back).
+    non-zero. Do not start the new server. If the error ends with `run migrate
+    again`, the failed migration changed nothing: fix the cause and repeat this
+    step. Otherwise, [roll back](#roll-back).
 
 5. Start the new server version with its persistent archive mounted at
    `BENCHDB_DATA_DIR`. Do this only after `migrate` succeeded.
@@ -188,8 +189,7 @@ the Benchmarks page reads "Updating statuses…".
 Operations describes how each deployment setup runs migrations before serving:
 
 - In Kubernetes, scale the Deployment to zero, run `run_migrations` from
-  `scripts/go_deploy_runtime.sh` in a subshell, and run `deploy` only if it
-  succeeded. See [Kubernetes](operations.md#kubernetes).
+  `scripts/go_deploy_runtime.sh`, and run `deploy` only if it succeeded. See [Kubernetes](operations.md#kubernetes).
 - In the Umbrel Compose example, a `migrate` service runs first, and the
   server waits for it to exit successfully. Change the pinned image digest and
   restart the app after taking the paired backup above. See
