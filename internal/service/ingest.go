@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,12 @@ func NewIngester(store storage.Store, commits commit.Provider) *Ingester {
 // partial-data error), get-or-create the related entities, resolve the commit,
 // compute the fingerprint, and insert the result row.
 func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, error) {
+	// PostgreSQL cannot store NUL characters. The output of a crashed benchmark
+	// can hold some, and losing them is better than losing the failure.
+	req.Error.Value, _ = withoutNUL(req.Error.Value).(map[string]any)
+	if err := validateNoNUL(req); err != nil {
+		return nil, err
+	}
 	if err := validateChangeAnnotations(req.ChangeAnnotations); err != nil {
 		return nil, err
 	}
@@ -96,7 +103,7 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	if err := validateTimestamp(req.Timestamp, time.Now()); err != nil {
 		return nil, err
 	}
-	if err := validateCommit(req.GitHub.Commit); err != nil {
+	if err := validateCommit(req.GitHub); err != nil {
 		return nil, err
 	}
 	// An unset CI variable leaves these blank instead of absent. Results of
@@ -143,10 +150,16 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	}
 
 	caseID, err := i.store.GetOrCreateCase(ctx, name, caseTagsJSON)
+	if errors.Is(err, storage.ErrValueTooLong) {
+		return nil, &ValidationError{Message: "tags are too large to identify a benchmark; move descriptive values to info"}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get-or-create case: %w", err)
 	}
 	contextID, err := i.store.GetOrCreateContext(ctx, contextJSON)
+	if errors.Is(err, storage.ErrValueTooLong) {
+		return nil, &ValidationError{Message: "context is too large to separate benchmark histories; move descriptive values to info"}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get-or-create context: %w", err)
 	}
@@ -160,6 +173,9 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 		return nil, err
 	}
 	hardwareID, err := i.store.GetOrCreateHardware(ctx, hwParams)
+	if errors.Is(err, storage.ErrValueTooLong) {
+		return nil, &ValidationError{Message: hwParams.Type + "_info is too large: shorten its name and other text values"}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get-or-create hardware: %w", err)
 	}
@@ -188,6 +204,9 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 			return nil, fmt.Errorf("resolve concurrent submission replay: %w", lookupErr)
 		}
 		return replaySubmission(existing, canonicalHash)
+	}
+	if errors.Is(err, storage.ErrValueTooLong) {
+		return nil, &ValidationError{Message: "run_id is too long"}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("insert benchmark result: %w", err)
@@ -422,12 +441,101 @@ func validateTimestamp(ts, now time.Time) error {
 }
 
 // validateCommit rejects a commit that no later lookup could find: reports trim
-// spaces around the commit they are asked for. An empty commit is allowed.
-func validateCommit(sha string) error {
-	if strings.TrimSpace(sha) != sha {
+// spaces around the commit they are asked for. An empty commit is allowed. The
+// lengths are those of the commit table, which also holds text from GitHub, so
+// its errors could not name the field.
+func validateCommit(github GitHubInfo) error {
+	if strings.TrimSpace(github.Commit) != github.Commit {
 		return &ValidationError{Message: "github.commit must not start or end with whitespace"}
 	}
+	if github.Commit == "" {
+		return nil
+	}
+	for _, field := range []struct {
+		name, value string
+		limit       int
+	}{
+		{"commit", github.Commit, 50},
+		{"repository", commit.NormalizeRepoURL(github.Repository), 300},
+		{"branch", derefString(github.Branch), 510},
+	} {
+		if utf8.RuneCountInString(field.value) > field.limit {
+			return &ValidationError{Message: fmt.Sprintf("github.%s must be at most %d characters", field.name, field.limit)}
+		}
+	}
 	return nil
+}
+
+// validateNoNUL names the first field that holds a NUL character.
+func validateNoNUL(req SubmitRequest) error {
+	req.Timestamp = time.Time{} // checked later, and not every date can be encoded
+	if req.Stats != nil {
+		// The samples are numbers. Skip them, since a result can hold many.
+		req.Stats = &StatsInput{Unit: req.Stats.Unit, TimeUnit: req.Stats.TimeUnit}
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("encode submission: %w", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("decode submission: %w", err)
+	}
+	return refuseNUL("", fields)
+}
+
+func refuseNUL(path string, value any) error {
+	switch v := value.(type) {
+	case string:
+		if strings.ContainsRune(v, 0) {
+			return &ValidationError{Message: path + " must not contain NUL characters"}
+		}
+	case []any:
+		for i, item := range v {
+			if err := refuseNUL(fmt.Sprintf("%s[%d]", path, i), item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if strings.ContainsRune(key, 0) {
+				return &ValidationError{Message: "the keys of " + path + " must not contain NUL characters"}
+			}
+			child := key
+			if path != "" {
+				child = path + "." + key
+			}
+			if err := refuseNUL(child, v[key]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func withoutNUL(value any) any {
+	strip := func(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+	switch v := value.(type) {
+	case string:
+		return strip(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = withoutNUL(item)
+		}
+		return out
+	case map[string]any:
+		if v == nil {
+			return v
+		}
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[strip(key)] = withoutNUL(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 func validateHardware(req SubmitRequest) error {

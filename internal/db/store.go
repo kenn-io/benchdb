@@ -93,10 +93,23 @@ func getOrCreate(
 		return id, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return "", valueTooLong(err)
 	}
 	// ON CONFLICT DO NOTHING raced: the row now exists, written by another tx.
 	return sel(ctx)
+}
+
+// valueTooLong turns PostgreSQL's refusal of an oversized value into
+// storage.ErrValueTooLong, because sending it again cannot help. An index
+// refuses entries over about 2,700 bytes after compression, so the limit
+// cannot be checked before the insert.
+func valueTooLong(err error) error {
+	const stringDataRightTruncation, programLimitExceeded = "22001", "54000"
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || (pgErr.Code != stringDataRightTruncation && pgErr.Code != programLimitExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", storage.ErrValueTooLong, err)
 }
 
 // GetOrCreateCase returns the id of the case with this name and tags, inserting
@@ -1044,7 +1057,7 @@ func (s *Store) InsertBenchmarkResult(ctx context.Context, p storage.InsertBench
 		return "", storage.ErrConflict
 	}
 	if err != nil {
-		return "", err
+		return "", valueTooLong(err)
 	}
 	return inserted, tx.Commit(ctx)
 }

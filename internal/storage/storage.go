@@ -25,6 +25,9 @@ var ErrNotFound = errors.New("storage: entity not found")
 // ErrConflict marks a unique submission-key race that the service resolves by lookup.
 var ErrConflict = errors.New("storage: entity conflict")
 
+// ErrValueTooLong marks a value that exceeds a column's or an index's limit.
+var ErrValueTooLong = errors.New("storage: the value is too long to store")
+
 // ErrRunFinalized rejects new measurements after a report seals the run.
 var ErrRunFinalized = errors.New("benchmark run is finalized")
 

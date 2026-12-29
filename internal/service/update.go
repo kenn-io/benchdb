@@ -16,6 +16,9 @@ import (
 // null-valued key — that is how a key is deleted. Only change_annotations is
 // updatable; everything else on the result is immutable.
 func (i *Ingester) UpdateChangeAnnotations(ctx context.Context, id string, given map[string]any) error {
+	if err := refuseNUL("change_annotations", given); err != nil {
+		return err
+	}
 	if err := validateChangeAnnotations(given); err != nil {
 		return err
 	}
