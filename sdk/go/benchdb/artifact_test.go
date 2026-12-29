@@ -90,7 +90,7 @@ func TestUploadArtifactSendsTheFileUnchanged(t *testing.T) {
 				assert.Equal(t, int64(len(payload)), r.ContentLength)
 				data, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
-				assert.Equal(t, payload, string(data))
+				assert.Equal(t, []byte(payload), data)
 				w.WriteHeader(http.StatusCreated)
 			}))
 			t.Cleanup(server.Close)
