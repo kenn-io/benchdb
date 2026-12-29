@@ -149,6 +149,31 @@ func TestMigrateRejectsDirtyVersion(t *testing.T) {
 	require.ErrorContains(t, err, "dirty migration state at version 1")
 }
 
+func TestMigrateCanRunAgainAfterARefusedMigration(t *testing.T) {
+	pool, ctx := dbtest.NewEmptyPool(t)
+	applyBaselineSchema(t, ctx, pool)
+	createMigrationLedger(t, ctx, pool, 1, false)
+	// Operators share one URL between the server and migrate, so it can hold
+	// pool settings.
+	databaseURL := pool.Config().ConnString() + "&pool_max_conns=4&lock_timeout=100ms"
+	impatient, err := pgxpool.New(ctx, databaseURL)
+	require.NoError(t, err)
+	t.Cleanup(impatient.Close)
+	blocker, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = blocker.Exec(ctx, `LOCK TABLE benchmark_result IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+
+	err = db.Migrate(ctx, impatient)
+
+	require.ErrorContains(t, err, "lock timeout")
+	require.ErrorContains(t, err, "the database is at version 1; fix the cause and run migrate again")
+	require.NoError(t, blocker.Rollback(ctx))
+	require.NoError(t, db.Migrate(ctx, impatient))
+	assertCurrentMigration(t, ctx, pool)
+}
+
 func TestMigrateRejectsPreResetMigrationVersion(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
 	applyBaselineSchema(t, ctx, pool)

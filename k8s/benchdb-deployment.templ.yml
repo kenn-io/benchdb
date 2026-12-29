@@ -24,6 +24,8 @@ spec:
     metadata:
       labels:
         app: benchdb
+      annotations:
+        kubectl.kubernetes.io/restartedAt: "{{BENCHDB_DEPLOYED_AT}}"
     spec:
       securityContext:
         fsGroup: 65532

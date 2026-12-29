@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -15,9 +14,12 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratedb "github.com/golang-migrate/migrate/v4/database"
 	migratepgx "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
@@ -54,10 +56,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (returnErr error) {
 		return fmt.Errorf("load embedded migrations: %w", err)
 	}
 
-	sqlDB, err := sql.Open("pgx", pool.Config().ConnString())
-	if err != nil {
-		return fmt.Errorf("open migration database: %w", err)
-	}
+	// The parsed settings leave out pool options such as pool_max_conns, which
+	// PostgreSQL would reject.
+	sqlDB := stdlib.OpenDB(*pool.Config().ConnConfig)
 	sqlDB.SetMaxOpenConns(1)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()
@@ -105,7 +106,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (returnErr error) {
 		)
 	}
 	if err := migrator.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
+		restored, restoreErr := restoreMigrationVersion(migrator, sourceDriver, err)
+		if restored == migratedb.NilVersion {
+			return fmt.Errorf("apply migrations: %w", errors.Join(err, restoreErr))
+		}
+		return fmt.Errorf("apply migrations: %w\nthe failed migration changed nothing and the database is at version %d; fix the cause and run migrate again", err, restored)
 	}
 	version, dirty, err = databaseDriver.Version()
 	if err != nil {
@@ -118,6 +123,38 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (returnErr error) {
 		return fmt.Errorf("verify migrated schema: %w", err)
 	}
 	return nil
+}
+
+// restoreMigrationVersion clears the dirty mark that golang-migrate sets before
+// it runs a file, and returns the version the database is at. It does so only
+// when PostgreSQL refused a statement: a file is sent as one query, so
+// PostgreSQL has then undone all of it. After a lost connection the outcome is
+// unknown and the mark stays. Migration files must not contain transaction
+// commands such as COMMIT, which would break this. It returns NilVersion when
+// it restored nothing.
+func restoreMigrationVersion(migrator *migrate.Migrate, files source.Driver, failure error) (int, error) {
+	failed, ok := errors.AsType[migratedb.Error](failure)
+	if !ok {
+		return migratedb.NilVersion, nil
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](failed.OrigErr); !ok {
+		return migratedb.NilVersion, nil
+	}
+	version, dirty, err := migrator.Version()
+	if err != nil || !dirty {
+		return migratedb.NilVersion, err
+	}
+	previous, err := files.Prev(version)
+	if errors.Is(err, fs.ErrNotExist) {
+		return migratedb.NilVersion, nil
+	}
+	if err != nil {
+		return migratedb.NilVersion, err
+	}
+	if err := migrator.Force(int(previous)); err != nil {
+		return migratedb.NilVersion, fmt.Errorf("restore migration version %d: %w", previous, err)
+	}
+	return int(previous), nil
 }
 
 func verifyMigrationTarget(ctx context.Context, conn *pgx.Conn) error {

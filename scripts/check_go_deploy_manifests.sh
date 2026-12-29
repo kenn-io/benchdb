@@ -277,24 +277,6 @@ require_key_sets_equal() {
 	fi
 }
 
-require_log_order() {
-	local file="$1"
-	local first="$2"
-	local second="$3"
-	if ! python3 - "$file" "$first" "$second" <<'PY'
-import sys
-
-lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-first = next((i for i, line in enumerate(lines) if sys.argv[2] in line), None)
-second = next((i for i, line in enumerate(lines) if sys.argv[3] in line), None)
-if first is None or second is None or first >= second:
-    raise SystemExit(1)
-PY
-	then
-		record_failure "unexpected command order in $file: $first before $second"
-	fi
-}
-
 require_service_apply_before_ingress_branch() {
 	local file="$1"
 	if ! python3 - "$file" <<'PY'
@@ -480,6 +462,7 @@ exercise_migration_case() {
 		local stopped=0 applied=0 scaled=0
 		[[ "$profile" != already_stopped ]] || stopped=1
 		aws() { return 0; }
+		sleep() { return 0; }
 		render_migration_manifest() { printf '%s\n' 'kind: Job'; }
 		kubectl() {
 			case "$*" in
@@ -506,15 +489,24 @@ exercise_migration_case() {
 					applied=1
 					printf '%s\n' 'migration-started' >> "$outfile"
 					;;
-				'wait --for=condition=complete --timeout=86400s job/benchdb-migration')
-					[[ "$applied" == 1 && "$profile" != failed_migration ]] || return 1
+				'get job benchdb-migration -o jsonpath={.status.conditions[?(@.status=="True")].type}')
+					[[ "$applied" == 1 ]] || return 1
+					# The first request finds the Job running or fails.
+					if [[ ! -e "$outfile.polled" ]]; then
+						: > "$outfile.polled"
+						[[ "$profile" != lost_request ]]
+						return
+					fi
+					if [[ "$profile" == failed_migration ]]; then
+						printf 'FailureTarget Failed'
+						return
+					fi
+					printf 'SuccessCriteriaMet Complete'
 					printf '%s\n' 'migration-completed' >> "$outfile"
 					;;
-				'describe job benchdb-migration')
-					printf '%s\n' 'Normal SuccessfulCreate 10m job-controller Created pod: migration-test'
-					;;
-				'get job benchdb-migration -o jsonpath={.status.succeeded}')
-					printf '1'
+				'logs --all-containers --tail=-1 job/benchdb-migration')
+					[[ "$profile" != lost_logs ]] || return 1
+					printf '%s\n' 'migration-logs' >> "$outfile"
 					;;
 				*) return 0 ;;
 			esac
@@ -558,18 +550,46 @@ for rollback_profile in success failed_undo failed_scale; do
 	exercise_rollback_case "$rollback_profile" || record_failure "rollback did not preserve recovery ordering: $rollback_profile"
 done
 
-for migration_profile in success already_stopped missing_volume stuck_pods failed_migration; do
+for migration_profile in success already_stopped lost_request lost_logs missing_volume stuck_pods failed_migration; do
 	migration_log="$tmp/migration-$migration_profile.log"
 	: > "$migration_log"
+	case "$migration_profile" in
+		missing_volume | stuck_pods | failed_migration) migration_expected=failure ;;
+		*) migration_expected=success ;;
+	esac
 	if exercise_migration_case "$migration_log" "$migration_profile"; then
-		[[ "$migration_profile" == success || "$migration_profile" == already_stopped ]] || record_failure "migration unexpectedly succeeded: $migration_profile"
+		[[ "$migration_expected" == success ]] || record_failure "migration unexpectedly succeeded: $migration_profile"
 		require_contains "$migration_log" "migration-completed"
 	else
-		[[ "$migration_profile" != success && "$migration_profile" != already_stopped ]] || record_failure "migration failed after serving stopped"
+		[[ "$migration_expected" == failure ]] || record_failure "migration unexpectedly failed: $migration_profile"
 		require_absent "$migration_log" "migration-completed"
+	fi
+	if [[ "$migration_profile" == failed_migration ]]; then
+		require_contains "$migration_log" "migration-logs"
 	fi
 	if [[ "$migration_profile" == missing_volume || "$migration_profile" == stuck_pods ]]; then
 		require_absent "$migration_log" "migration-started"
+	fi
+done
+
+# A failed step must not publish the image of an earlier build.
+for failing_step in none build tag login; do
+	push_log="$tmp/push-$failing_step.log"
+	: > "$push_log"
+	(
+		docker() {
+			if [[ "$1" == push ]]; then
+				printf 'pushed\n' >> "$push_log"
+			fi
+			[[ "$1" != "$failing_step" ]]
+		}
+		aws() { return 0; }
+		build_and_push
+	) >/dev/null 2>&1 || [[ "$failing_step" != none ]] || record_failure "build_and_push failed"
+	if [[ "$failing_step" == none ]]; then
+		require_contains "$push_log" "pushed"
+	else
+		require_absent "$push_log" "pushed"
 	fi
 done
 
@@ -580,6 +600,7 @@ require_absent "$render_prod_deployment" "gunicorn-port"
 
 require_contains "$render_prod_deployment" "image: \"${BENCHDB_SERVER_IMAGE_SPEC}\""
 require_absent "$render_prod_deployment" "BENCHDB_WEBAPP_IMAGE_SPEC"
+require_line "$render_prod_deployment" '^[[:space:]]*kubectl.kubernetes.io/restartedAt:[[:space:]]*"[0-9T:-]+Z"$'
 require_contains "$render_prod_deployment" "name: http"
 require_contains "$render_prod_deployment" "containerPort: 8080"
 require_contains "$render_prod_deployment" "startupProbe:"
@@ -710,10 +731,9 @@ fi
 
 runtime_deploy_log="$tmp/runtime-deploy.log"
 if exercise_runtime_deploy_case "$runtime_deploy_log"; then
-	require_contains "$runtime_deploy_log" "kubectl rollout restart deployment/benchdb-deployment"
-	require_log_order "$runtime_deploy_log" \
-		"kubectl apply deployment/benchdb-deployment" \
-		"kubectl rollout restart deployment/benchdb-deployment"
+	# One deploy is one revision, so rollback returns to the previous image.
+	require_contains "$runtime_deploy_log" "kubectl apply deployment/benchdb-deployment"
+	require_absent "$runtime_deploy_log" "kubectl rollout restart deployment/benchdb-deployment"
 else
 	record_failure "runtime deployment exercise failed"
 fi

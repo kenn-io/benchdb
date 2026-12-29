@@ -378,8 +378,9 @@ render_deployment_manifest() {
   fi
   BENCHDB_GITHUB_APP_VOLUME_MOUNTS="$github_app_volume_mounts" \
   BENCHDB_GITHUB_APP_VOLUMES="$github_app_volumes" \
+  BENCHDB_DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     render_template_from_env k8s/benchdb-deployment.templ.yml \
-      BENCHDB_SERVER_IMAGE_SPEC BENCHDB_GITHUB_APP_VOLUME_MOUNTS BENCHDB_GITHUB_APP_VOLUMES
+      BENCHDB_SERVER_IMAGE_SPEC BENCHDB_DEPLOYED_AT BENCHDB_GITHUB_APP_VOLUME_MOUNTS BENCHDB_GITHUB_APP_VOLUMES
 }
 
 render_migration_manifest() {
@@ -415,11 +416,11 @@ apply_service_monitor_if_supported() {
 
 build_and_push() {
   set -x
-  docker build -f Dockerfile.server --build-arg BENCHDB_REVISION="$(git rev-parse HEAD)" -t "${BENCHDB_SERVER_IMAGE_NAME}" .
+  docker build -f Dockerfile.server --build-arg BENCHDB_REVISION="$(git rev-parse HEAD)" -t "${BENCHDB_SERVER_IMAGE_NAME}" . || return 1
   docker images | grep benchdb
 
-  docker tag "${BENCHDB_SERVER_IMAGE_NAME}:latest" "${BENCHDB_SERVER_IMAGE_SPEC}"
-  aws ecr get-login-password --region us-east-2 | docker login --username AWS --password-stdin "${DOCKER_REGISTRY}"
+  docker tag "${BENCHDB_SERVER_IMAGE_NAME}:latest" "${BENCHDB_SERVER_IMAGE_SPEC}" || return 1
+  aws ecr get-login-password --region us-east-2 | docker login --username AWS --password-stdin "${DOCKER_REGISTRY}" || return 1
   docker push "${BENCHDB_SERVER_IMAGE_SPEC}"
 }
 
@@ -448,11 +449,12 @@ stop_serving() {
   if [[ -n "$deployment" ]]; then
     kubectl scale "$deployment" --replicas=0 || return 1
     kubectl rollout status "$deployment" --timeout=120s || return 1
-    local pods
-    local -a pod_names
+    local pods pod
+    local -a pod_names=()
     pods="$(kubectl get pods -l app=benchdb -o name)" || return 1
     if [[ -n "$pods" ]]; then
-      mapfile -t pod_names <<< "$pods"
+      # The bash that ships with macOS has no mapfile.
+      while IFS= read -r pod; do pod_names+=("$pod"); done <<< "$pods"
       kubectl wait --for=delete "${pod_names[@]}" --timeout=120s || return 1
     fi
   fi
@@ -471,19 +473,33 @@ run_migrations() {
   kubectl delete --ignore-not-found=true -f _jobspec || return 1
   kubectl apply -f _jobspec || return 1
 
-  # Note(JP): we give this 24 hours of time. Why? For those heavy migration
-  # jobs that really take so long? Interesting.
-  kubectl wait --for=condition=complete --timeout=86400s job/benchdb-migration || return 1
+  local result=0
+  # Tracing would print every poll.
+  (set +x; wait_for_migration) || result=1
+  # Missing logs do not change what happened to the database.
+  kubectl logs --all-containers --tail=-1 job/benchdb-migration || echo "could not read the migration logs" >&2
+  return "$result"
+}
 
-  # Get job's stdout/err. This parses this line of text to get to the pod name:
-  #
-  # Normal  SuccessfulCreate  10m    job-controller  Created pod: benchdb-migration-wpcp5
-  export JOB_POD_NAME="$(kubectl describe job benchdb-migration | grep SuccessfulCreate | tail -n1 | awk '{print $7}')"
-  kubectl logs --all-containers "${JOB_POD_NAME}"
-
-  # Can't we do this kind of err handling in the `wait` command?
-  (($(kubectl get job benchdb-migration -o jsonpath={.status.succeeded}) == "1")) \
-    && exit 0 || exit 1
+# Large databases can take hours to migrate, so this waits up to 24 hours. A
+# single kubectl wait cannot do it: it watches for one condition, and a failed
+# Job never becomes complete.
+wait_for_migration() {
+  local deadline=$((SECONDS + 86400)) conditions
+  while ((SECONDS < deadline)); do
+    # Keep waiting through a failed request, since the Job runs without us.
+    conditions="$(kubectl get job benchdb-migration -o 'jsonpath={.status.conditions[?(@.status=="True")].type}')" || conditions=""
+    case " $conditions " in
+      *" Complete "*) return 0 ;;
+      *" Failed "*)
+        echo "the migration failed; serving stays stopped" >&2
+        return 1
+        ;;
+    esac
+    sleep 5
+  done
+  echo "the migration did not finish within 24 hours; serving stays stopped" >&2
+  return 1
 }
 
 deploy() {
@@ -499,10 +515,12 @@ deploy() {
   # NAMESPACE is something like "default" or "staging"
   kubectl config set-context --current --namespace="${NAMESPACE}"
 
-  # (Re-)apply deployment using the image tagged by BENCHDB_DEPLOY_VERSION.
+  # (Re-)apply deployment using the image tagged by BENCHDB_DEPLOY_VERSION. The
+  # manifest carries the deploy time, so pods restart and read new settings even
+  # when the image stays the same. A separate restart would add a second
+  # revision, and rollback would then return to the new image.
   kubectl get persistentvolumeclaim benchdb-data >/dev/null || return 1
   render_deployment_manifest | kubectl apply -f - || return 1
-  kubectl rollout restart deployment/benchdb-deployment || return 1
   kubectl apply -f k8s/benchdb-service.yml || return 1
   apply_service_monitor_if_supported || return 1
 
