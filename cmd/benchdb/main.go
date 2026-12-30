@@ -19,15 +19,15 @@
 //	benchdb admin alerts deliver [--channel webhook|slack|github-check|github-comment|email] [--webhook-url URL] [--slack-webhook-url URL] [--github-repository URL] [--github-token TOKEN] [--github-api-url URL] [--email-smtp-addr HOST:PORT] [--email-from ADDRESS] [--email-to ADDRESS[,ADDRESS...]] [--email-username USERNAME] [--email-password PASSWORD] [--limit N] [--retry-after DURATION] [--timeout DURATION] [--format text|json]
 //	benchdb admin archive recover-staging
 //	benchdb migrate
-//	benchdb remote configure --url URL [--ca-cert PATH] [--credential-provider PROGRAM] [--credential-provider-arg ARG]...
+//	benchdb remote configure [--json] < settings.json
 //	benchdb remote show [--json]
 //	benchdb remote remove
 //	benchdb health [--server URL] [--timeout DURATION]
 //	benchdb version [--json]
 //	benchdb serve
 //
-// Commands that need --server use the server saved by `remote configure` when
-// the flag is missing.
+// Commands that need --server use BENCHDB_SERVER, then the server saved by
+// `remote configure`, when the flag is missing.
 //
 // `results submit` submits a benchmark result (read from the JSON file) to a
 // BenchDB server via the generated Go client. On success it prints exactly
@@ -102,7 +102,11 @@ func (suppressedExitError) SuppressDiagnostic() {}
 // exact-JSON result identity) is written to stdout; everything else, including
 // the usage line and any error, goes to stderr.
 func run(args []string, stdout, stderr io.Writer) int {
-	if err := dispatch(context.Background(), args, stdout, stderr); err != nil {
+	return runWithInput(args, os.Stdin, stdout, stderr)
+}
+
+func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if err := dispatch(context.Background(), args, stdin, stdout, stderr); err != nil {
 		var suppressed suppressDiagnostic
 		if !errors.As(err, &suppressed) {
 			fmt.Fprintln(stderr, "benchdb:", err)
@@ -123,9 +127,10 @@ type exitCoder interface {
 	ExitCode() int
 }
 
-func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := newRootCommand(stdout, stderr)
 	cmd.SetArgs(args)
+	cmd.SetIn(stdin)
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	err := cmd.ExecuteContext(ctx)

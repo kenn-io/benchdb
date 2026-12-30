@@ -41,7 +41,7 @@ func credentialHelper(log, mode string) int {
 	if err != nil {
 		return 3
 	}
-	fmt.Fprintf(file, "%s\n", request)
+	fmt.Fprintf(file, "%s\n", bytes.TrimSpace(request))
 	if file.Close() != nil {
 		return 3
 	}
@@ -53,14 +53,22 @@ func credentialHelper(log, mode string) int {
 	switch mode {
 	case "ok":
 		fmt.Printf(`{"version":1,"token":"token-%d","expires_at":%q}`, bytes.Count(written, []byte("\n")), hour)
-	case "fails":
+	case "no expiry":
+		fmt.Printf(`{"version":1,"token":"token-%d"}`, bytes.Count(written, []byte("\n")))
+	case "exits with 2", "exits with 7":
 		fmt.Printf(`{"version":1,"token":%q,"expires_at":%q}`, leakedSecret, hour)
 		fmt.Fprintln(os.Stderr, leakedSecret)
-		return 1
+		return int(mode[len(mode)-1] - '0')
 	case "expired":
 		fmt.Printf(`{"version":1,"token":%q,"expires_at":"2001-02-03T04:05:06Z"}`, leakedSecret)
-	case "no expiry":
-		fmt.Printf(`{"version":1,"token":%q}`, leakedSecret)
+	case "null expiry":
+		fmt.Printf(`{"version":1,"token":%q,"expires_at":null}`, leakedSecret)
+	case "unknown field":
+		fmt.Printf(`{"version":1,"token":%q,"scope":"all"}`, leakedSecret)
+	case "second document":
+		fmt.Printf(`{"version":1,"token":%q} {}`, leakedSecret)
+	case "no version":
+		fmt.Printf(`{"token":%q}`, leakedSecret)
 	case "no token":
 		fmt.Printf(`{"version":1,"expires_at":%q}`, hour)
 	case "header injection":
@@ -77,7 +85,7 @@ func credentialHelper(log, mode string) int {
 
 type remoteFixture struct {
 	url  string // The saved URL.
-	ca   string
+	pem  string
 	log  string
 	mu   sync.Mutex
 	seen []string // Method, path, and Authorization of each request.
@@ -108,6 +116,7 @@ func (f *remoteFixture) exchanges(t *testing.T) []string {
 func isolateConfig(t *testing.T) string {
 	t.Helper()
 	t.Setenv("BENCHDB_TOKEN", "")
+	t.Setenv("BENCHDB_SERVER", "")
 	dir := filepath.Join(t.TempDir(), "benchdb")
 	previous := credentialsPathFn
 	credentialsPathFn = func() (string, error) { return filepath.Join(dir, "credentials.json"), nil }
@@ -130,25 +139,28 @@ func saveRemoteServer(t *testing.T, mode string, handler http.HandlerFunc) *remo
 	}))
 	t.Cleanup(server.Close)
 	f.url = server.URL + "/tools/bench"
-	f.ca = writeCertificate(t, server.Certificate().Raw)
-	args := []string{"remote", "configure", "--url", f.url, "--ca-cert", f.ca}
+	f.pem = certificatePEM(server.Certificate().Raw)
+	settings := map[string]any{"version": 1, "url": f.url, "certificate": f.pem}
 	if mode != "" {
 		helper, err := os.Executable()
 		require.NoError(t, err)
-		args = append(args, "--credential-provider", helper)
-		for _, arg := range []string{credentialHelperArg, f.log, mode} {
-			args = append(args, "--credential-provider-arg", arg)
-		}
+		settings["credential_provider"] = []string{helper, credentialHelperArg, f.log, mode}
 	}
-	mustRun(t, args...)
+	configure(t, settings)
 	return f
 }
 
-func writeCertificate(t *testing.T, der []byte) string {
+func certificatePEM(der []byte) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func configure(t *testing.T, settings map[string]any) string {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
-	return file
+	document, err := json.Marshal(settings)
+	require.NoError(t, err)
+	var stdout, stderr bytes.Buffer
+	require.Zero(t, runWithInput([]string{"remote", "configure", "--json"}, bytes.NewReader(document), &stdout, &stderr), stderr.String())
+	return stdout.String()
 }
 
 func mustRun(t *testing.T, args ...string) string {
@@ -179,62 +191,83 @@ func acceptOnly(token string) http.HandlerFunc {
 }
 
 func TestRemoteConfigureShowRemove(t *testing.T) {
+	const nothing = `{"version":1,"configured":false}`
 	dir := isolateConfig(t)
+	assert.JSONEq(t, nothing, mustRun(t, "remote", "show", "--json"))
 	source := httptest.NewUnstartedServer(nil)
 	source.StartTLS()
 	t.Cleanup(source.Close)
-	ca := writeCertificate(t, source.Certificate().Raw)
-	helper, err := os.Executable()
-	require.NoError(t, err)
+	roots := certificatePEM(source.Certificate().Raw)
+	provider := []string{"bench-token", "--account", "a b"}
 
-	mustRun(t, "remote", "configure", "--url", "https://Bench.Example.com:443/tools/bench/", "--ca-cert", ca,
-		"--credential-provider", helper, "--credential-provider-arg", "--account", "--credential-provider-arg", "a b")
+	saved := configure(t, map[string]any{
+		"version": 1, "url": "https://Bench.Example.com:443/tools/bench/", "certificate": roots + "\n" + roots, "credential_provider": provider,
+	})
 	want, err := json.Marshal(map[string]any{
-		"url": "https://bench.example.com/tools/bench", "ca_cert": ca,
-		"credential_provider": map[string]any{"command": helper, "args": []string{"--account", "a b"}},
+		"version": 1, "configured": true, "url": "https://bench.example.com/tools/bench",
+		"certificate": roots + "\n" + roots, "credential_provider": provider,
 	})
 	require.NoError(t, err)
+	assert.JSONEq(t, string(want), saved)
 	assert.JSONEq(t, string(want), mustRun(t, "remote", "show", "--json"))
 	info, err := os.Stat(filepath.Join(dir, "remote.json"))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
-	mustRun(t, "remote", "configure", "--url", "https://other.example.com")
-	assert.JSONEq(t, `{"url":"https://other.example.com"}`, mustRun(t, "remote", "show", "--json"),
+	configure(t, map[string]any{"version": 1, "url": "https://other.example.com"})
+	assert.JSONEq(t, `{"version":1,"configured":true,"url":"https://other.example.com"}`, mustRun(t, "remote", "show", "--json"),
 		"a new server does not inherit the certificate or credential provider of the old one")
 
 	mustRun(t, "remote", "remove")
 	mustRun(t, "remote", "remove")
-	var stdout, stderr bytes.Buffer
-	assert.Equal(t, 1, run([]string{"remote", "show", "--json"}, &stdout, &stderr))
-	assert.Empty(t, stdout.String())
-	assert.Equal(t, 2, run([]string{"series", "list"}, &stdout, &stderr))
+	assert.JSONEq(t, nothing, mustRun(t, "remote", "show", "--json"))
+	assert.Equal(t, 2, run([]string{"series", "list"}, io.Discard, io.Discard))
 }
 
-func TestRemoteConfigureRejectsUnsafeSettings(t *testing.T) {
+func TestRemoteConfigureRejectsInvalidSettings(t *testing.T) {
 	dir := isolateConfig(t)
-	notPEM := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(notPEM, []byte("not a certificate"), 0o600))
-	const good = "https://bench.example.com"
-	for name, tc := range map[string]struct {
-		args []string
-		code int
-	}{
-		"no URL":             {nil, 2},
-		"cleartext":          {[]string{"--url", "http://bench.example.com"}, 2},
-		"cleartext loopback": {[]string{"--url", "http://127.0.0.1:8080"}, 2},
-		"no host":            {[]string{"--url", "https:///bench"}, 2},
-		"credentials":        {[]string{"--url", "https://user:" + leakedSecret + "@bench.example.com"}, 2},
-		"query":              {[]string{"--url", good + "?a=" + leakedSecret}, 2},
-		"unclean path":       {[]string{"--url", good + "/a/../b"}, 2},
-		"argument only":      {[]string{"--url", good, "--credential-provider-arg", "a"}, 2},
-		"missing CA":         {[]string{"--url", good, "--ca-cert", notPEM + ".missing"}, 1},
-		"CA is not PEM":      {[]string{"--url", good, "--ca-cert", notPEM}, 1},
-		"missing provider":   {[]string{"--url", good, "--credential-provider", notPEM + ".missing"}, 1},
+	source := httptest.NewUnstartedServer(nil)
+	source.StartTLS()
+	t.Cleanup(source.Close)
+	roots := certificatePEM(source.Certificate().Raw)
+	quoted := func(text string) string {
+		out, err := json.Marshal(text)
+		require.NoError(t, err)
+		return string(out)
+	}
+	const good = `"version":1,"url":"https://bench.example.com"`
+	key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte(leakedSecret)}))
+	for name, document := range map[string]string{
+		"nothing":            ``,
+		"null":               `null`,
+		"two documents":      `{` + good + `} {}`,
+		"no version":         `{"url":"https://bench.example.com"}`,
+		"other version":      `{"version":2,"url":"https://bench.example.com"}`,
+		"no URL":             `{"version":1}`,
+		"unknown field":      `{` + good + `,"token":"` + leakedSecret + `"}`,
+		"repeated field":     `{` + good + `,"url":"https://other.example.com"}`,
+		"cleartext":          `{"version":1,"url":"http://bench.example.com"}`,
+		"cleartext loopback": `{"version":1,"url":"http://127.0.0.1:8080"}`,
+		"no host":            `{"version":1,"url":"https:///bench"}`,
+		"credentials":        `{"version":1,"url":"https://user:` + leakedSecret + `@bench.example.com"}`,
+		"query":              `{"version":1,"url":"https://bench.example.com?a=` + leakedSecret + `"}`,
+		"unclean path":       `{"version":1,"url":"https://bench.example.com/a/../b"}`,
+		"null certificate":   `{` + good + `,"certificate":null}`,
+		"blank certificate":  `{` + good + `,"certificate":" "}`,
+		"not PEM":            `{` + good + `,"certificate":"` + leakedSecret + `"}`,
+		"broken certificate": `{` + good + `,"certificate":` + quoted(certificatePEM([]byte("x"))+roots) + `}`,
+		"private key":        `{` + good + `,"certificate":` + quoted(roots+key) + `}`,
+		"null provider":      `{` + good + `,"credential_provider":null}`,
+		"empty provider":     `{` + good + `,"credential_provider":[]}`,
+		"blank argument":     `{` + good + `,"credential_provider":["bench-token",""]}`,
+		"null argument":      `{` + good + `,"credential_provider":["bench-token",null]}`,
+		"provider is text":   `{` + good + `,"credential_provider":"bench-token"}`,
+		"too long":           `{` + good + `}` + strings.Repeat(" ", jsonDocumentLimit),
 	} {
 		t.Run(name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			assert.Equal(t, tc.code, run(append([]string{"remote", "configure"}, tc.args...), io.Discard, &stderr), stderr.String())
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 2, runWithInput([]string{"remote", "configure"}, strings.NewReader(document), &stdout, &stderr), stderr.String())
+			assert.Empty(t, stdout.String())
 			assert.NotContains(t, stderr.String(), leakedSecret)
 			assert.NoFileExists(t, filepath.Join(dir, "remote.json"))
 		})
@@ -265,7 +298,7 @@ func TestCommandsUseTheSavedServerAndProvider(t *testing.T) {
 			assert.Equal(t, []string{tc.request + " Bearer token-1"}, f.requests()[before:])
 			exchanges := f.exchanges(t)
 			require.Len(t, exchanges, 1)
-			assert.JSONEq(t, `{"version":1,"operation":"authorize","endpoint":"`+f.url+`"}`, exchanges[0])
+			assert.JSONEq(t, `{"version":1,"endpoint":"`+f.url+`"}`, exchanges[0])
 		})
 	}
 }
@@ -280,9 +313,7 @@ func TestReadRenewsARefusedTokenOnce(t *testing.T) {
 			f := saveRemoteServer(t, "ok", acceptOnly(tc.accepted))
 			assert.Equal(t, tc.code, run([]string{"series", "list"}, io.Discard, io.Discard))
 			assert.Equal(t, []string{read + "token-1", read + "token-2"}, f.requests())
-			exchanges := f.exchanges(t)
-			require.Len(t, exchanges, 2)
-			assert.Contains(t, exchanges[1], `"operation":"renew"`)
+			assert.Len(t, f.exchanges(t), 2)
 		})
 	}
 }
@@ -305,9 +336,39 @@ func TestSubmitNeverRepeatsARefusedResult(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(stdout.String(), `"ok":false`))
 }
 
+func TestEveryRefusedTokenIsForgotten(t *testing.T) {
+	const submit = "POST /tools/bench/api/results Bearer "
+	result := filepath.Join("testdata", "result.json")
+	f := saveRemoteServer(t, "ok", acceptOnly("token-3"))
+	assert.Equal(t, 1, run([]string{"results", "submit", result, result, result, result, "--jobs", "1"}, io.Discard, io.Discard))
+	assert.Equal(t, []string{submit + "token-1", submit + "token-2", submit + "token-3", submit + "token-3"}, f.requests())
+}
+
+func TestSubmitWithAProviderIsNotRepeatedAfterRateLimit(t *testing.T) {
+	f := saveRemoteServer(t, "ok", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	var stderr bytes.Buffer
+	assert.Equal(t, 1, run([]string{"results", "submit", filepath.Join("testdata", "result.json")}, io.Discard, &stderr))
+	assert.Equal(t, []string{"POST /tools/bench/api/results Bearer token-1"}, f.requests())
+	assert.Contains(t, stderr.String(), "429")
+}
+
+func TestTokenWithoutExpiryLastsForTheCommand(t *testing.T) {
+	const submit = "POST /tools/bench/api/results Bearer token-1"
+	result := filepath.Join("testdata", "result.json")
+	f := saveRemoteServer(t, "no expiry", accept)
+	mustRun(t, "results", "submit", result, result, "--jobs", "1")
+	assert.Equal(t, []string{submit, submit}, f.requests())
+	assert.Len(t, f.exchanges(t), 1)
+}
+
 func TestProviderTokenStaysWithTheSavedServer(t *testing.T) {
 	f := saveRemoteServer(t, "ok", accept)
 	require.NoError(t, saveRemoteToken(t, f.url, "saved-login"))
+	// The flag wins over the variable.
+	t.Setenv("BENCHDB_SERVER", f.url)
 	var seen []string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Method+" "+r.Header.Get("Authorization"))
@@ -332,6 +393,40 @@ func TestProviderTokenStaysWithTheSavedServer(t *testing.T) {
 
 	mustRun(t, "series", "list", "--server", f.url+"/")
 	assert.Equal(t, []string{"GET /tools/bench/api/series Bearer token-1"}, f.requests())
+}
+
+func TestServerVariableOverridesTheSavedServer(t *testing.T) {
+	f := saveRemoteServer(t, "ok", accept)
+	var seen []string
+	record := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		accept(w, r)
+	})
+	other := httptest.NewServer(record)
+	t.Cleanup(other.Close)
+	t.Setenv("BENCHDB_SERVER", other.URL)
+	mustRun(t, "series", "list")
+	mustRun(t, "results", "submit", filepath.Join("testdata", "result.json"))
+	assert.Equal(t, []string{"GET ", "POST "}, seen)
+	assert.Equal(t, 2, run([]string{"series", "list", "--server", ""}, io.Discard, io.Discard),
+		"an empty flag does not select the variable either")
+
+	// Test servers share one certificate, so only the saved one makes this fail.
+	otherTLS := httptest.NewTLSServer(record)
+	t.Cleanup(otherTLS.Close)
+	t.Setenv("BENCHDB_SERVER", otherTLS.URL)
+	var stderr bytes.Buffer
+	assert.Equal(t, 1, run([]string{"series", "list"}, io.Discard, &stderr))
+	assert.Contains(t, stderr.String(), "certificate")
+
+	assert.Len(t, seen, 2)
+	assert.Empty(t, f.requests())
+	assert.Empty(t, f.exchanges(t))
+
+	t.Setenv("BENCHDB_SERVER", f.url)
+	mustRun(t, "series", "list")
+	assert.Equal(t, []string{"GET /tools/bench/api/series Bearer token-1"}, f.requests(), "the saved URL gets the saved settings")
 }
 
 func saveRemoteToken(t *testing.T, server, token string) error {
@@ -390,7 +485,7 @@ func TestSavedCertificateIsTheOnlyTrustedRoot(t *testing.T) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	require.NoError(t, err)
-	mustRun(t, "remote", "configure", "--url", f.url, "--ca-cert", writeCertificate(t, der))
+	configure(t, map[string]any{"version": 1, "url": f.url, "certificate": certificatePEM(der)})
 
 	var stderr bytes.Buffer
 	assert.Equal(t, 1, run([]string{"series", "list"}, io.Discard, &stderr))
@@ -400,7 +495,8 @@ func TestSavedCertificateIsTheOnlyTrustedRoot(t *testing.T) {
 
 func TestCredentialProviderFailuresStopTheRequest(t *testing.T) {
 	for _, mode := range []string{
-		"fails", "expired", "no expiry", "no token", "header injection", "other version", "not JSON", "too long",
+		"exits with 2", "exits with 7", "expired", "null expiry", "unknown field", "second document", "no version",
+		"no token", "header injection", "other version", "not JSON", "too long",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			f := saveRemoteServer(t, mode, accept)
@@ -412,6 +508,12 @@ func TestCredentialProviderFailuresStopTheRequest(t *testing.T) {
 			assert.Contains(t, stdout.String(), "credential provider")
 			assert.NotContains(t, stdout.String()+stderr.String(), leakedSecret)
 			assert.Len(t, f.exchanges(t), 1, "a failed provider does not run again for each result")
+
+			stderr.Reset()
+			assert.Equal(t, 1, run([]string{"series", "list"}, io.Discard, &stderr), "the provider's exit status is not the command's")
+			assert.Contains(t, stderr.String(), "credential provider")
+			assert.NotContains(t, stderr.String(), leakedSecret)
+			assert.NotContains(t, stderr.String(), "exit status")
 		})
 	}
 }
@@ -420,9 +522,7 @@ func TestProviderRenewsATokenNearExpiry(t *testing.T) {
 	helper, err := os.Executable()
 	require.NoError(t, err)
 	f := &remoteFixture{log: filepath.Join(t.TempDir(), "exchanges")}
-	transport := &providerTransport{
-		provider: credentialProvider{Command: helper, Args: []string{credentialHelperArg, f.log, "ok"}},
-	}
+	transport := &providerTransport{argv: []string{helper, credentialHelperArg, f.log, "ok"}, endpoint: "https://bench.example.com"}
 	for range 2 {
 		token, err := transport.currentToken(t.Context())
 		require.NoError(t, err)
@@ -432,14 +532,15 @@ func TestProviderRenewsATokenNearExpiry(t *testing.T) {
 	token, err := transport.currentToken(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "token-2", token)
-	assert.Contains(t, f.exchanges(t)[1], `"operation":"renew"`)
 }
 
 func TestLoginExchangeTrustsTheSavedCertificateAndSendsNoToken(t *testing.T) {
 	f := saveRemoteServer(t, "ok", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"token":"cb_new","prefix":"cb_n"}`)
 	})
-	token, _, err := exchangeCode(t.Context(), f.url, "code")
+	saved, err := loadRemote()
+	require.NoError(t, err)
+	token, _, err := exchangeCode(t.Context(), serverTarget{url: f.url, saved: saved}, "code")
 	require.NoError(t, err)
 	assert.Equal(t, "cb_new", token)
 	assert.Equal(t, []string{"POST /tools/bench/api/auth/cli-exchange "}, f.requests())
@@ -454,7 +555,7 @@ func TestUnusableSavedServerStopsOnlyCommandsThatNeedIt(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	for _, saved := range []string{`{`, `{"url":"` + server.URL + `"}`} {
+	for _, saved := range []string{`{`, `{"version":1,"url":"` + server.URL + `"}`} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "remote.json"), []byte(saved), 0o600))
 		var stderr bytes.Buffer
 		assert.Equal(t, 2, run([]string{"series", "list"}, io.Discard, &stderr))

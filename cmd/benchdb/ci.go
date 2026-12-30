@@ -21,7 +21,7 @@ import (
 )
 
 type ciReportConfig struct {
-	server              string
+	server              serverTarget
 	token               string
 	repository          string
 	commit              string
@@ -129,13 +129,13 @@ func newCIReportCommand(
 					return commandUsageError(cmd, "%s", err)
 				}
 			}
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for read authentication")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL")
 	cmd.Flags().StringVar(&cfg.commit, "commit", "", "commit SHA")
@@ -192,7 +192,7 @@ func runCIReportConfig(ctx context.Context, cfg ciReportConfig, stdout io.Writer
 
 	resp, err := client.GetCiReportWithResponse(ctx, &benchdb.GetCiReportRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return codedError{err: fmt.Errorf("get ci report from %s: %w", cfg.server, err), code: 2}
+		return codedError{err: fmt.Errorf("get ci report from %s: %w", cfg.server.url, err), code: 2}
 	}
 	if resp.JSON200 == nil {
 		return codedError{err: statusError(resp.HTTPResponse, resp.Body), code: 2}
@@ -272,7 +272,7 @@ func publishCIReportGitHub(ctx context.Context, cfg ciReportConfig, report *benc
 	if err != nil {
 		return err
 	}
-	comment := githubPRComment(report, check.HTMLURL, cfg.server)
+	comment := githubPRComment(report, check.HTMLURL, cfg.server.url)
 	if comment == "" {
 		return nil
 	}

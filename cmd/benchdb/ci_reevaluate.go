@@ -10,13 +10,14 @@ import (
 )
 
 func ciReevaluateCommand(stdout io.Writer) *cobra.Command {
-	var server, token string
+	var server serverTarget
+	var token string
 	cmd := configureCommand(&cobra.Command{
 		Use:   "reevaluate RUN_ID",
 		Short: "Save a new evaluation using a run's original baseline and measurements.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := defaultServer(cmd, &server); err != nil {
+			if err := server.resolve(cmd); err != nil {
 				return err
 			}
 			client, err := connect(server, token, tokenAlways)
@@ -33,7 +34,7 @@ func ciReevaluateCommand(stdout io.Writer) *cobra.Command {
 			return json.MarshalWrite(stdout, response.JSON200, keepNull)
 		},
 	})
-	cmd.Flags().StringVar(&server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&token, "token", "", "API token (or saved login)")
 	return cmd
 }

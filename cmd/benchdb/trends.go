@@ -10,7 +10,7 @@ import (
 )
 
 type trendsConfig struct {
-	server     string
+	server     serverTarget
 	repository string
 	hardware   string
 	names      []string
@@ -44,13 +44,13 @@ func newTrendsCommand(
 			case len(cfg.names) == 0:
 				return commandUsageError(cmd, "--name is required")
 			}
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL (required)")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name (required)")
 	cmd.Flags().StringArrayVar(&cfg.names, "name", nil, "benchmark name; * stands for any text, as in 'suite-*' (required; repeat it for several)")
@@ -77,7 +77,7 @@ func runTrendsConfig(ctx context.Context, cfg trendsConfig, stdout io.Writer) er
 	}
 	resp, err := client.GetTrendsWithResponse(ctx, &benchdb.GetTrendsRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return fmt.Errorf("get trends from %s: %w", cfg.server, err)
+		return fmt.Errorf("get trends from %s: %w", cfg.server.url, err)
 	}
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)

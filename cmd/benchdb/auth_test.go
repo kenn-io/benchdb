@@ -89,7 +89,7 @@ func TestAuthLoginLoopback(t *testing.T) {
 	t.Cleanup(func() { credentialsPathFn = prevPathFn })
 
 	var stdout, stderr strings.Builder
-	code := runAuthLogin(t.Context(), srv.URL, &stdout, &stderr)
+	code := runAuthLogin(t.Context(), serverTarget{url: srv.URL}, &stdout, &stderr)
 	require.Equal(t, 0, code, "stderr=%s", stderr.String())
 	assert.Positive(t, iss.TokenCalls(),
 		"login took the real OIDC round-trip (a code exchange happened)")
@@ -234,7 +234,7 @@ func TestAuthLoginStopsWhenItsContextEnds(t *testing.T) {
 	t.Cleanup(func() { browserOpener = prevOpener })
 
 	var stdout, stderr strings.Builder
-	code := runAuthLogin(ctx, "http://127.0.0.1:1", &stdout, &stderr)
+	code := runAuthLogin(ctx, serverTarget{url: "http://127.0.0.1:1"}, &stdout, &stderr)
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "benchdb: login: context canceled")

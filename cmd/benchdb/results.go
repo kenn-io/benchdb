@@ -24,14 +24,14 @@ const defaultSubmitJobs = 8
 // submitConfig is a parsed `results submit` invocation.
 type submitConfig struct {
 	fixtures []string
-	server   string
+	server   serverTarget
 	token    string
 	jobs     int
 }
 
 type resultGetConfig struct {
 	id     string
-	server string
+	server serverTarget
 }
 
 type submitResultLine struct {
@@ -95,13 +95,13 @@ func newResultsSubmitCommand(
 				return err
 			}
 			cfg.fixtures = fixtures
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for write authentication")
 	cmd.Flags().IntVar(&cfg.jobs, "jobs", defaultSubmitJobs, "maximum concurrent result submissions")
 	return cmd
@@ -127,13 +127,13 @@ func newResultsGetCommand(
 				return commandUsageError(cmd, "too many benchmark result ids")
 			}
 			cfg.id = args[0]
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	return cmd
 }
 
@@ -189,7 +189,7 @@ func runSubmitConfig(ctx context.Context, cfg submitConfig, stdout io.Writer) er
 		jobs,
 		streamDecodeFixtureRequests,
 		func(ctx context.Context, body submitRequestBody) (submitResultLine, error) {
-			return submitBody(ctx, client.Client, params, cfg.server, body)
+			return submitBody(ctx, client.Client, params, cfg.server.url, body)
 		},
 	)
 	if err != nil {
@@ -232,7 +232,7 @@ func runResultGetConfig(ctx context.Context, cfg resultGetConfig, stdout io.Writ
 	}
 	resp, err := client.GetBenchmarkResultWithResponse(ctx, &benchdb.GetBenchmarkResultRequestOptions{PathParams: &benchdb.GetBenchmarkResultPath{ID: cfg.id}}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return fmt.Errorf("get result from %s: %w", cfg.server, err)
+		return fmt.Errorf("get result from %s: %w", cfg.server.url, err)
 	}
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)

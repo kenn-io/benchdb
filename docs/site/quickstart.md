@@ -2,7 +2,7 @@
 type: Guide
 title: Quickstart
 description: Build the CLI and submit a first result to a BenchDB server.
-generated: {by: codex/gpt-6-astra, at: "2026-10-15T02:10:17Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:30:01Z"}
 ---
 # Quickstart
 
@@ -45,7 +45,8 @@ export BENCHDB_TOKEN=<token>
 ```
 
 The CLI does not read `BENCHDB_SERVER_URL`. The examples pass it to `--server`
-so you only type the URL once.
+so you only type the URL once. To leave out `--server`, set `BENCHDB_SERVER`
+instead, or [save the server](cli-reference.md#saved-server).
 
 On a workstation, log in through the server's OIDC provider instead:
 

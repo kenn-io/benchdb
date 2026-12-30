@@ -79,17 +79,23 @@ func newCLITransport() *http.Transport {
 const rateLimitPatience = 5 * time.Minute
 
 // rateLimitWaiter repeats a request that the server refused with a 429, after
-// the wait the server asks for. The server refuses before it reads the
-// request, so repeating a write is safe.
+// the wait the server asks for. BenchDB refuses before it reads the request, so
+// repeating a write is safe, unless something in front of BenchDB can answer:
+// readsOnly then returns the 429 for a write.
 type rateLimitWaiter struct {
-	next http.RoundTripper
+	next      http.RoundTripper
+	readsOnly bool
+}
+
+func isRead(req *http.Request) bool {
+	return req.Method == http.MethodGet || req.Method == http.MethodHead
 }
 
 func (w rateLimitWaiter) RoundTrip(req *http.Request) (*http.Response, error) {
 	giveUp := time.Now().Add(rateLimitPatience)
 	for {
 		resp, err := w.next.RoundTrip(req)
-		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests || (w.readsOnly && !isRead(req)) {
 			return resp, err
 		}
 		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))

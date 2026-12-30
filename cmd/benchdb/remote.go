@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -24,12 +25,78 @@ import (
 	"go.kenn.io/benchdb/sdk/go/benchdb"
 )
 
-// remoteConfig is the server that commands use when --server is not given. It
-// names where credentials come from but holds none.
+const jsonDocumentLimit = 16 << 10
+
+// remoteConfig is the server that commands use when neither --server nor
+// BENCHDB_SERVER names one. It says where tokens come from but holds none.
+// `remote configure` reads this document, and remote.json stores it.
 type remoteConfig struct {
-	URL                string              `json:"url"`
-	CACert             string              `json:"ca_cert,omitempty"`
-	CredentialProvider *credentialProvider `json:"credential_provider,omitempty"`
+	Version            int      `json:"version"`
+	URL                string   `json:"url"`
+	Certificate        string   `json:"certificate,omitempty"`
+	CredentialProvider []string `json:"credential_provider,omitempty"`
+}
+
+// parseRemote checks a document and normalizes its URL. Its errors leave out
+// the values, which can hold a password that does not belong there.
+func parseRemote(data []byte) (*remoteConfig, error) {
+	var remote remoteConfig
+	if !decodeStrict(data, &remote) || remote.Version != 1 {
+		return nil, errors.New("expected one JSON object with version 1 and url, optional certificate and credential_provider, and no null or blank values")
+	}
+	var err error
+	if remote.URL, err = normalizeRemoteURL(remote.URL); err != nil {
+		return nil, err
+	}
+	if remote.Certificate != "" {
+		if _, err := certificatePool(remote.Certificate); err != nil {
+			return nil, err
+		}
+	}
+	if argv := remote.CredentialProvider; argv != nil && (len(argv) == 0 || strings.ContainsRune(strings.Join(argv, ""), 0)) {
+		return nil, errors.New("credential_provider must be a program and its arguments")
+	}
+	return &remote, nil
+}
+
+// decodeStrict decodes exactly one JSON document and refuses unknown fields,
+// nulls, and blank strings, each of which would silently drop a setting.
+func decodeStrict(data []byte, out any) bool {
+	if json.Unmarshal(data, out, json.RejectUnknownMembers(true)) != nil {
+		return false
+	}
+	decoder := jsontext.NewDecoder(bytes.NewReader(data))
+	for {
+		token, err := decoder.ReadToken()
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+		if token.Kind() == 'n' || (token.Kind() == '"' && strings.TrimSpace(token.String()) == "") {
+			return false
+		}
+	}
+}
+
+// certificatePool trusts only the given certificates. pem.Decode skips what it
+// cannot read, so each block is cut out and checked first: nothing else, such
+// as a private key, may be saved with them.
+func certificatePool(text string) (*x509.CertPool, error) {
+	const begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
+	pool := x509.NewCertPool()
+	for rest := strings.TrimSpace(text); rest != ""; {
+		body, after, found := strings.Cut(rest, end)
+		block, _ := pem.Decode([]byte(body + end))
+		if !found || !strings.HasPrefix(body, begin) || strings.Count(body, "-----BEGIN ") != 1 || block == nil {
+			return nil, errors.New("certificate must hold only PEM certificates")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("certificate holds an invalid X.509 certificate")
+		}
+		pool.AddCert(certificate)
+		rest = strings.TrimSpace(after)
+	}
+	return pool, nil
 }
 
 // remotePath is next to the credentials file.
@@ -54,17 +121,14 @@ func loadRemote() (*remoteConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read saved server: %w", err)
 	}
-	var remote remoteConfig
-	if err := json.Unmarshal(data, &remote); err != nil {
-		return nil, fmt.Errorf("parse saved server %s: %w", path, err)
-	}
-	if remote.URL, err = normalizeRemoteURL(remote.URL); err != nil {
+	remote, err := parseRemote(data)
+	if err != nil {
 		return nil, fmt.Errorf("saved server %s: %w", path, err)
 	}
-	return &remote, nil
+	return remote, nil
 }
 
-func saveRemote(remote remoteConfig) error {
+func saveRemote(remote *remoteConfig) error {
 	path, err := remotePath()
 	if err != nil {
 		return err
@@ -99,39 +163,40 @@ func normalizeRemoteURL(raw string) (string, error) {
 	return "https://" + host + base, nil
 }
 
-// defaultServer fills in the saved server when --server was not given. An empty
+// serverTarget is the server that one command talks to. The --server flag sets
+// url, and resolve completes it before the command runs.
+type serverTarget struct {
+	url   string
+	saved *remoteConfig // Set only when url is the saved URL.
+}
+
+// resolve picks --server, then BENCHDB_SERVER, then the saved server. An empty
 // --server is an error: a script with an unset variable must not reach another
 // server than the one it meant.
-func defaultServer(cmd *cobra.Command, server *string) error {
-	if *server != "" {
-		return nil
-	}
-	if cmd.Flags().Changed("server") {
-		return commandUsageError(cmd, "--server is required, and the given value is empty")
+func (s *serverTarget) resolve(cmd *cobra.Command) error {
+	if s.url == "" {
+		if cmd.Flags().Changed("server") {
+			return commandUsageError(cmd, "--server is required, and the given value is empty")
+		}
+		s.url = os.Getenv("BENCHDB_SERVER")
 	}
 	remote, err := loadRemote()
+	if s.url != "" {
+		// A file that cannot be read must not stop a command that names its
+		// server. Without the file, no saved setting is used.
+		if normalized, urlErr := normalizeRemoteURL(s.url); err == nil && urlErr == nil && remote != nil && normalized == remote.URL {
+			s.saved = remote
+		}
+		return nil
+	}
 	if err != nil {
 		return commandUsageError(cmd, "--server is required, because the saved server cannot be used: %s", err)
 	}
 	if remote == nil {
-		return commandUsageError(cmd, "--server is required, unless you save a server with 'benchdb remote configure'")
+		return commandUsageError(cmd, "--server is required, unless you set BENCHDB_SERVER or save a server with 'benchdb remote configure'")
 	}
-	*server = remote.URL
+	s.url, s.saved = remote.URL, remote
 	return nil
-}
-
-// savedRemote returns the saved settings only when server is the saved URL.
-// A file that cannot be read counts as no settings: it must not stop a command
-// that names its server, and without it no saved credential is used.
-func savedRemote(server string) *remoteConfig {
-	remote, err := loadRemote()
-	if err != nil || remote == nil {
-		return nil
-	}
-	if normalized, err := normalizeRemoteURL(server); err != nil || normalized != remote.URL {
-		return nil
-	}
-	return remote
 }
 
 // tokenUse says when a command sends a token.
@@ -150,37 +215,44 @@ type connection struct {
 	bearer string
 }
 
-// connect opens server. The saved certificate and credential provider apply
-// only when server is the saved URL, and flagToken and BENCHDB_TOKEN override
-// the provider.
-func connect(server, flagToken string, use tokenUse) (connection, error) {
-	remote := savedRemote(server)
+// connect opens a resolved server. flagToken and BENCHDB_TOKEN override the
+// saved credential provider.
+func connect(server serverTarget, flagToken string, use tokenUse) (connection, error) {
+	remote := server.saved
 	transport := newCLITransport()
 	var next http.RoundTripper = transport
 	httpClient := &http.Client{}
 	provided := false
 	if remote != nil {
-		if err := trustCACert(transport, remote.CACert); err != nil {
-			return connection{}, err
+		if remote.Certificate != "" {
+			roots, err := certificatePool(remote.Certificate)
+			if err != nil {
+				return connection{}, err
+			}
+			if transport.TLSClientConfig == nil {
+				transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			}
+			transport.TLSClientConfig.RootCAs = roots
 		}
 		httpClient.CheckRedirect = refuseRedirect
 		if use != tokenNever && remote.CredentialProvider != nil && cmp.Or(flagToken, os.Getenv("BENCHDB_TOKEN")) == "" {
 			provided = true
-			next = &providerTransport{next: transport, provider: *remote.CredentialProvider, endpoint: remote.URL}
+			next = &providerTransport{next: transport, argv: remote.CredentialProvider, endpoint: remote.URL}
 		}
 	}
 	// The wait for a busy server is outside the provider, so that a request
-	// sent after a long wait gets a token that is still valid.
-	httpClient.Transport = rateLimitWaiter{next: next}
+	// sent after a long wait gets a token that is still valid. A gateway that
+	// checks provider tokens can answer 429 after the server has acted.
+	httpClient.Transport = rateLimitWaiter{next: next, readsOnly: provided}
 
 	var conn connection
 	var err error
 	if !provided && (use == tokenAlways || (use == tokenForRemote && remote != nil)) {
-		if conn.bearer, err = resolveBearer(flagToken, server); err != nil {
+		if conn.bearer, err = resolveBearer(flagToken, server.url); err != nil {
 			return connection{}, err
 		}
 	}
-	if conn.Client, err = benchdb.NewHTTPClient(server, httpClient); err != nil {
+	if conn.Client, err = benchdb.NewHTTPClient(server.url, httpClient); err != nil {
 		return connection{}, fmt.Errorf("create client: %w", err)
 	}
 	return conn, nil
@@ -188,26 +260,6 @@ func connect(server, flagToken string, use tokenUse) (connection, error) {
 
 func refuseRedirect(req *http.Request, _ []*http.Request) error {
 	return fmt.Errorf("the saved server redirects to %s, and a request that can carry a token must not follow; save the address that answers", req.URL.Host)
-}
-
-// trustCACert makes the certificates in a PEM file the only trusted roots.
-func trustCACert(transport *http.Transport, file string) error {
-	if file == "" {
-		return nil
-	}
-	pem, err := os.ReadFile(file)
-	if err != nil {
-		return fmt.Errorf("read CA certificate: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return fmt.Errorf("%s holds no PEM certificate", file)
-	}
-	if transport.TLSClientConfig == nil {
-		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	}
-	transport.TLSClientConfig.RootCAs = roots
-	return nil
 }
 
 func remoteCommand(stdout io.Writer) *cobra.Command {
@@ -221,52 +273,45 @@ func remoteCommand(stdout io.Writer) *cobra.Command {
 }
 
 func remoteConfigureCommand(stdout io.Writer) *cobra.Command {
-	var remote remoteConfig
-	var provider credentialProvider
+	var asJSON bool
 	cmd := configureCommand(&cobra.Command{
 		Use:   "configure",
-		Short: "Save a server, replacing the one saved before.",
-		Args:  noArguments,
+		Short: "Save the server described by JSON on stdin, replacing the one saved before.",
+		Long: `Reads one JSON object of at most 16 KiB from stdin:
+
+  version              must be 1 (required)
+  url                  https:// base URL, including any path prefix (required)
+  certificate          PEM text of the only certificates to trust for this server
+  credential_provider  array of a program and its arguments; the program prints a
+                       short-lived token and runs as your user
+
+A setting that is missing is removed. Invalid input exits with 2 and changes
+nothing.`,
+		Example: `  echo '{"version":1,"url":"https://bench.example.com"}' | benchdb remote configure`,
+		Args:    noArguments,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if remote.URL == "" {
-				return commandUsageError(cmd, "--url is required")
+			data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), jsonDocumentLimit+1))
+			if err != nil {
+				return fmt.Errorf("read settings: %w", err)
 			}
-			if provider.Command == "" && len(provider.Args) > 0 {
-				return commandUsageError(cmd, "--credential-provider-arg requires --credential-provider")
+			if len(data) > jsonDocumentLimit {
+				return commandUsageError(cmd, "the settings are longer than 16 KiB")
 			}
-			var err error
-			if remote.URL, err = normalizeRemoteURL(remote.URL); err != nil {
-				return commandUsageError(cmd, "--url: %s", err)
-			}
-			// Save absolute paths, so that commands work from any directory.
-			if remote.CACert != "" {
-				if err := trustCACert(&http.Transport{}, remote.CACert); err != nil {
-					return err
-				}
-				if remote.CACert, err = filepath.Abs(remote.CACert); err != nil {
-					return err
-				}
-			}
-			if provider.Command != "" {
-				if provider.Command, err = exec.LookPath(provider.Command); err != nil {
-					return fmt.Errorf("find credential provider: %w", err)
-				}
-				if provider.Command, err = filepath.Abs(provider.Command); err != nil {
-					return err
-				}
-				remote.CredentialProvider = &provider
+			remote, err := parseRemote(data)
+			if err != nil {
+				return commandUsageError(cmd, "%s", err)
 			}
 			if err := saveRemote(remote); err != nil {
 				return err
+			}
+			if asJSON {
+				return writeRemoteJSON(stdout, remote)
 			}
 			_, err = fmt.Fprintf(stdout, "Saved %s\n", remote.URL)
 			return err
 		},
 	})
-	cmd.Flags().StringVar(&remote.URL, "url", "", "https:// base URL of the server, including any path prefix (required)")
-	cmd.Flags().StringVar(&remote.CACert, "ca-cert", "", "PEM file with the only CA certificates to trust for this server")
-	cmd.Flags().StringVar(&provider.Command, "credential-provider", "", "program that prints a short-lived token for this server")
-	cmd.Flags().StringArrayVar(&provider.Args, "credential-provider-arg", nil, "argument for the credential provider (repeat it for several)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the saved settings as one line of JSON")
 	return cmd
 }
 
@@ -281,24 +326,40 @@ func remoteShowCommand(stdout io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if remote == nil {
-				return errors.New("no server is saved")
-			}
 			if asJSON {
-				return writeJSONLine(stdout, remote)
+				return writeRemoteJSON(stdout, remote)
+			}
+			if remote == nil {
+				_, err := fmt.Fprintln(stdout, "No server is saved")
+				return err
 			}
 			fmt.Fprintln(stdout, "URL:", remote.URL)
-			if remote.CACert != "" {
-				fmt.Fprintln(stdout, "CA certificate:", remote.CACert)
+			if remote.Certificate != "" {
+				fmt.Fprintln(stdout, "Trusts only the saved certificate")
 			}
-			if provider := remote.CredentialProvider; provider != nil {
-				fmt.Fprintf(stdout, "Credential provider: %q\n", append([]string{provider.Command}, provider.Args...))
+			if remote.CredentialProvider != nil {
+				fmt.Fprintf(stdout, "Credential provider: %q\n", remote.CredentialProvider)
 			}
 			return nil
 		},
 	})
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one line of JSON")
 	return cmd
+}
+
+func writeRemoteJSON(stdout io.Writer, remote *remoteConfig) error {
+	status := struct {
+		Version            int      `json:"version"`
+		Configured         bool     `json:"configured"`
+		URL                string   `json:"url,omitempty"`
+		Certificate        string   `json:"certificate,omitempty"`
+		CredentialProvider []string `json:"credential_provider,omitempty"`
+	}{Version: 1}
+	if remote != nil {
+		status.Configured = true
+		status.URL, status.Certificate, status.CredentialProvider = remote.URL, remote.Certificate, remote.CredentialProvider
+	}
+	return writeJSONLine(stdout, status)
 }
 
 func remoteRemoveCommand(stdout io.Writer) *cobra.Command {

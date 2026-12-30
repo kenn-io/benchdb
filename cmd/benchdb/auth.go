@@ -48,7 +48,7 @@ func openBrowser(ctx context.Context, target string) error {
 // server. On success it prints exactly one line to stdout — the server and the
 // token prefix, never the plaintext token. All diagnostics go to stderr. It
 // returns the process exit code.
-func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Writer) int {
+func runAuthLogin(ctx context.Context, server serverTarget, stdout, stderr io.Writer) int {
 	loop, err := startLoopback(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "benchdb: start loopback listener:", err)
@@ -56,7 +56,7 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 	}
 	defer loop.shutdown()
 
-	startURL := serverURL + "/api/auth/cli-start?redirect_uri=" +
+	startURL := server.url + "/api/auth/cli-start?redirect_uri=" +
 		url.QueryEscape(loop.redirectURI) + "&state=" + url.QueryEscape(loop.state)
 	if err := browserOpener(ctx, startURL); err != nil {
 		fmt.Fprintln(stderr, "benchdb: open browser:", err)
@@ -77,7 +77,7 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 		return 1
 	}
 
-	token, prefix, err := exchangeCode(ctx, serverURL, code)
+	token, prefix, err := exchangeCode(ctx, server, code)
 	if err != nil {
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
@@ -88,12 +88,12 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
 	}
-	if err := saveToken(path, serverURL, token); err != nil {
+	if err := saveToken(path, server.url, token); err != nil {
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Logged in to %s. Token prefix: %s\n", serverURL, prefix)
+	fmt.Fprintf(stdout, "Logged in to %s. Token prefix: %s\n", server.url, prefix)
 	return 0
 }
 
@@ -166,8 +166,8 @@ func (l *loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 // exchangeCode posts the one-time code to cli-exchange and returns the minted
 // token plaintext and its prefix.
-func exchangeCode(ctx context.Context, serverURL, code string) (token, prefix string, err error) {
-	client, err := connect(serverURL, "", tokenNever)
+func exchangeCode(ctx context.Context, server serverTarget, code string) (token, prefix string, err error) {
+	client, err := connect(server, "", tokenNever)
 	if err != nil {
 		return "", "", err
 	}
@@ -208,13 +208,13 @@ func tokenName() string {
 
 // authTokenConfig is a parsed `auth token <sub>` invocation.
 type authTokenConfig struct {
-	server string
+	server serverTarget
 	token  string
 	id     string
 }
 
 func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
-	var server string
+	var server serverTarget
 	cmd := configureCommand(&cobra.Command{
 		Use:   "login",
 		Short: "Run loopback browser login.",
@@ -222,7 +222,7 @@ func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
 			if len(args) > 0 {
 				return commandUsageError(cmd, "auth login does not accept positional arguments")
 			}
-			return defaultServer(cmd, &server)
+			return server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if rc := runAuthLogin(cmd.Context(), server, stdout, stderr); rc != 0 {
@@ -231,7 +231,7 @@ func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
 			return nil
 		},
 	})
-	cmd.Flags().StringVar(&server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	return cmd
 }
 
@@ -268,13 +268,13 @@ func newAuthTokenCommand(
 			default:
 				return commandUsageError(cmd, "unknown auth token subcommand %q", sub)
 			}
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), sub, cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for authentication")
 	return cmd
 }

@@ -17,7 +17,7 @@ import (
 
 type historyExportConfig struct {
 	resultID string
-	server   string
+	server   serverTarget
 	token    string
 	output   string
 }
@@ -42,13 +42,13 @@ func newHistoryExportCommand(
 				return commandUsageError(cmd, "too many benchmark result ids")
 			}
 			cfg.resultID = args[0]
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for read authentication")
 	cmd.Flags().StringVar(&cfg.output, "output", "", "write CSV to this file instead of stdout")
 	return cmd
@@ -61,7 +61,7 @@ func runHistoryExportConfig(ctx context.Context, cfg historyExportConfig, stdout
 	}
 	resp, err := client.GetHistoryForResultWithResponse(ctx, &benchdb.GetHistoryForResultRequestOptions{PathParams: &benchdb.GetHistoryForResultPath{BenchmarkResultID: cfg.resultID}}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return fmt.Errorf("get history from %s: %w", cfg.server, err)
+		return fmt.Errorf("get history from %s: %w", cfg.server.url, err)
 	}
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)

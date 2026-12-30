@@ -10,7 +10,7 @@ import (
 )
 
 type compareConfig struct {
-	server        string
+	server        serverTarget
 	baseline      string
 	contender     string
 	threshold     float64
@@ -20,7 +20,7 @@ type compareConfig struct {
 }
 
 type seriesListConfig struct {
-	server      string
+	server      serverTarget
 	q           string
 	hardware    string
 	repository  string
@@ -57,13 +57,13 @@ func newCompareCommand(
 			}
 			cfg.baseline = args[0]
 			cfg.contender = args[1]
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().Float64Var(&cfg.threshold, "threshold", 0, "pairwise percent-change threshold")
 	cmd.Flags().Float64Var(&cfg.thresholdZ, "threshold-z", 0, "lookback z-score threshold")
 	return cmd
@@ -87,7 +87,7 @@ func runCompareConfig(ctx context.Context, cfg compareConfig, stdout io.Writer) 
 
 	resp, err := client.CompareBenchmarkResultsWithResponse(ctx, &benchdb.CompareBenchmarkResultsRequestOptions{Query: params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return fmt.Errorf("compare results from %s: %w", cfg.server, err)
+		return fmt.Errorf("compare results from %s: %w", cfg.server.url, err)
 	}
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)
@@ -113,13 +113,13 @@ func newSeriesListCommand(
 			case len(args) > 0:
 				return commandUsageError(cmd, "series list does not accept positional arguments")
 			}
-			return defaultServer(cmd, &cfg.server)
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
 	cmd.Flags().StringVar(&cfg.q, "q", "", "substring match on case name and case tags")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL")
@@ -151,7 +151,7 @@ func runSeriesListConfig(ctx context.Context, cfg seriesListConfig, stdout io.Wr
 
 	resp, err := client.ListSeriesWithResponse(ctx, &benchdb.ListSeriesRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return fmt.Errorf("list series from %s: %w", cfg.server, err)
+		return fmt.Errorf("list series from %s: %w", cfg.server.url, err)
 	}
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)
