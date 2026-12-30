@@ -159,8 +159,13 @@ func normalizeRemoteURL(raw string) (string, error) {
 		u.EscapedPath() != u.Path || (base != "" && path.Clean(base) != base) {
 		return "", errors.New("the URL must have a clean, unescaped path and no credentials, query, or fragment")
 	}
-	host := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(u.Host), ":443"), ":")
-	return "https://" + host + base, nil
+	host := strings.TrimSuffix(strings.TrimSuffix(u.Host, ":443"), ":")
+	if before, after, hasZone := strings.Cut(host, "%"); hasZone {
+		host = strings.ToLower(before) + "%" + after
+	} else {
+		host = strings.ToLower(host)
+	}
+	return (&url.URL{Scheme: "https", Host: host, Path: base}).String(), nil
 }
 
 // serverTarget is the server that one command talks to. The --server flag sets

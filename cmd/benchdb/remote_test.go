@@ -214,6 +214,10 @@ func TestRemoteConfigureShowRemove(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
+	configure(t, map[string]any{"version": 1, "url": "https://[FE80::1%25Eth0]:443/tools/bench/"})
+	assert.JSONEq(t, `{"version":1,"configured":true,"url":"https://[fe80::1%25Eth0]/tools/bench"}`, mustRun(t, "remote", "show", "--json"),
+		"an IPv6 address with a zone keeps its percent-escaping when saved and reloaded")
+
 	configure(t, map[string]any{"version": 1, "url": "https://other.example.com"})
 	assert.JSONEq(t, `{"version":1,"configured":true,"url":"https://other.example.com"}`, mustRun(t, "remote", "show", "--json"),
 		"a new server does not inherit the certificate or credential provider of the old one")
