@@ -47,13 +47,13 @@ test("home uses zero-gutter overlay scrollbars on wide and narrow viewports", as
     return {
       gutter: Math.round(el.offsetWidth - el.clientWidth - borders),
       overflowY: el.scrollHeight - el.clientHeight,
-      headHeight: head ? head.getBoundingClientRect().height : 0,
-      trackTop: track ? Number.parseFloat(track.style.top) : -1,
+      headBottom: head ? head.getBoundingClientRect().bottom : 0,
+      trackTop: track ? track.getBoundingClientRect().top : -1,
     };
   });
   expect(wideMetrics.overflowY).toBeGreaterThan(0);
   expect(wideMetrics.gutter).toBe(0);
-  expect(wideMetrics.trackTop).toBeGreaterThanOrEqual(wideMetrics.headHeight - 1);
+  expect(wideMetrics.trackTop).toBeGreaterThanOrEqual(wideMetrics.headBottom - 1);
 
   const panelBox = (await panel.boundingBox())!;
   await page.mouse.move(panelBox.x + panelBox.width / 2, panelBox.y + panelBox.height / 2);
