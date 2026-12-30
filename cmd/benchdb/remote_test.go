@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -309,14 +308,13 @@ func TestRemoteConfigureURL(t *testing.T) {
 
 func TestRemoteConfigureRejectsAnUnusableURLFlag(t *testing.T) {
 	dir := isolateConfig(t)
-	for _, tc := range []struct{ given, stdin string }{
-		{given: ""},
-		{given: "http://bench.example.com"},
-		{given: "https://user:" + leakedSecret + "@bench.example.com"},
-		{given: "https://bench.example.com", stdin: `{"version":1,"url":"https://other.example.com"}`},
+	for _, given := range []string{
+		"",
+		"http://bench.example.com",
+		"https://user:" + leakedSecret + "@bench.example.com",
 	} {
 		var stderr bytes.Buffer
-		assert.Equal(t, 2, runWithInput([]string{"remote", "configure", "--url", tc.given}, strings.NewReader(tc.stdin), io.Discard, &stderr), tc.given)
+		assert.Equal(t, 2, runWithInput([]string{"remote", "configure", "--url", given}, strings.NewReader(""), io.Discard, &stderr), given)
 		assert.NotContains(t, stderr.String(), leakedSecret)
 		assert.NoFileExists(t, filepath.Join(dir, "remote.json"))
 	}
@@ -335,13 +333,11 @@ func TestRemoteConfigureDoesNotWaitForATerminal(t *testing.T) {
 	assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, terminal, io.Discard, &stderr))
 }
 
-func TestRemoteConfigureURLDoesNotWaitForAnIdlePipe(t *testing.T) {
+func TestRemoteConfigureURLDoesNotReadStdin(t *testing.T) {
 	isolateConfig(t)
-	synctest.Test(t, func(t *testing.T) {
-		stdin, writer := io.Pipe()
-		assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, stdin, io.Discard, io.Discard))
-		require.NoError(t, writer.Close())
-	})
+	stdin, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, stdin, io.Discard, io.Discard))
 	assert.Contains(t, mustRun(t, "remote", "show", "--json"), "https://bench.example.com")
 }
 

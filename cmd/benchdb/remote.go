@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
@@ -336,19 +335,16 @@ input exits with 2 and changes nothing.`,
 }
 
 // readRemote returns valid settings from --url or stdin. It never waits for
-// someone to type JSON at a terminal.
+// someone to type JSON at a terminal, and --url never reads from stdin.
 func readRemote(cmd *cobra.Command, serverURL string) (*remoteConfig, error) {
-	stdin := cmd.InOrStdin()
 	if cmd.Flags().Changed("url") {
-		if hasInput(stdin) {
-			return nil, commandUsageError(cmd, "give --url or JSON on stdin, not both")
-		}
 		remote := &remoteConfig{Version: 1, URL: serverURL}
 		if err := remote.validate(); err != nil {
 			return nil, commandUsageError(cmd, "--url: %s", err)
 		}
 		return remote, nil
 	}
+	stdin := cmd.InOrStdin()
 	if isTerminal(stdin) {
 		return nil, commandUsageError(cmd, "--url is required, unless you pipe JSON settings to this command")
 	}
@@ -374,25 +370,6 @@ func isTerminal(in io.Reader) bool {
 	}
 	info, err := file.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
-}
-
-// hasInput reports whether something is piped in. CI jobs and remote shells can
-// leave a pipe open and send nothing, so it stops waiting after a second.
-func hasInput(in io.Reader) bool {
-	if isTerminal(in) {
-		return false
-	}
-	found := make(chan bool, 1)
-	go func() {
-		n, _ := io.ReadFull(in, make([]byte, 1))
-		found <- n > 0
-	}()
-	select {
-	case yes := <-found:
-		return yes
-	case <-time.After(time.Second):
-		return false
-	}
 }
 
 func remoteShowCommand(stdout io.Writer) *cobra.Command {
