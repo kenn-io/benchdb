@@ -318,6 +318,47 @@ func TestReadRenewsARefusedTokenOnce(t *testing.T) {
 	}
 }
 
+func TestReadGetsOneNewTokenAcrossRateLimitWaits(t *testing.T) {
+	const read = "GET /tools/bench/api/series Bearer "
+	for _, tc := range []struct {
+		name     string
+		statuses []int
+		tokens   []string
+		code     int
+	}{
+		{"refused before and after a wait", []int{401, 429, 401}, []string{"token-1", "token-2", "token-2"}, 1},
+		{"refused after a wait", []int{429, 401, 200}, []string{"token-1", "token-1", "token-2"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := make(chan int, len(tc.statuses))
+			for _, status := range tc.statuses {
+				answers <- status
+			}
+			f := saveRemoteServer(t, "ok", func(w http.ResponseWriter, _ *http.Request) {
+				status := http.StatusTeapot // Only an extra request gets this.
+				select {
+				case status = <-answers:
+				default:
+				}
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{}`)
+			})
+			var stderr bytes.Buffer
+			assert.Equal(t, tc.code, run([]string{"series", "list"}, io.Discard, &stderr), stderr.String())
+			var want []string
+			for _, token := range tc.tokens {
+				want = append(want, read+token)
+			}
+			assert.Equal(t, want, f.requests())
+			assert.Len(t, f.exchanges(t), 2)
+			if tc.code != 0 {
+				assert.Contains(t, stderr.String(), "401")
+			}
+		})
+	}
+}
+
 func TestSubmitNeverRepeatsARefusedResult(t *testing.T) {
 	const submit = "POST /tools/bench/api/results Bearer "
 	result := filepath.Join("testdata", "result.json")

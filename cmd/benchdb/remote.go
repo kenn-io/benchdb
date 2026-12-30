@@ -220,8 +220,7 @@ type connection struct {
 func connect(server serverTarget, flagToken string, use tokenUse) (connection, error) {
 	remote := server.saved
 	transport := newCLITransport()
-	var next http.RoundTripper = transport
-	httpClient := &http.Client{}
+	httpClient := &http.Client{Transport: rateLimitWaiter{next: transport}}
 	provided := false
 	if remote != nil {
 		if remote.Certificate != "" {
@@ -237,13 +236,14 @@ func connect(server serverTarget, flagToken string, use tokenUse) (connection, e
 		httpClient.CheckRedirect = refuseRedirect
 		if use != tokenNever && remote.CredentialProvider != nil && cmp.Or(flagToken, os.Getenv("BENCHDB_TOKEN")) == "" {
 			provided = true
-			next = &providerTransport{next: transport, argv: remote.CredentialProvider, endpoint: remote.URL}
+			// The provider is outside the wait for a busy server, so that a read
+			// gets one new token in all, not one after each wait. A gateway that
+			// checks these tokens can answer 429 after the server has acted.
+			httpClient.Transport = &providerTransport{
+				next: rateLimitWaiter{next: transport, readsOnly: true}, argv: remote.CredentialProvider, endpoint: remote.URL,
+			}
 		}
 	}
-	// The wait for a busy server is outside the provider, so that a request
-	// sent after a long wait gets a token that is still valid. A gateway that
-	// checks provider tokens can answer 429 after the server has acted.
-	httpClient.Transport = rateLimitWaiter{next: next, readsOnly: provided}
 
 	var conn connection
 	var err error
