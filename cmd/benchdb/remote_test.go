@@ -335,10 +335,18 @@ func TestRemoteConfigureDoesNotWaitForATerminal(t *testing.T) {
 
 func TestRemoteConfigureURLDoesNotReadStdin(t *testing.T) {
 	isolateConfig(t)
-	stdin, writer := io.Pipe()
-	t.Cleanup(func() { _ = writer.Close() })
+	const remaining = "next-loop-line\n"
+	stdin := strings.NewReader(remaining)
 	assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, stdin, io.Discard, io.Discard))
 	assert.Contains(t, mustRun(t, "remote", "show", "--json"), "https://bench.example.com")
+	unread, err := io.ReadAll(stdin)
+	require.NoError(t, err)
+	assert.Equal(t, remaining, string(unread))
+
+	pipeIn, pipeOut := io.Pipe()
+	t.Cleanup(func() { _ = pipeOut.Close() })
+	assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench2.example.com"}, pipeIn, io.Discard, io.Discard))
+	assert.Contains(t, mustRun(t, "remote", "show", "--json"), "https://bench2.example.com")
 }
 
 func TestSavedLocalServerWorksOverHTTP(t *testing.T) {
