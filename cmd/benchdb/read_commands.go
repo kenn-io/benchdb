@@ -63,7 +63,7 @@ func newCompareCommand(
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().Float64Var(&cfg.threshold, "threshold", 0, "pairwise percent-change threshold")
 	cmd.Flags().Float64Var(&cfg.thresholdZ, "threshold-z", 0, "lookback z-score threshold")
 	return cmd
@@ -119,7 +119,7 @@ func newSeriesListCommand(
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&cfg.q, "q", "", "substring match on case name and case tags")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL")

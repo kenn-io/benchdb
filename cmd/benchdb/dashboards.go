@@ -55,7 +55,7 @@ type dashboardServer struct {
 }
 
 func (s *dashboardServer) flags(cmd *cobra.Command, writes bool) {
-	cmd.Flags().StringVar(&s.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&s.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	if writes {
 		cmd.Flags().StringVar(&s.token, "token", "", "API token (or saved login)")
 	}

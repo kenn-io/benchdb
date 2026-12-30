@@ -34,7 +34,7 @@ func ciReevaluateCommand(stdout io.Writer) *cobra.Command {
 			return json.MarshalWrite(stdout, response.JSON200, keepNull)
 		},
 	})
-	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&token, "token", "", "API token (or saved login)")
 	return cmd
 }

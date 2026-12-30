@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -123,7 +124,7 @@ func (f *remoteFixture) exchanges(t *testing.T) []string {
 func isolateConfig(t *testing.T) string {
 	t.Helper()
 	t.Setenv("BENCHDB_TOKEN", "")
-	t.Setenv("BENCHDB_SERVER", "")
+	t.Setenv("BENCHDB_SERVER_URL", "")
 	dir := filepath.Join(t.TempDir(), "benchdb")
 	previous := credentialsPathFn
 	credentialsPathFn = func() (string, error) { return filepath.Join(dir, "credentials.json"), nil }
@@ -249,31 +250,35 @@ func TestRemoteConfigureRejectsInvalidSettings(t *testing.T) {
 	const good = `"version":1,"url":"https://bench.example.com"`
 	key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte(leakedSecret)}))
 	for name, document := range map[string]string{
-		"nothing":            ``,
-		"null":               `null`,
-		"two documents":      `{` + good + `} {}`,
-		"no version":         `{"url":"https://bench.example.com"}`,
-		"other version":      `{"version":2,"url":"https://bench.example.com"}`,
-		"no URL":             `{"version":1}`,
-		"unknown field":      `{` + good + `,"token":"` + leakedSecret + `"}`,
-		"repeated field":     `{` + good + `,"url":"https://other.example.com"}`,
-		"cleartext":          `{"version":1,"url":"http://bench.example.com"}`,
-		"cleartext loopback": `{"version":1,"url":"http://127.0.0.1:8080"}`,
-		"no host":            `{"version":1,"url":"https:///bench"}`,
-		"credentials":        `{"version":1,"url":"https://user:` + leakedSecret + `@bench.example.com"}`,
-		"query":              `{"version":1,"url":"https://bench.example.com?a=` + leakedSecret + `"}`,
-		"unclean path":       `{"version":1,"url":"https://bench.example.com/a/../b"}`,
-		"null certificate":   `{` + good + `,"certificate":null}`,
-		"blank certificate":  `{` + good + `,"certificate":" "}`,
-		"not PEM":            `{` + good + `,"certificate":"` + leakedSecret + `"}`,
-		"broken certificate": `{` + good + `,"certificate":` + quoted(certificatePEM([]byte("x"))+roots) + `}`,
-		"private key":        `{` + good + `,"certificate":` + quoted(roots+key) + `}`,
-		"null provider":      `{` + good + `,"credential_provider":null}`,
-		"empty provider":     `{` + good + `,"credential_provider":[]}`,
-		"blank argument":     `{` + good + `,"credential_provider":["bench-token",""]}`,
-		"null argument":      `{` + good + `,"credential_provider":["bench-token",null]}`,
-		"provider is text":   `{` + good + `,"credential_provider":"bench-token"}`,
-		"too long":           `{` + good + `}` + strings.Repeat(" ", jsonDocumentLimit),
+		"nothing":             ``,
+		"null":                `null`,
+		"two documents":       `{` + good + `} {}`,
+		"no version":          `{"url":"https://bench.example.com"}`,
+		"other version":       `{"version":2,"url":"https://bench.example.com"}`,
+		"no URL":              `{"version":1}`,
+		"unknown field":       `{` + good + `,"token":"` + leakedSecret + `"}`,
+		"repeated field":      `{` + good + `,"url":"https://other.example.com"}`,
+		"cleartext":           `{"version":1,"url":"http://bench.example.com"}`,
+		"cleartext LAN":       `{"version":1,"url":"http://192.0.2.1:8080"}`,
+		"loopback look-alike": `{"version":1,"url":"http://127.0.0.1.example.com"}`,
+		"localhost subdomain": `{"version":1,"url":"http://localhost.example.com"}`,
+		"cleartext provider":  `{"version":1,"url":"http://127.0.0.1:8080","credential_provider":["bench-token"]}`,
+		"cleartext pin":       `{"version":1,"url":"http://127.0.0.1:8080","certificate":` + quoted(roots) + `}`,
+		"no host":             `{"version":1,"url":"https:///bench"}`,
+		"credentials":         `{"version":1,"url":"https://user:` + leakedSecret + `@bench.example.com"}`,
+		"query":               `{"version":1,"url":"https://bench.example.com?a=` + leakedSecret + `"}`,
+		"unclean path":        `{"version":1,"url":"https://bench.example.com/a/../b"}`,
+		"null certificate":    `{` + good + `,"certificate":null}`,
+		"blank certificate":   `{` + good + `,"certificate":" "}`,
+		"not PEM":             `{` + good + `,"certificate":"` + leakedSecret + `"}`,
+		"broken certificate":  `{` + good + `,"certificate":` + quoted(certificatePEM([]byte("x"))+roots) + `}`,
+		"private key":         `{` + good + `,"certificate":` + quoted(roots+key) + `}`,
+		"null provider":       `{` + good + `,"credential_provider":null}`,
+		"empty provider":      `{` + good + `,"credential_provider":[]}`,
+		"blank argument":      `{` + good + `,"credential_provider":["bench-token",""]}`,
+		"null argument":       `{` + good + `,"credential_provider":["bench-token",null]}`,
+		"provider is text":    `{` + good + `,"credential_provider":"bench-token"}`,
+		"too long":            `{` + good + `}` + strings.Repeat(" ", jsonDocumentLimit),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -283,6 +288,76 @@ func TestRemoteConfigureRejectsInvalidSettings(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dir, "remote.json"))
 		})
 	}
+}
+
+func TestRemoteConfigureURL(t *testing.T) {
+	for given, want := range map[string]string{
+		"https://Bench.Example.com:443/tools/bench/": "https://bench.example.com/tools/bench",
+		"http://127.0.0.1:8080":                      "http://127.0.0.1:8080",
+		"http://LOCALHOST:80/":                       "http://localhost",
+		"http://[::1]:8080":                          "http://[::1]:8080",
+	} {
+		t.Run(given, func(t *testing.T) {
+			isolateConfig(t)
+			configure(t, map[string]any{"version": 1, "url": "https://old.example.com", "credential_provider": []string{"bench-token"}})
+			var stderr bytes.Buffer
+			require.Zero(t, runWithInput([]string{"remote", "configure", "--url", given}, strings.NewReader(""), io.Discard, &stderr), stderr.String())
+			assert.JSONEq(t, `{"version":1,"configured":true,"url":"`+want+`"}`, mustRun(t, "remote", "show", "--json"))
+		})
+	}
+}
+
+func TestRemoteConfigureRejectsAnUnusableURLFlag(t *testing.T) {
+	dir := isolateConfig(t)
+	for _, tc := range []struct{ given, stdin string }{
+		{given: ""},
+		{given: "http://bench.example.com"},
+		{given: "https://user:" + leakedSecret + "@bench.example.com"},
+		{given: "https://bench.example.com", stdin: `{"version":1,"url":"https://other.example.com"}`},
+	} {
+		var stderr bytes.Buffer
+		assert.Equal(t, 2, runWithInput([]string{"remote", "configure", "--url", tc.given}, strings.NewReader(tc.stdin), io.Discard, &stderr), tc.given)
+		assert.NotContains(t, stderr.String(), leakedSecret)
+		assert.NoFileExists(t, filepath.Join(dir, "remote.json"))
+	}
+}
+
+func TestRemoteConfigureDoesNotWaitForATerminal(t *testing.T) {
+	isolateConfig(t)
+	// The null device is a character device, as a terminal is.
+	terminal, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = terminal.Close() })
+	var stderr bytes.Buffer
+	assert.Equal(t, 2, runWithInput([]string{"remote", "configure"}, terminal, io.Discard, &stderr))
+	assert.Contains(t, stderr.String(), "--url is required")
+	assert.Contains(t, stderr.String(), "Usage:")
+	assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, terminal, io.Discard, &stderr))
+}
+
+func TestRemoteConfigureURLDoesNotWaitForAnIdlePipe(t *testing.T) {
+	isolateConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		stdin, writer := io.Pipe()
+		assert.Zero(t, runWithInput([]string{"remote", "configure", "--url", "https://bench.example.com"}, stdin, io.Discard, io.Discard))
+		require.NoError(t, writer.Close())
+	})
+	assert.Contains(t, mustRun(t, "remote", "show", "--json"), "https://bench.example.com")
+}
+
+func TestSavedLocalServerWorksOverHTTP(t *testing.T) {
+	isolateConfig(t)
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		accept(w, r)
+	}))
+	t.Cleanup(server.Close)
+	require.Zero(t, runWithInput([]string{"remote", "configure", "--url", server.URL}, strings.NewReader(""), io.Discard, io.Discard))
+	mustRun(t, "series", "list")
+	mustRun(t, "results", "submit", filepath.Join("testdata", "result.json"))
+	assert.Equal(t, []string{"GET /api/series", "POST /api/results"}, seen)
 }
 
 func TestCommandsUseTheSavedServerAndProvider(t *testing.T) {
@@ -420,7 +495,7 @@ func TestProviderTokenStaysWithTheSavedServer(t *testing.T) {
 	f := saveRemoteServer(t, "ok", accept)
 	require.NoError(t, saveRemoteToken(t, f.url, "saved-login"))
 	// The flag wins over the variable.
-	t.Setenv("BENCHDB_SERVER", f.url)
+	t.Setenv("BENCHDB_SERVER_URL", f.url)
 	var seen []string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Method+" "+r.Header.Get("Authorization"))
@@ -457,7 +532,7 @@ func TestServerVariableOverridesTheSavedServer(t *testing.T) {
 	})
 	other := httptest.NewServer(record)
 	t.Cleanup(other.Close)
-	t.Setenv("BENCHDB_SERVER", other.URL)
+	t.Setenv("BENCHDB_SERVER_URL", other.URL)
 	mustRun(t, "series", "list")
 	mustRun(t, "results", "submit", filepath.Join("testdata", "result.json"))
 	assert.Equal(t, []string{"GET ", "POST "}, seen)
@@ -467,7 +542,7 @@ func TestServerVariableOverridesTheSavedServer(t *testing.T) {
 	// Test servers share one certificate, so only the saved one makes this fail.
 	otherTLS := httptest.NewTLSServer(record)
 	t.Cleanup(otherTLS.Close)
-	t.Setenv("BENCHDB_SERVER", otherTLS.URL)
+	t.Setenv("BENCHDB_SERVER_URL", otherTLS.URL)
 	var stderr bytes.Buffer
 	assert.Equal(t, 1, run([]string{"series", "list"}, io.Discard, &stderr))
 	assert.Contains(t, stderr.String(), "certificate")
@@ -476,7 +551,7 @@ func TestServerVariableOverridesTheSavedServer(t *testing.T) {
 	assert.Empty(t, f.requests())
 	assert.Empty(t, f.exchanges(t))
 
-	t.Setenv("BENCHDB_SERVER", f.url)
+	t.Setenv("BENCHDB_SERVER_URL", f.url)
 	mustRun(t, "series", "list")
 	assert.Equal(t, []string{"GET /tools/bench/api/series Bearer token-1"}, f.requests(), "the saved URL gets the saved settings")
 }
@@ -561,7 +636,7 @@ func TestSavedCertificateIsTheOnlyTrustedRoot(t *testing.T) {
 		cmd.Env = append(os.Environ(),
 			"SSL_CERT_FILE="+certFile,
 			"XDG_CONFIG_HOME="+xdgConfig,
-			"BENCHDB_SERVER=",
+			"BENCHDB_SERVER_URL=",
 			"BENCHDB_TOKEN=",
 		)
 		if stdin != nil {
@@ -665,7 +740,7 @@ func TestUnusableSavedServerStopsOnlyCommandsThatNeedIt(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	for _, saved := range []string{`{`, `{"version":1,"url":"` + server.URL + `"}`} {
+	for _, saved := range []string{`{`, `{"version":1,"url":"http://bench.example.com"}`} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "remote.json"), []byte(saved), 0o600))
 		var stderr bytes.Buffer
 		assert.Equal(t, 2, run([]string{"series", "list"}, io.Discard, &stderr))

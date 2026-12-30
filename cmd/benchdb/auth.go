@@ -231,7 +231,7 @@ func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
 			return nil
 		},
 	})
-	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	return cmd
 }
 
@@ -274,7 +274,7 @@ func newAuthTokenCommand(
 			return run(cmd.Context(), sub, cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for authentication")
 	return cmd
 }

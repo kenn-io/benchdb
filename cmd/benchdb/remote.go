@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
@@ -28,7 +29,7 @@ import (
 const jsonDocumentLimit = 16 << 10
 
 // remoteConfig is the server that commands use when neither --server nor
-// BENCHDB_SERVER names one. It says where tokens come from but holds none.
+// BENCHDB_SERVER_URL names one. It says where tokens come from but holds none.
 // `remote configure` reads this document, and remote.json stores it.
 type remoteConfig struct {
 	Version            int      `json:"version"`
@@ -44,19 +45,30 @@ func parseRemote(data []byte) (*remoteConfig, error) {
 	if !decodeStrict(data, &remote) || remote.Version != 1 {
 		return nil, errors.New("expected one JSON object with version 1 and url, optional certificate and credential_provider, and no null or blank values")
 	}
-	var err error
-	if remote.URL, err = normalizeRemoteURL(remote.URL); err != nil {
+	if err := remote.validate(); err != nil {
 		return nil, err
 	}
-	if remote.Certificate != "" {
-		if _, err := certificatePool(remote.Certificate); err != nil {
-			return nil, err
+	return &remote, nil
+}
+
+// validate checks the settings and normalizes the URL.
+func (r *remoteConfig) validate() error {
+	var err error
+	if r.URL, err = normalizeRemoteURL(r.URL); err != nil {
+		return err
+	}
+	if strings.HasPrefix(r.URL, "http://") && (r.Certificate != "" || r.CredentialProvider != nil) {
+		return errors.New("certificate and credential_provider need an https:// URL")
+	}
+	if r.Certificate != "" {
+		if _, err := certificatePool(r.Certificate); err != nil {
+			return err
 		}
 	}
-	if argv := remote.CredentialProvider; argv != nil && (len(argv) == 0 || strings.ContainsRune(strings.Join(argv, ""), 0)) {
-		return nil, errors.New("credential_provider must be a program and its arguments")
+	if argv := r.CredentialProvider; argv != nil && (len(argv) == 0 || strings.ContainsRune(strings.Join(argv, ""), 0)) {
+		return errors.New("credential_provider must be a program and its arguments")
 	}
-	return &remote, nil
+	return nil
 }
 
 // decodeStrict decodes exactly one JSON document and refuses unknown fields,
@@ -146,26 +158,31 @@ func saveRemote(remote *remoteConfig) error {
 	return nil
 }
 
-// normalizeRemoteURL accepts only HTTPS, so that a token never travels in
-// cleartext, and gives equal URLs one spelling. Its errors leave out the URL,
-// which can hold a password.
+// normalizeRemoteURL gives equal URLs one spelling. It accepts HTTPS, and HTTP
+// only for this computer, so that a token never crosses a network in cleartext.
+// Its errors leave out the URL, which can hold a password.
 func normalizeRemoteURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return "", errors.New("the URL must be an absolute https:// URL")
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname()))) {
+		return "", errors.New("the URL must start with https://, or with http:// for a server at 127.0.0.1, [::1], or localhost")
 	}
 	base := strings.TrimRight(u.Path, "/")
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		u.EscapedPath() != u.Path || (base != "" && path.Clean(base) != base) {
 		return "", errors.New("the URL must have a clean, unescaped path and no credentials, query, or fragment")
 	}
-	host := strings.TrimSuffix(strings.TrimSuffix(u.Host, ":443"), ":")
+	defaultPort := map[string]string{"https": ":443", "http": ":80"}[u.Scheme]
+	host := strings.TrimSuffix(strings.TrimSuffix(u.Host, defaultPort), ":")
 	if before, after, hasZone := strings.Cut(host, "%"); hasZone {
 		host = strings.ToLower(before) + "%" + after
 	} else {
 		host = strings.ToLower(host)
 	}
-	return (&url.URL{Scheme: "https", Host: host, Path: base}).String(), nil
+	return (&url.URL{Scheme: u.Scheme, Host: host, Path: base}).String(), nil
+}
+
+func isLoopback(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
 // serverTarget is the server that one command talks to. The --server flag sets
@@ -175,7 +192,7 @@ type serverTarget struct {
 	saved *remoteConfig // Set only when url is the saved URL.
 }
 
-// resolve picks --server, then BENCHDB_SERVER, then the saved server. An empty
+// resolve picks --server, then BENCHDB_SERVER_URL, then the saved server. An empty
 // --server is an error: a script with an unset variable must not reach another
 // server than the one it meant.
 func (s *serverTarget) resolve(cmd *cobra.Command) error {
@@ -183,7 +200,7 @@ func (s *serverTarget) resolve(cmd *cobra.Command) error {
 		if cmd.Flags().Changed("server") {
 			return commandUsageError(cmd, "--server is required, and the given value is empty")
 		}
-		s.url = os.Getenv("BENCHDB_SERVER")
+		s.url = os.Getenv("BENCHDB_SERVER_URL")
 	}
 	remote, err := loadRemote()
 	if s.url != "" {
@@ -198,7 +215,7 @@ func (s *serverTarget) resolve(cmd *cobra.Command) error {
 		return commandUsageError(cmd, "--server is required, because the saved server cannot be used: %s", err)
 	}
 	if remote == nil {
-		return commandUsageError(cmd, "--server is required, unless you set BENCHDB_SERVER or save a server with 'benchdb remote configure'")
+		return commandUsageError(cmd, "--server is required, unless you set BENCHDB_SERVER_URL or save a server with 'benchdb remote configure'")
 	}
 	s.url, s.saved = remote.URL, remote
 	return nil
@@ -278,33 +295,30 @@ func remoteCommand(stdout io.Writer) *cobra.Command {
 }
 
 func remoteConfigureCommand(stdout io.Writer) *cobra.Command {
+	var serverURL string
 	var asJSON bool
 	cmd := configureCommand(&cobra.Command{
 		Use:   "configure",
-		Short: "Save the server described by JSON on stdin, replacing the one saved before.",
-		Long: `Reads one JSON object of at most 16 KiB from stdin:
+		Short: "Save a server, replacing the one saved before.",
+		Long: `Save the server at --url, or the settings in one JSON object of at most 16 KiB
+on stdin:
 
   version              must be 1 (required)
-  url                  https:// base URL, including any path prefix (required)
+  url                  base URL, including any path prefix (required)
   certificate          PEM text of the only certificates to trust for this server
   credential_provider  array of a program and its arguments; the program prints a
                        short-lived token and runs as your user
 
-A setting that is missing is removed. Invalid input exits with 2 and changes
-nothing.`,
-		Example: `  echo '{"version":1,"url":"https://bench.example.com"}' | benchdb remote configure`,
-		Args:    noArguments,
+The URL must be https://. A server on this computer can use http:// when the
+other two settings are missing. A setting that is missing is removed. Invalid
+input exits with 2 and changes nothing.`,
+		Example: `  benchdb remote configure --url https://bench.example.com
+  benchdb remote configure < settings.json`,
+		Args: noArguments,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), jsonDocumentLimit+1))
+			remote, err := readRemote(cmd, serverURL)
 			if err != nil {
-				return fmt.Errorf("read settings: %w", err)
-			}
-			if len(data) > jsonDocumentLimit {
-				return commandUsageError(cmd, "the settings are longer than 16 KiB")
-			}
-			remote, err := parseRemote(data)
-			if err != nil {
-				return commandUsageError(cmd, "%s", err)
+				return err
 			}
 			if err := saveRemote(remote); err != nil {
 				return err
@@ -316,8 +330,69 @@ nothing.`,
 			return err
 		},
 	})
+	cmd.Flags().StringVar(&serverURL, "url", "", "base URL of the server, including any path prefix")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the saved settings as one line of JSON")
 	return cmd
+}
+
+// readRemote returns valid settings from --url or stdin. It never waits for
+// someone to type JSON at a terminal.
+func readRemote(cmd *cobra.Command, serverURL string) (*remoteConfig, error) {
+	stdin := cmd.InOrStdin()
+	if cmd.Flags().Changed("url") {
+		if hasInput(stdin) {
+			return nil, commandUsageError(cmd, "give --url or JSON on stdin, not both")
+		}
+		remote := &remoteConfig{Version: 1, URL: serverURL}
+		if err := remote.validate(); err != nil {
+			return nil, commandUsageError(cmd, "--url: %s", err)
+		}
+		return remote, nil
+	}
+	if isTerminal(stdin) {
+		return nil, commandUsageError(cmd, "--url is required, unless you pipe JSON settings to this command")
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, jsonDocumentLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read settings: %w", err)
+	}
+	if len(data) > jsonDocumentLimit {
+		return nil, commandUsageError(cmd, "the settings are longer than 16 KiB")
+	}
+	remote, err := parseRemote(data)
+	if err != nil {
+		return nil, commandUsageError(cmd, "%s", err)
+	}
+	return remote, nil
+}
+
+// isTerminal is also true for the null device, which has no settings either.
+func isTerminal(in io.Reader) bool {
+	file, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// hasInput reports whether something is piped in. CI jobs and remote shells can
+// leave a pipe open and send nothing, so it stops waiting after a second.
+func hasInput(in io.Reader) bool {
+	if isTerminal(in) {
+		return false
+	}
+	found := make(chan bool, 1)
+	go func() {
+		n, _ := io.ReadFull(in, make([]byte, 1))
+		found <- n > 0
+	}()
+	select {
+	case yes := <-found:
+		return yes
+	case <-time.After(time.Second):
+		return false
+	}
 }
 
 func remoteShowCommand(stdout io.Writer) *cobra.Command {

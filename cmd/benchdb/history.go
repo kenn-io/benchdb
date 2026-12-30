@@ -48,7 +48,7 @@ func newHistoryExportCommand(
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER, then the saved server)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for read authentication")
 	cmd.Flags().StringVar(&cfg.output, "output", "", "write CSV to this file instead of stdout")
 	return cmd

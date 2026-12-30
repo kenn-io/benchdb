@@ -19,14 +19,14 @@
 //	benchdb admin alerts deliver [--channel webhook|slack|github-check|github-comment|email] [--webhook-url URL] [--slack-webhook-url URL] [--github-repository URL] [--github-token TOKEN] [--github-api-url URL] [--email-smtp-addr HOST:PORT] [--email-from ADDRESS] [--email-to ADDRESS[,ADDRESS...]] [--email-username USERNAME] [--email-password PASSWORD] [--limit N] [--retry-after DURATION] [--timeout DURATION] [--format text|json]
 //	benchdb admin archive recover-staging
 //	benchdb migrate
-//	benchdb remote configure [--json] < settings.json
+//	benchdb remote configure {--url URL | < settings.json} [--json]
 //	benchdb remote show [--json]
 //	benchdb remote remove
 //	benchdb health [--server URL] [--timeout DURATION]
 //	benchdb version [--json]
 //	benchdb serve
 //
-// Commands that need --server use BENCHDB_SERVER, then the server saved by
+// Commands that need --server use BENCHDB_SERVER_URL, then the server saved by
 // `remote configure`, when the flag is missing.
 //
 // `results submit` submits a benchmark result (read from the JSON file) to a

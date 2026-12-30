@@ -2,7 +2,7 @@
 type: Reference
 title: CLI reference
 description: Find BenchDB CLI commands, flags, defaults, and environment variables.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:30:01Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
 ---
 # CLI reference
 
@@ -24,12 +24,12 @@ including any path prefix such as `https://example.com/tools/bench`. They pick
 the server in this order:
 
 1. `--server`
-2. `BENCHDB_SERVER`
+2. `BENCHDB_SERVER_URL`
 3. the [saved server](#saved-server)
 
 An empty `--server`, such as an unset variable in a script, is an error. An empty
-`BENCHDB_SERVER` counts as unset. `benchdb health` has its own default and uses
-neither `BENCHDB_SERVER` nor the saved server.
+`BENCHDB_SERVER_URL` counts as unset. `benchdb health` has its own default and uses
+neither `BENCHDB_SERVER_URL` nor the saved server.
 
 When the server answers that a client sent too many requests, the CLI waits as
 long as the server asks and tries again, for up to 5 minutes. Operators set the
@@ -102,7 +102,7 @@ benchdb results submit <file-or-glob>... --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--token` | none | Bearer token for write authentication. |
 | `--jobs` | `8` | Maximum concurrent submissions. Must be greater than zero. |
 
@@ -140,7 +140,7 @@ benchdb results get <id> --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 
 ## Reading and comparing
 
@@ -154,7 +154,7 @@ benchdb compare <baseline-id> <contender-id> --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--threshold` | server default, `5` | Pairwise percent-change threshold. |
 | `--threshold-z` | server default, `2` | Lookback z-score threshold. |
 
@@ -168,7 +168,7 @@ benchdb series list --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--q` | none | Substring match on case name and case tags. |
 | `--hardware` | none | Hardware name. |
 | `--repository` | none | Repository URL. |
@@ -189,7 +189,7 @@ benchdb trends --server URL --repository https://github.com/org/repo \
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--repository` | none, required | Repository URL. |
 | `--hardware` | none, required | Hardware name. |
 | `--name` | none, required | Benchmark name. `*` stands for any text. Repeat it for more names. |
@@ -220,7 +220,7 @@ benchdb dashboards apply queries.yaml --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. Not for `validate`. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. Not for `validate`. |
 | `--token` | none | API token for `apply` and `delete`. |
 
 ### `benchdb history export`
@@ -233,7 +233,7 @@ benchdb history export <result-id> --server URL --output history.csv
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--token` | none | Bearer token for read authentication. |
 | `--output` | stdout | Write the CSV to this file, with mode `0600`. |
 
@@ -254,7 +254,7 @@ benchdb ci report --server URL --run-ids CONTENDER_IDS --baseline-run-ids BASELI
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--token` | none | Bearer token for read authentication. |
 | `--repository` | none | Repository URL. Must be given together with `--commit`. |
 | `--commit` | none | Commit SHA. Must be given together with `--repository`. |
@@ -328,7 +328,7 @@ benchdb ci reevaluate <run-id> --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--token` | none | Bearer token for write authentication. |
 
 This command sends an authenticated `POST /api/ci/reports/{run_id}/reevaluate`
@@ -353,7 +353,7 @@ benchdb auth login --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 
 The command listens on `127.0.0.1` on a free port, opens the browser, and waits
 up to 3 minutes for the login to finish. It saves the token to the credentials
@@ -370,7 +370,7 @@ benchdb auth token revoke <token-id> --server URL
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--server` | `BENCHDB_SERVER`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
 | `--token` | none | Bearer token for authentication. |
 
 These commands need a user-owned token or session. The static operator token
@@ -584,11 +584,32 @@ for rule evaluation, the delivery outbox, and each channel's message format.
 ## Saved server
 
 Save a server once, and leave out `--server` after that. One server can be
-saved at a time. `--server` and `BENCHDB_SERVER` override it.
+saved at a time. `--server` and `BENCHDB_SERVER_URL` override it.
+
+```bash
+benchdb remote configure --url http://127.0.0.1:8080
+benchdb series list
+```
 
 ### `benchdb remote configure`
 
-Save the server that a JSON object on standard input describes:
+Save a server, or replace the saved one with all its settings:
+
+```bash
+benchdb remote configure --url https://bench.example.com/tools/bench
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--url` | none | Base URL of the server, including any path prefix. |
+| `--json` | `false` | Print the saved settings in the format of `benchdb remote show --json`. |
+
+The URL must start with `https://`, so that a token is never sent unencrypted
+over a network. A server on the same computer can use `http://` with the host
+`127.0.0.1`, `[::1]`, or `localhost`, as in `http://127.0.0.1:8080`.
+
+Setup tools, and servers that need a certificate or a credential provider, give
+the settings as one JSON object on standard input instead of `--url`:
 
 ```bash
 benchdb remote configure --json <<'JSON'
@@ -603,13 +624,9 @@ JSON
 | Field | Required | Description |
 | --- | --- | --- |
 | `version` | yes | Must be `1`. |
-| `url` | yes | Base URL of the server, including any path prefix. It must be `https://`, so that a token is never sent unencrypted. |
-| `certificate` | no | Text of one or more PEM certificates, with line breaks written as `\n`. The CLI then trusts only these for this server. Use it for a private or self-signed certificate. |
-| `credential_provider` | no | A program that prints a short-lived token for this server, followed by its arguments. Give an absolute path, or a name that is on your `PATH`. |
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--json` | `false` | Print the saved settings in the format of `benchdb remote show --json`. |
+| `url` | yes | Base URL, with the same rules as `--url`. |
+| `certificate` | no | Text of one or more PEM certificates, with line breaks written as `\n`. The CLI then trusts only these for this server. Use it for a private or self-signed certificate. Needs `https://`. |
+| `credential_provider` | no | A program that prints a short-lived token for this server, followed by its arguments. Give an absolute path, or a name that is on your `PATH`. Needs `https://`. |
 
 To send a certificate file, let a tool such as `jq` write the JSON:
 
@@ -620,15 +637,15 @@ jq -n --rawfile certificate company-ca.pem \
 ```
 
 The new settings replace all the old ones, so a field that you leave out is
-removed. The input can be at most 16 KiB. Unknown fields, `null`, blank text, and
-invalid values exit with `2` and change nothing.
+removed. The input can be at most 16 KiB. Unknown fields, `null`, blank text,
+invalid values, and JSON together with `--url` exit with `2` and change nothing.
 
 The settings are in `remote.json`, next to the
 [credentials file](#credentials), with mode `0600`. They hold no token. Do not
 put a secret in an argument: `benchdb remote show` prints it.
 
 The certificate and the credential provider apply only when a command uses the
-saved URL, whether it comes from the saved settings, `BENCHDB_SERVER`, or
+saved URL, whether it comes from the saved settings, `BENCHDB_SERVER_URL`, or
 `--server`. A different host, port, or path prefix gets neither. The CLI does not
 follow redirects from the saved server; save the address that answers.
 
