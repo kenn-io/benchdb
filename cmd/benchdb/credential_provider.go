@@ -40,7 +40,7 @@ type credentialResponse struct {
 // without a shell. docs/site/auth-and-tokens.md describes the exchange. Errors
 // never include what the program printed, because that can hold the token, or
 // wrap its exit status, which would become the exit status of this command.
-func requestCredential(ctx context.Context, argv []string, endpoint string) (credentialResponse, error) {
+func requestCredential(ctx context.Context, argv []string, endpoint string, now time.Time) (credentialResponse, error) {
 	var response credentialResponse
 	request, err := json.Marshal(credentialRequest{Version: 1, Endpoint: endpoint})
 	if err != nil {
@@ -75,7 +75,7 @@ func requestCredential(ctx context.Context, argv []string, endpoint string) (cre
 	if !decodeStrict(stdout.data, &response) || response.Version != 1 || !bearerToken.MatchString(response.Token) {
 		return credentialResponse{}, errors.New("the credential provider returned an invalid response")
 	}
-	if response.ExpiresAt != nil && !time.Now().Before(*response.ExpiresAt) {
+	if response.ExpiresAt != nil && !now.Before(*response.ExpiresAt) {
 		return credentialResponse{}, errors.New("the credential provider returned an expired token; check this computer's clock")
 	}
 	return response, nil
@@ -102,11 +102,19 @@ type providerTransport struct {
 	next     http.RoundTripper
 	argv     []string
 	endpoint string
+	now      func() time.Time
 
 	mu      sync.Mutex
 	token   string
 	renewAt time.Time // Zero for a token without an expiry.
 	err     error     // The provider failed; later requests do not run it again.
+}
+
+func (t *providerTransport) clock() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
 }
 
 func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -148,10 +156,11 @@ func (t *providerTransport) currentToken(ctx context.Context) (string, error) {
 	if t.err != nil {
 		return "", t.err
 	}
-	if t.token != "" && (t.renewAt.IsZero() || time.Now().Before(t.renewAt)) {
+	now := t.clock()
+	if t.token != "" && (t.renewAt.IsZero() || now.Before(t.renewAt)) {
 		return t.token, nil
 	}
-	response, err := requestCredential(ctx, t.argv, t.endpoint)
+	response, err := requestCredential(ctx, t.argv, t.endpoint, now)
 	if err != nil {
 		t.err = err
 		return "", err
@@ -160,8 +169,9 @@ func (t *providerTransport) currentToken(ctx context.Context) (string, error) {
 	if response.ExpiresAt != nil {
 		// Renew 30 seconds early, or halfway through a lifetime under a minute.
 		// Round drops the monotonic clock, which can stop while a computer sleeps.
-		left := time.Until(*response.ExpiresAt)
-		t.renewAt = time.Now().Round(0).Add(max(left/2, left-30*time.Second))
+		now = t.clock()
+		left := response.ExpiresAt.Sub(now)
+		t.renewAt = now.Round(0).Add(max(left/2, left-30*time.Second))
 	}
 	return t.token, nil
 }

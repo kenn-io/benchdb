@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +29,7 @@ import (
 
 const (
 	credentialHelperArg = "credential-helper"
+	remoteSubprocessArg = "remote-subprocess"
 	leakedSecret        = "must-stay-secret"
 )
 
@@ -50,6 +53,10 @@ func credentialHelper(log, mode string) int {
 		return 3
 	}
 	hour := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if expiry, ok := strings.CutPrefix(mode, "expires:"); ok {
+		fmt.Printf(`{"version":1,"token":"token-%d","expires_at":%q}`, bytes.Count(written, []byte("\n")), expiry)
+		return 0
+	}
 	switch mode {
 	case "ok":
 		fmt.Printf(`{"version":1,"token":"token-%d","expires_at":%q}`, bytes.Count(written, []byte("\n")), hour)
@@ -530,12 +537,60 @@ func TestSavedCertificateIsTheOnlyTrustedRoot(t *testing.T) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	require.NoError(t, err)
-	configure(t, map[string]any{"version": 1, "url": f.url, "certificate": certificatePEM(der)})
+	otherCA := certificatePEM(der)
+	configure(t, map[string]any{"version": 1, "url": f.url, "certificate": otherCA})
 
 	var stderr bytes.Buffer
 	assert.Equal(t, 1, run([]string{"series", "list"}, io.Discard, &stderr))
 	assert.Contains(t, stderr.String(), "certificate")
 	assert.Empty(t, f.requests())
+
+	if runtime.GOOS != "linux" {
+		return
+	}
+	// Run an isolated process whose system root store trusts the server's
+	// certificate via SSL_CERT_FILE: without a saved certificate it connects,
+	// and with a different saved certificate system trust must not bypass it.
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	certFile := filepath.Join(t.TempDir(), "system-root.pem")
+	require.NoError(t, os.WriteFile(certFile, []byte(f.pem), 0o600))
+	xdgConfig := t.TempDir()
+	runSub := func(stdin []byte, args ...string) (int, string) {
+		cmd := exec.CommandContext(t.Context(), exe, append([]string{remoteSubprocessArg}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"SSL_CERT_FILE="+certFile,
+			"XDG_CONFIG_HOME="+xdgConfig,
+			"BENCHDB_SERVER=",
+			"BENCHDB_TOKEN=",
+		)
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		out, runErr := cmd.CombinedOutput()
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			return exitErr.ExitCode(), string(out)
+		}
+		require.NoError(t, runErr, string(out))
+		return 0, string(out)
+	}
+
+	withoutPin, err := json.Marshal(map[string]any{"version": 1, "url": f.url})
+	require.NoError(t, err)
+	code, out := runSub(withoutPin, "remote", "configure")
+	require.Equal(t, 0, code, out)
+	code, out = runSub(nil, "series", "list")
+	assert.Equal(t, 0, code, "server trusted by system roots succeeds without a saved certificate: %s", out)
+	assert.Len(t, f.requests(), 1)
+
+	withOtherPin, err := json.Marshal(map[string]any{"version": 1, "url": f.url, "certificate": otherCA})
+	require.NoError(t, err)
+	code, out = runSub(withOtherPin, "remote", "configure")
+	require.Equal(t, 0, code, out)
+	code, out = runSub(nil, "series", "list")
+	assert.Equal(t, 1, code, "different saved certificate must not fall back to system roots: %s", out)
+	assert.Contains(t, out, "certificate")
+	assert.Len(t, f.requests(), 1)
 }
 
 func TestCredentialProviderFailuresStopTheRequest(t *testing.T) {
@@ -567,16 +622,26 @@ func TestProviderRenewsATokenNearExpiry(t *testing.T) {
 	helper, err := os.Executable()
 	require.NoError(t, err)
 	f := &remoteFixture{log: filepath.Join(t.TempDir(), "exchanges")}
-	transport := &providerTransport{argv: []string{helper, credentialHelperArg, f.log, "ok"}, endpoint: "https://bench.example.com"}
-	for range 2 {
-		token, err := transport.currentToken(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, "token-1", token, "a token is reused while it is valid")
+	now := time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)
+	expiry := now.Add(2 * time.Minute).Format(time.RFC3339)
+	transport := &providerTransport{
+		argv:     []string{helper, credentialHelperArg, f.log, "expires:" + expiry},
+		endpoint: "https://bench.example.com",
+		now:      func() time.Time { return now },
 	}
-	transport.renewAt = time.Now()
 	token, err := transport.currentToken(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, "token-2", token)
+	assert.Equal(t, "token-1", token)
+
+	now = now.Add(89 * time.Second) // 31s left: still before the 30s lead window.
+	token, err = transport.currentToken(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "token-1", token, "a token is reused before its computed renewal time")
+
+	now = now.Add(2 * time.Second) // 29s left: past the 30s lead window, still before expiry.
+	token, err = transport.currentToken(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "token-2", token, "production code calculates renewal from expires_at")
 }
 
 func TestLoginExchangeTrustsTheSavedCertificateAndSendsNoToken(t *testing.T) {
