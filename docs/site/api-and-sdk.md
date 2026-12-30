@@ -2,7 +2,7 @@
 type: Guide
 title: API and SDK
 description: Explore the HTTP API and generated Go and TypeScript clients.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
 ---
 # API and SDK
 
@@ -128,7 +128,7 @@ statuses are set.
 | `GET`, `POST /api/tokens` | List or create your API tokens. User only. |
 | `DELETE /api/tokens/{id}` | Revoke one of your tokens. User only. |
 | `/api/alert-rules` | Create, list, read, update, and delete your alert rules, and list their events. User only. See [Alerting](alerting.md#alert-rule-api). |
-| `GET /api/ping` | Liveness check. Returns `{"status":"ok"}`. |
+| `GET /api/ping` | Liveness check. Returns `"status":"ok"` and `"ok":true` with the `service` (`benchdb`), `pid`, `version`, and `revision` of the server. |
 
 ## Generated clients
 

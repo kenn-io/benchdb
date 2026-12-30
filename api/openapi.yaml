@@ -1337,13 +1337,30 @@ components:
           format: uri
           readOnly: true
           type: string
+        ok:
+          description: Always true when the server answers.
+          type: boolean
+        pid:
+          description: Process ID of the server on its own host.
+          format: int64
+          type: integer
         revision:
           description: Git commit the server was built from; empty when the build did not record one.
           type: string
+        service:
+          description: Always benchdb, so that a client can tell what answers on a port.
+          type: string
         status:
+          type: string
+        version:
+          description: Release the server was built from, or dev.
           type: string
       required:
         - status
+        - ok
+        - service
+        - pid
+        - version
         - revision
       type: object
     HistorySample:

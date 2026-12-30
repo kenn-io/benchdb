@@ -2,7 +2,7 @@
 type: Guide
 title: Authentication and tokens
 description: Manage credentials and endpoint access for users, operators, and CI jobs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
 ---
 # Authentication and tokens
 
@@ -108,12 +108,58 @@ export BENCHDB_TOKEN=<token>
 benchdb results submit "bench-results/*.json" --server "$BENCHDB_SERVER_URL"
 ```
 
-The CLI reads `--token` first, then `BENCHDB_TOKEN`, then its credentials
-file. In CI, set `BENCHDB_TOKEN` and leave out `--token` so the token does not
+The CLI reads `--token` first, then `BENCHDB_TOKEN`, then a configured
+[credential provider](#credential-providers), then its credentials file. In CI, set `BENCHDB_TOKEN` and leave out `--token` so the token does not
 appear in the process list.
 
 Keep the static operator token for break-glass writes. It cannot manage tokens
 or alert rules.
+
+## Credential providers
+
+A credential provider is a program on your computer that gives the CLI a
+short-lived token. Use one when a company sign-in tool or a gateway in front of
+BenchDB issues tokens, so that no long-lived token is stored. The server or
+gateway must accept the token as `Authorization: Bearer <token>`; BenchDB itself
+accepts only the [credentials above](#credentials).
+
+[`benchdb remote configure`](cli-reference.md#benchdb-remote-configure) sets the
+program for the saved server. The CLI runs it directly, without a shell, as your
+user and with your environment. It writes one JSON object to the program's
+standard input:
+
+```json
+{"version":1,"operation":"authorize","endpoint":"https://bench.example.com/tools/bench"}
+```
+
+- `endpoint` is the saved URL, and the only server that gets the token.
+- `operation` is `authorize` for the first token of a command. It is `renew`
+  when that token is about to expire or the server refused it. For `renew`,
+  return a new token, not a cached one.
+
+The program writes one JSON object to standard output and exits with `0`:
+
+```json
+{"version":1,"token":"example-token","expires_at":"2026-01-02T15:05:00Z"}
+```
+
+`token` and `expires_at` are required. The CLI ignores fields it does not know.
+The program has 60 seconds, and its output can be at most 16 KiB. Exit with `2`
+for a request the program does not understand, and with `1` for any other
+failure. The CLI then stops and sends nothing to the server. It discards the
+program's error output and never prints its standard output, because either can
+hold a token.
+
+The CLI keeps a token in memory for one command and does not save it. It asks
+for a new one 30 seconds before the token expires, or halfway through a lifetime
+of less than a minute.
+
+If the server answers `401`, the CLI asks for one new token per command:
+
+- A read is sent again, once, with the new token.
+- A write, such as `results submit`, is not sent again and fails. The server may
+  have stored it before the `401`, so check before you repeat it. Later results
+  in the same command use the new token.
 
 ## Managing tokens
 

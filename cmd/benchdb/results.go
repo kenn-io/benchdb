@@ -86,8 +86,6 @@ func newResultsSubmitCommand(
 			switch {
 			case len(args) == 0:
 				return commandUsageError(cmd, "missing benchmark result file")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			case cfg.jobs <= 0:
 				return commandUsageError(cmd, "--jobs must be greater than zero")
 			}
@@ -97,13 +95,13 @@ func newResultsSubmitCommand(
 				return err
 			}
 			cfg.fixtures = fixtures
-			return nil
+			return defaultServer(cmd, &cfg.server)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for write authentication")
 	cmd.Flags().IntVar(&cfg.jobs, "jobs", defaultSubmitJobs, "maximum concurrent result submissions")
 	return cmd
@@ -127,17 +125,15 @@ func newResultsGetCommand(
 				return commandUsageError(cmd, "missing benchmark result id")
 			case len(args) > 1:
 				return commandUsageError(cmd, "too many benchmark result ids")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			}
 			cfg.id = args[0]
-			return nil
+			return defaultServer(cmd, &cfg.server)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
 	return cmd
 }
 
@@ -173,18 +169,13 @@ func hasGlobMeta(path string) bool {
 // (rejecting unknown fields so a schema mismatch fails loudly rather than
 // silently dropping data), submits it, and prints the result identity.
 func runSubmitConfig(ctx context.Context, cfg submitConfig, stdout io.Writer) error {
-	bearer, err := resolveBearer(cfg.token, cfg.server)
-	if err != nil {
-		return err
-	}
-
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, cfg.token, tokenAlways)
 	if err != nil {
 		return err
 	}
 	params := &benchdb.SubmitResultHeaders{}
-	if bearer != "" {
-		params.Authorization = &bearer
+	if client.bearer != "" {
+		params.Authorization = &client.bearer
 	}
 
 	jobs := cfg.jobs
@@ -198,7 +189,7 @@ func runSubmitConfig(ctx context.Context, cfg submitConfig, stdout io.Writer) er
 		jobs,
 		streamDecodeFixtureRequests,
 		func(ctx context.Context, body submitRequestBody) (submitResultLine, error) {
-			return submitBody(ctx, client, params, cfg.server, body)
+			return submitBody(ctx, client.Client, params, cfg.server, body)
 		},
 	)
 	if err != nil {
@@ -235,11 +226,11 @@ func runSubmitConfig(ctx context.Context, cfg submitConfig, stdout io.Writer) er
 }
 
 func runResultGetConfig(ctx context.Context, cfg resultGetConfig, stdout io.Writer) error {
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, "", tokenForRemote)
 	if err != nil {
 		return err
 	}
-	resp, err := client.GetBenchmarkResultWithResponse(ctx, &benchdb.GetBenchmarkResultRequestOptions{PathParams: &benchdb.GetBenchmarkResultPath{ID: cfg.id}})
+	resp, err := client.GetBenchmarkResultWithResponse(ctx, &benchdb.GetBenchmarkResultRequestOptions{PathParams: &benchdb.GetBenchmarkResultPath{ID: cfg.id}}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		return fmt.Errorf("get result from %s: %w", cfg.server, err)
 	}

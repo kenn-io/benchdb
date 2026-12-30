@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/hometest"
 )
 
 func TestValidateSessionSecret(t *testing.T) {
@@ -135,6 +136,7 @@ func TestLoadConfigPreservesCommitAuthenticationModes(t *testing.T) {
 
 func isolateLoadConfigEnv(t *testing.T) {
 	t.Helper()
+	hometest.Isolate(t)
 	t.Setenv("BENCHDB_DATA_DIR", t.TempDir())
 	t.Setenv("BENCHDB_DUCKDB_EXTENSION_DIR", "")
 	t.Setenv("BENCHDB_DUCKDB_THREADS", "")

@@ -2,7 +2,7 @@
 type: Guide
 title: Operations
 description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
-generated: {by: unknown/claude-opus-5-5, at: "2026-12-11T16:04:57Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
 ---
 # Operations
 
@@ -39,7 +39,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_ARCHIVE_COORDINATION_DB_URL` | `BENCHDB_DB_URL` | Postgres URL for archive coordination sessions. Set it when `BENCHDB_DB_URL` goes through transaction pooling. It must reach the same primary database directly or through session pooling. `BENCHDB_ARCHIVE_COORDINATION_DB_URL_FILE` reads it from a file. |
 | `BENCHDB_MAINTENANCE_INTERVAL` | `1h` | Time between archive maintenance cycles, at least `1h`. Use `6h` or `24h` for less frequent maintenance. |
 | `BENCHDB_ARCHIVE_RETENTION` | unset (paused) | How long unreferenced archive files stay recoverable, as a Go duration such as `864h`. Cover your oldest restorable database backup plus restore time. Unset or `0` keeps every file and logs a warning; see [retention](storage-roadmap.md#retention-and-reclamation). |
-| `BENCHDB_ADDR` | `:8080` | Listen address. |
+| `BENCHDB_ADDR` | `:8080` | Listen address. Port `0`, as in `127.0.0.1:0`, picks a free port; see [Find a local server](#find-a-local-server). |
 | `BENCHDB_RATE_LIMIT_RPS` | `20` | Sustained per-IP HTTP request rate. Set `0` to disable rate limiting. `GET`/`HEAD` on `/api/ping` and `/metrics` are exempt. |
 | `BENCHDB_RATE_LIMIT_BURST` | `100` (or `ceil(rps*5)`) | Maximum per-IP HTTP burst size. Must be a positive integer when set. |
 | `BENCHDB_TRUSTED_PROXIES` | unset | Comma-separated reverse-proxy IPs or CIDRs (for example `127.0.0.1` or `10.0.0.2/32`) whose `X-Forwarded-For` header is trusted to identify the client IP. List only proxy addresses, not client networks. When unset, `X-Forwarded-For` is ignored and BenchDB keys on the direct peer address. |
@@ -85,6 +85,31 @@ Startup also enforces these rules:
 `serve` and `migrate` use `DATABASE_URL` only when no `BENCHDB_DB_URL` source is
 set. The `benchdb admin` commands require a `BENCHDB_DB_URL` source and ignore
 `DATABASE_URL`.
+
+### Find a local server
+
+While `benchdb serve` runs, it keeps a small JSON file that tells programs on
+the same computer where it listens. This is how to find a server that picked its
+own free port:
+
+```bash
+BENCHDB_ADDR=127.0.0.1:0 benchdb serve
+```
+
+The file is `benchdb/runtime/daemon.<pid>.json` in the user config directory of
+the account that runs the server, for example `~/.config/benchdb/runtime` on
+Linux. It holds `service` (`benchdb`), `pid`, `version`, `address`, and
+`started_at`. Under `metadata`, `base_path` is the path prefix and `base_url` is
+the complete local URL. A server that listens on every interface is recorded at
+its loopback address. The file never holds a token. The server also logs the
+address.
+
+The server removes the file when it shuts down. After a crash the file stays, so
+check that the server answers before you use it: `GET /api/ping` below
+`base_url` returns the same `service`, `pid`, and `version`.
+
+If the server cannot write the file, for example in a container with a read-only
+file system, it logs one line and runs normally.
 
 ### Secrets from files
 

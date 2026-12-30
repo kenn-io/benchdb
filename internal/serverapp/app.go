@@ -16,7 +16,7 @@
 //	BENCHDB_ARCHIVE_RETENTION How long unreferenced archive files stay recoverable
 //	                          (Go duration covering the database backup window).
 //	                          Unset or 0 pauses archive file deletion.
-//	BENCHDB_ADDR          Listen address. Default ":8080".
+//	BENCHDB_ADDR          Listen address. Default ":8080". Port 0 picks a free port.
 //	BENCHDB_RATE_LIMIT_RPS Sustained per-IP HTTP request rate. Default 20; 0 disables.
 //	BENCHDB_RATE_LIMIT_BURST Per-IP HTTP burst size. Default 100 (or ceil(rps*5)).
 //	BENCHDB_TRUSTED_PROXIES Comma-separated proxy IPs or CIDRs whose X-Forwarded-For
@@ -209,6 +209,11 @@ func Run(ctx context.Context) error {
 		log.Printf("seed: dev token ready (prefix %s)", prefix)
 	}
 
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.addr)
+	if err != nil {
+		return err
+	}
+
 	var provider commit.Provider = commit.LocalProvider{}
 	var backfiller *commit.Backfiller
 	if cfg.githubClient != nil {
@@ -222,7 +227,6 @@ func Run(ctx context.Context) error {
 	defer cancelRequests()
 	var connections sync.WaitGroup
 	srv := &http.Server{
-		Addr:              cfg.addr,
 		Handler:           server.NewWithRateLimit(store, authn, provider, authHandler, artifacts, cfg.rateLimit, cfg.baseURL),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -241,14 +245,25 @@ func Run(ctx context.Context) error {
 	var serveErr error
 	go func() {
 		defer close(serveDone)
-		log.Printf("listening on %s (auth disabled: %t)", cfg.addr, authn.Disabled())
-		serveErr = srv.ListenAndServe()
+		log.Printf("listening on %s (auth disabled: %t)", listener.Addr(), authn.Disabled())
+		serveErr = srv.Serve(listener)
 	}()
+	unpublish, err := publishRuntime(listener.Addr(), cfg.baseURL)
+	if err != nil {
+		// Containers often have no writable home directory, and nothing in the
+		// server depends on the record.
+		log.Printf("local tools cannot discover this server: %v", err)
+	}
 
 	select {
 	case <-serveDone:
 	case <-ctx.Done():
 		log.Printf("shutting down")
+	}
+	if unpublish != nil {
+		if err := unpublish(); err != nil {
+			log.Printf("remove local discovery record: %v", err)
+		}
 	}
 	// Shutdown drains after ctx has ended, so it gets its own budget.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

@@ -54,25 +54,23 @@ func newCompareCommand(
 				return commandUsageError(cmd, "missing contender benchmark result id")
 			case len(args) > 2:
 				return commandUsageError(cmd, "too many benchmark result ids")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			}
 			cfg.baseline = args[0]
 			cfg.contender = args[1]
-			return nil
+			return defaultServer(cmd, &cfg.server)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
 	cmd.Flags().Float64Var(&cfg.threshold, "threshold", 0, "pairwise percent-change threshold")
 	cmd.Flags().Float64Var(&cfg.thresholdZ, "threshold-z", 0, "lookback z-score threshold")
 	return cmd
 }
 
 func runCompareConfig(ctx context.Context, cfg compareConfig, stdout io.Writer) error {
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, "", tokenForRemote)
 	if err != nil {
 		return err
 	}
@@ -87,7 +85,7 @@ func runCompareConfig(ctx context.Context, cfg compareConfig, stdout io.Writer) 
 		params.ThresholdZ = &cfg.thresholdZ
 	}
 
-	resp, err := client.CompareBenchmarkResultsWithResponse(ctx, &benchdb.CompareBenchmarkResultsRequestOptions{Query: params})
+	resp, err := client.CompareBenchmarkResultsWithResponse(ctx, &benchdb.CompareBenchmarkResultsRequestOptions{Query: params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		return fmt.Errorf("compare results from %s: %w", cfg.server, err)
 	}
@@ -114,16 +112,14 @@ func newSeriesListCommand(
 			switch {
 			case len(args) > 0:
 				return commandUsageError(cmd, "series list does not accept positional arguments")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			}
-			return nil
+			return defaultServer(cmd, &cfg.server)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
 	cmd.Flags().StringVar(&cfg.q, "q", "", "substring match on case name and case tags")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL")
@@ -136,7 +132,7 @@ func newSeriesListCommand(
 }
 
 func runSeriesListConfig(ctx context.Context, cfg seriesListConfig, stdout io.Writer) error {
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, "", tokenForRemote)
 	if err != nil {
 		return err
 	}
@@ -153,7 +149,7 @@ func runSeriesListConfig(ctx context.Context, cfg seriesListConfig, stdout io.Wr
 		params.PageSize = &cfg.pageSize
 	}
 
-	resp, err := client.ListSeriesWithResponse(ctx, &benchdb.ListSeriesRequestOptions{Query: &params})
+	resp, err := client.ListSeriesWithResponse(ctx, &benchdb.ListSeriesRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		return fmt.Errorf("list series from %s: %w", cfg.server, err)
 	}

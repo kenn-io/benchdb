@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/benchdb/sdk/go/benchdb"
 )
 
 var errUsage = errors.New("usage")
@@ -68,19 +67,11 @@ func resolveBearer(flagToken, server string) (string, error) {
 	return "Bearer " + token, nil
 }
 
-func newClient(server string) (*benchdb.Client, error) {
-	client, err := benchdb.NewHTTPClient(server, newCLIHTTPClient())
-	if err != nil {
-		return nil, fmt.Errorf("create client: %w", err)
-	}
-	return client, nil
-}
-
-func newCLIHTTPClient() *http.Client {
+func newCLITransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 128
 	transport.MaxIdleConnsPerHost = 64
-	return &http.Client{Transport: rateLimitWaiter{next: transport}}
+	return transport
 }
 
 // rateLimitPatience is how long one request keeps trying while the server

@@ -37,8 +37,6 @@ func newTrendsCommand(
 			switch {
 			case len(args) > 0:
 				return commandUsageError(cmd, "trends does not accept positional arguments")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			case cfg.repository == "":
 				return commandUsageError(cmd, "--repository is required")
 			case cfg.hardware == "":
@@ -46,13 +44,13 @@ func newTrendsCommand(
 			case len(cfg.names) == 0:
 				return commandUsageError(cmd, "--name is required")
 			}
-			return nil
+			return defaultServer(cmd, &cfg.server)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (default: the saved server)")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL (required)")
 	cmd.Flags().StringVar(&cfg.hardware, "hardware", "", "hardware name (required)")
 	cmd.Flags().StringArrayVar(&cfg.names, "name", nil, "benchmark name; * stands for any text, as in 'suite-*' (required; repeat it for several)")
@@ -63,7 +61,7 @@ func newTrendsCommand(
 }
 
 func runTrendsConfig(ctx context.Context, cfg trendsConfig, stdout io.Writer) error {
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, "", tokenForRemote)
 	if err != nil {
 		return err
 	}
@@ -77,7 +75,7 @@ func runTrendsConfig(ctx context.Context, cfg trendsConfig, stdout io.Writer) er
 	if cfg.commitsSet {
 		params.Commits = &cfg.commits
 	}
-	resp, err := client.GetTrendsWithResponse(ctx, &benchdb.GetTrendsRequestOptions{Query: &params})
+	resp, err := client.GetTrendsWithResponse(ctx, &benchdb.GetTrendsRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		return fmt.Errorf("get trends from %s: %w", cfg.server, err)
 	}

@@ -19,8 +19,15 @@
 //	benchdb admin alerts deliver [--channel webhook|slack|github-check|github-comment|email] [--webhook-url URL] [--slack-webhook-url URL] [--github-repository URL] [--github-token TOKEN] [--github-api-url URL] [--email-smtp-addr HOST:PORT] [--email-from ADDRESS] [--email-to ADDRESS[,ADDRESS...]] [--email-username USERNAME] [--email-password PASSWORD] [--limit N] [--retry-after DURATION] [--timeout DURATION] [--format text|json]
 //	benchdb admin archive recover-staging
 //	benchdb migrate
+//	benchdb remote configure --url URL [--ca-cert PATH] [--credential-provider PROGRAM] [--credential-provider-arg ARG]...
+//	benchdb remote show [--json]
+//	benchdb remote remove
 //	benchdb health [--server URL] [--timeout DURATION]
+//	benchdb version [--json]
 //	benchdb serve
+//
+// Commands that need --server use the server saved by `remote configure` when
+// the flag is missing.
 //
 // `results submit` submits a benchmark result (read from the JSON file) to a
 // BenchDB server via the generated Go client. On success it prints exactly
@@ -151,10 +158,12 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		ciCommand(stdout),
 		openAPICommand(stdout),
 		authCommand(stdout, stderr),
+		remoteCommand(stdout),
 		adminCommand(stdout, stderr),
 		migrateCommand(stdout),
 		healthCommand(stdout),
 		serveCommand(),
+		versionCommand(stdout),
 	)
 	cmd.SetHelpCommand(helpCommand(cmd))
 	return cmd
@@ -455,6 +464,28 @@ func serveCommand() *cobra.Command {
 			return serveRunner(cmd.Context())
 		},
 	})
+}
+
+func versionCommand(stdout io.Writer) *cobra.Command {
+	var asJSON bool
+	cmd := configureCommand(&cobra.Command{
+		Use:   "version",
+		Short: "Print the version of this program.",
+		Args:  noArguments,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if asJSON {
+				return writeJSONLine(stdout, struct {
+					Name     string `json:"name"`
+					Version  string `json:"version"`
+					Revision string `json:"revision"`
+				}{buildinfo.Service, buildinfo.Version(), buildinfo.Revision()})
+			}
+			_, err := fmt.Fprintln(stdout, "benchdb version", buildinfo.Summary())
+			return err
+		},
+	})
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the name, version, and revision as one line of JSON")
+	return cmd
 }
 
 func groupCommand(use string, short string) *cobra.Command {

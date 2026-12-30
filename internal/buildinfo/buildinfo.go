@@ -3,10 +3,14 @@
 package buildinfo
 
 import (
+	"cmp"
 	"fmt"
 	"runtime/debug"
 	"strings"
 )
+
+// Service is the name BenchDB reports to tools that look for it.
+const Service = "benchdb"
 
 // Release and image builds set these at link time, since their source has no
 // .git directory:
@@ -20,14 +24,15 @@ var (
 	date     string // when the revision was committed
 )
 
+// Version returns the release tag, or "dev" for a build without a release.
+func Version() string {
+	return cmp.Or(version, "dev")
+}
+
 // Summary describes the build in one line, such as
-// "v1.2.3 (0123456789ab, 2026-12-29T10:00:00Z)". A build without a release
-// calls itself "dev".
+// "v1.2.3 (0123456789ab, 2026-12-29T10:00:00Z)".
 func Summary() string {
-	name := version
-	if name == "" {
-		name = "dev"
-	}
+	name := Version()
 	var details []string
 	if r := Revision(); r != "" {
 		details = append(details, r[:min(len(r), 12)])

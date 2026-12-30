@@ -97,13 +97,8 @@ func decodeFixtureRequests(path string) ([]submitRequestBody, error) {
 	return out, err
 }
 
-func TestNewCLIHTTPClientKeepsSubmitConnectionsWarm(t *testing.T) {
-	client := newCLIHTTPClient()
-	require.NotNil(t, client)
-	waiter, ok := client.Transport.(rateLimitWaiter)
-	require.True(t, ok)
-	transport, ok := waiter.next.(*http.Transport)
-	require.True(t, ok)
+func TestNewCLITransportKeepsSubmitConnectionsWarm(t *testing.T) {
+	transport := newCLITransport()
 	assert.GreaterOrEqual(t, transport.MaxIdleConnsPerHost, defaultSubmitJobs)
 	assert.GreaterOrEqual(t, transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
 	assert.NotSame(t, http.DefaultTransport, transport)
