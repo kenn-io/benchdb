@@ -12,8 +12,11 @@ func ContainsPattern(text string) string {
 }
 
 // SearchPatterns returns the patterns that find text in a benchmark's name and
-// in its tags. Tags are searched as they are stored, in JSON, which writes
-// quotes and backslashes with a backslash before them. Without text it returns nil.
+// in its tags. Tags are searched as they are stored, in JSON, where a backslash
+// starts an escape and two of them are one backslash. A query puts chr(1) in
+// place of two, and so does the pattern: every backslash that is left starts an
+// escape, and no match begins in the middle of one. JSON never has a chr(1) of
+// its own. Without text SearchPatterns returns nil.
 func SearchPatterns(text *string) (name, tags *string) {
 	if text == nil {
 		return nil, nil
@@ -22,5 +25,6 @@ func SearchPatterns(text *string) (name, tags *string) {
 	if err != nil {
 		quoted = []byte(`"` + *text + `"`) // Not UTF-8, so no stored tag has it.
 	}
-	return new(ContainsPattern(*text)), new(ContainsPattern(string(quoted[1 : len(quoted)-1])))
+	stored := strings.ReplaceAll(string(quoted[1:len(quoted)-1]), `\\`, "\x01")
+	return new(ContainsPattern(*text)), new(ContainsPattern(stored))
 }

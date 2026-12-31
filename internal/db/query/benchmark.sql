@@ -29,7 +29,7 @@ WITH scoped AS (
     CASE v.status WHEN 'regressed' THEN 0 WHEN 'improved' THEN 1 WHEN 'stable' THEN 2 ELSE 3 END AS status_rank
   FROM benchmark_verdict v
   JOIN "case" cs ON cs.id = v.case_id
-  WHERE (sqlc.narg('name_pattern')::text IS NULL OR cs.name ILIKE sqlc.narg('name_pattern')::text ESCAPE '!' OR cs.tags::text ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')
+  WHERE (sqlc.narg('name_pattern')::text IS NULL OR cs.name ILIKE sqlc.narg('name_pattern')::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')
     AND (sqlc.narg('hardware')::text IS NULL OR v.machine_name = sqlc.narg('hardware')::text)
     AND (sqlc.narg('repository')::text IS NULL OR v.repository = sqlc.narg('repository')::text)
     AND (sqlc.narg('benchmark_id')::text IS NULL OR v.benchmark_id = sqlc.narg('benchmark_id')::text)
@@ -157,7 +157,7 @@ WITH scoped AS (
   -- are never deleted. So only the name search needs to read cases.
   WHERE (sqlc.narg('name_pattern')::text IS NULL OR EXISTS (
       SELECT 1 FROM "case" cs WHERE cs.id = v.case_id
-        AND (cs.name ILIKE sqlc.narg('name_pattern')::text ESCAPE '!' OR cs.tags::text ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')))
+        AND (cs.name ILIKE sqlc.narg('name_pattern')::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')))
     AND (sqlc.narg('hardware')::text IS NULL OR v.machine_name = sqlc.narg('hardware')::text)
     AND (sqlc.narg('repository')::text IS NULL OR v.repository = sqlc.narg('repository')::text)
     AND (sqlc.narg('benchmark_id')::text IS NULL OR v.benchmark_id = sqlc.narg('benchmark_id')::text)

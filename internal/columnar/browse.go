@@ -146,7 +146,7 @@ func scanRecentRun(row rowScanner) (out storage.RecentRunRow, err error) {
 const seriesWindowCandidatesSQL = `WITH matching AS (
 SELECT sc.* FROM archive_series_catalog sc
 JOIN "case" cs ON cs.id=sc.case_id JOIN hardware hw ON hw.id=sc.hardware_id
-WHERE ($3::VARCHAR IS NULL OR cs.name ILIKE $3 ESCAPE '!' OR cs.tags ILIKE $6 ESCAPE '!')
+WHERE ($3::VARCHAR IS NULL OR cs.name ILIKE $3 ESCAPE '!' OR replace(cs.tags::VARCHAR, '\\', chr(1)) ILIKE $6 ESCAPE '!')
 AND ($4::VARCHAR IS NULL OR hw.name=$4) AND ($5::VARCHAR IS NULL OR sc.commit_repo_url=$5))
 SELECT DISTINCT history_fingerprint FROM matching
 WHERE point_count>0 AND ($1::TIMESTAMP IS NULL OR commit_timestamp>=$1)
@@ -242,7 +242,7 @@ WHERE ` + historyMembership
 // seriesPageSQL selects a page of series whose members match the filters:
 // each series' fingerprint, newest matching member, and its commit time.
 func seriesPageSQL(p storage.SeriesListParams) string {
-	filters := `($1::VARCHAR IS NULL OR cs.name ILIKE $1 ESCAPE '!' OR cs.tags ILIKE $10 ESCAPE '!')
+	filters := `($1::VARCHAR IS NULL OR cs.name ILIKE $1 ESCAPE '!' OR replace(cs.tags::VARCHAR, '\\', chr(1)) ILIKE $10 ESCAPE '!')
 AND ($2::VARCHAR IS NULL OR m.machine_name=$2) AND ($3::VARCHAR IS NULL OR m.commit_repo_url=$3)`
 	cursor := `($7::TIMESTAMP IS NULL OR (m.commit_timestamp,m.history_fingerprint)<($7::TIMESTAMP,$8::VARCHAR))`
 	memberFilter, pageFilter := filters, cursor

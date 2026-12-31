@@ -791,7 +791,7 @@ const seriesQCaseMatchesSQL = `
 SELECT count(*)::bigint
 FROM "case"
 WHERE name ILIKE $1::text ESCAPE '!'
-   OR tags::text ILIKE $1::text ESCAPE '!'
+   OR replace(tags::text, '\\', chr(1)) ILIKE $1::text ESCAPE '!'
 `
 
 const seriesQRecentMembersSQL = `
@@ -799,7 +799,7 @@ WITH matched_case(id) AS MATERIALIZED (
   SELECT id
   FROM "case"
   WHERE name ILIKE $1::text ESCAPE '!'
-     OR tags::text ILIKE $1::text ESCAPE '!'
+     OR replace(tags::text, '\\', chr(1)) ILIKE $1::text ESCAPE '!'
 ),
 recent_commit_seed AS MATERIALIZED (
   SELECT id, sha AS commit_sha, "timestamp" AS commit_timestamp

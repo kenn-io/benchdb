@@ -14,7 +14,7 @@ const selectSeriesCaseIDsForQ = `-- name: SelectSeriesCaseIDsForQ :many
 SELECT id
 FROM "case"
 WHERE name ILIKE $1::text ESCAPE '!'
-   OR tags::text ILIKE $2::text ESCAPE '!'
+   OR replace(tags::text, '\\', chr(1)) ILIKE $2::text ESCAPE '!'
 ORDER BY id
 `
 
@@ -498,7 +498,7 @@ page AS MATERIALIZED (
   JOIN hardware hw ON hw.id = l.hardware_id
   WHERE ($6::text IS NULL
          OR cs.name ILIKE $6::text ESCAPE '!'
-         OR cs.tags::text ILIKE $7::text ESCAPE '!')
+         OR replace(cs.tags::text, '\\', chr(1)) ILIKE $7::text ESCAPE '!')
     AND ($8::text IS NULL OR hw.name = $8)
     AND ($9::text IS NULL OR l.commit_repo_url = $9)
   ORDER BY l.commit_timestamp DESC, l.history_fingerprint DESC

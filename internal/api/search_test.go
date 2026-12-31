@@ -16,6 +16,7 @@ func TestSearchFindsTextAsPeopleReadIt(t *testing.T) {
 	tapi, pool, ctx := seedAPI(t)
 	for name, tag := range map[string]string{
 		"read_csv": "95% full", "read-csv": "95GB full", "windows": `bench\input.csv`, "sql": `SELECT "city" FROM trips`, "greeting": "Grüße\n<all>",
+		"ends-in-backslash": `C:\temp\`, "backslash-n": `100\nodes`,
 	} {
 		seedResult(t, tapi, seedOpts{name: name, tags: map[string]any{"text": tag}, sha: "c1", ts: day(1), data: []float64{1}, runID: name})
 	}
@@ -29,9 +30,13 @@ func TestSearchFindsTextAsPeopleReadIt(t *testing.T) {
 		`h\i`:              {"windows"},
 		`select "city"`:    {"sql"},
 		`"`:                {"sql"},
+		`\`:                {"backslash-n", "ends-in-backslash", "windows"},
+		`temp\`:            {"ends-in-backslash"},
+		"\n":               {"greeting"},
+		`\n`:               {"backslash-n"},
 		"grüße\n<all>":     {"greeting"},
 		"!":                nil,
-		"text":             {"greeting", "read-csv", "read_csv", "sql", "windows"},
+		"text":             {"backslash-n", "ends-in-backslash", "greeting", "read-csv", "read_csv", "sql", "windows"},
 		"not in any of it": nil,
 	} {
 		for _, path := range []string{"/api/benchmarks", "/api/series"} {

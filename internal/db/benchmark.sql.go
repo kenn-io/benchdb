@@ -21,7 +21,7 @@ WITH scoped AS (
   -- are never deleted. So only the name search needs to read cases.
   WHERE ($1::text IS NULL OR EXISTS (
       SELECT 1 FROM "case" cs WHERE cs.id = v.case_id
-        AND (cs.name ILIKE $1::text ESCAPE '!' OR cs.tags::text ILIKE $2::text ESCAPE '!')))
+        AND (cs.name ILIKE $1::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE $2::text ESCAPE '!')))
     AND ($3::text IS NULL OR v.machine_name = $3::text)
     AND ($4::text IS NULL OR v.repository = $4::text)
     AND ($5::text IS NULL OR v.benchmark_id = $5::text)
@@ -133,7 +133,7 @@ WITH scoped AS (
     CASE v.status WHEN 'regressed' THEN 0 WHEN 'improved' THEN 1 WHEN 'stable' THEN 2 ELSE 3 END AS status_rank
   FROM benchmark_verdict v
   JOIN "case" cs ON cs.id = v.case_id
-  WHERE ($3::text IS NULL OR cs.name ILIKE $3::text ESCAPE '!' OR cs.tags::text ILIKE $4::text ESCAPE '!')
+  WHERE ($3::text IS NULL OR cs.name ILIKE $3::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE $4::text ESCAPE '!')
     AND ($5::text IS NULL OR v.machine_name = $5::text)
     AND ($6::text IS NULL OR v.repository = $6::text)
     AND ($7::text IS NULL OR v.benchmark_id = $7::text)

@@ -188,7 +188,7 @@ ORDER BY p.latest_commit_timestamp DESC, p.history_fingerprint DESC;
 SELECT id
 FROM "case"
 WHERE name ILIKE sqlc.arg('name_pattern')::text ESCAPE '!'
-   OR tags::text ILIKE sqlc.arg('tags_pattern')::text ESCAPE '!'
+   OR replace(tags::text, '\\', chr(1)) ILIKE sqlc.arg('tags_pattern')::text ESCAPE '!'
 ORDER BY id;
 
 -- name: SelectSeriesPageForQCaseIDs :many
@@ -457,7 +457,7 @@ page AS MATERIALIZED (
   JOIN hardware hw ON hw.id = l.hardware_id
   WHERE (sqlc.narg('name_pattern')::text IS NULL
          OR cs.name ILIKE sqlc.narg('name_pattern')::text ESCAPE '!'
-         OR cs.tags::text ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')
+         OR replace(cs.tags::text, '\\', chr(1)) ILIKE sqlc.narg('tags_pattern')::text ESCAPE '!')
     AND (sqlc.narg('hardware')::text IS NULL OR hw.name = sqlc.narg('hardware'))
     AND (sqlc.narg('repository')::text IS NULL OR l.commit_repo_url = sqlc.narg('repository'))
   ORDER BY l.commit_timestamp DESC, l.history_fingerprint DESC
