@@ -3,7 +3,7 @@ min_version = "2026.11.16"
 [settings]
 locked = true
 lockfile = true
-lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64"]
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]
 
 # The versions below are exact because a newer linter can report new findings and
 # a newer generator can change the code it writes.
@@ -28,6 +28,7 @@ run = "kennlint workflow-retries"
 [tasks.docs-frontmatter]
 description = "Check the metadata header of every Markdown page"
 tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.82.0" }
+shell = "bash -c"
 run = "bash scripts/check_docs_frontmatter.sh"
 
 [tasks.sqlc]
