@@ -220,7 +220,7 @@ go-lint-ci: $(CUSTOM_GCL)
 
 .PHONY: huma-check
 huma-check: lint-workflow-retries
-	go run go.kenn.io/kit/cmd/huma-check@3e1f59e9011e878ec595aa04aebc8a77c5292c4d ./...
+	go run go.kenn.io/kit/cmd/huma-check@v0.82.0 ./...
 
 .PHONY: go-vet
 go-vet:
@@ -247,6 +247,7 @@ go-test-short: duckdb-extensions
 # `make codegen-check` regenerates everything and fails on any diff, proving the
 # artifacts match the server and the clients match the artifacts.
 CODEGEN_PATHS := api/openapi.yaml api/openapi-3.0.yaml web/src/lib/api sdk/go/benchdb/client.gen.go
+# renovate: datasource=go depName=github.com/doordash-oss/oapi-codegen-dd/v3
 OAPI_CODEGEN_VERSION := v3.76.5
 
 .PHONY: openapi
