@@ -339,4 +339,4 @@ actions-lock-check: gh-actions-lock-install
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	CGO_ENABLED=0 GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.47.3 workflow-retries
+	CGO_ENABLED=0 GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.82.0 workflow-retries
