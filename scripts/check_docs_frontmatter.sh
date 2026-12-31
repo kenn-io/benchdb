@@ -10,8 +10,7 @@ set -euo pipefail
 base=$(git rev-parse --verify --end-of-options "${DOCS_BASE-HEAD}^{commit}")
 # NOTICE.md is a legal notice, and CONTRIBUTING.md is the policy text that every
 # kenn-io repository shares.
-lint=(go run go.kenn.io/kit/cmd/kennlint@v0.73.1 frontmatter
-  -exclude NOTICE.md -exclude CONTRIBUTING.md)
+lint=(kennlint frontmatter -exclude NOTICE.md -exclude CONTRIBUTING.md)
 
 if ! "${lint[@]}"; then
   echo 'Follow https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md to repair the listed headers, then run make docs-frontmatter.' >&2

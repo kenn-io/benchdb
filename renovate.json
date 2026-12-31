@@ -17,7 +17,7 @@
     },
     {
       "description": [
-        "scripts/install_duckdb_extensions.sh pins the DuckDB extensions to the DuckDB release inside duckdb-go. Update its version in the same pull request; extension loading fails until they match."
+        "scripts/install_duckdb_extensions.sh reads the DuckDB release from the library module that duckdb-go brings in, so the extensions change in the same pull request."
       ],
       "matchManagers": ["gomod"],
       "matchPackageNames": ["github.com/duckdb/duckdb-go/**"],
@@ -106,9 +106,9 @@
     },
     {
       "description": [
-        "Each fastgcl release, pinned in the Makefile, supports one golangci-lint version, pinned in .custom-gcl.yml."
+        "Each fastgcl release, in mise.toml, supports one golangci-lint version, pinned in .custom-gcl.yml."
       ],
-      "matchDepNames": ["golangci/golangci-lint", "go.kenn.io/fastgcl"],
+      "matchPackageNames": ["golangci/golangci-lint", "go.kenn.io/fastgcl"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
     }
@@ -116,24 +116,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": ["FASTGCL_VERSION := (?<currentValue>v\\S+)"],
-      "depNameTemplate": "go.kenn.io/fastgcl",
-      "datasourceTemplate": "go"
-    },
-    {
-      "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/.+\\.ya?ml$/"],
       "matchStrings": ["bun-version:\\s*[\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "oven-sh/bun",
-      "extractVersionTemplate": "^bun-v(?<version>\\d+\\.\\d+\\.\\d+)$",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/(^|/)docker-compose\\.docs-screenshots\\.yml$/"],
-      "matchStrings": ["BUN_VERSION:\\s*[\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "oven-sh/bun",
       "extractVersionTemplate": "^bun-v(?<version>\\d+\\.\\d+\\.\\d+)$",

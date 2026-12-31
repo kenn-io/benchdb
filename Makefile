@@ -46,7 +46,7 @@ docs-python:
 
 .PHONY: docs-frontmatter
 docs-frontmatter:
-	@bash scripts/check_docs_frontmatter.sh
+	@mise run docs-frontmatter
 
 .PHONY: docs-link-check
 docs-link-check: docs-python
@@ -181,12 +181,12 @@ dev-down:
 # Regenerate the typed Go data layer from numbered migrations + query/*.sql.
 .PHONY: sqlc
 sqlc:
-	sqlc generate
+	mise run sqlc generate
 
 # Generated-code drift gate (CI + local): fail if the sqlc output is stale.
 .PHONY: sqlc-check
 sqlc-check:
-	sqlc diff
+	mise run sqlc diff
 
 .PHONY: migration-history-check
 migration-history-check:
@@ -199,16 +199,13 @@ go-fmt:
 	gofmt -w cmd internal tools
 
 # fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and a
-# faster engine. Each fastgcl release supports exactly one golangci-lint version,
-# so update both together.
-FASTGCL_VERSION := v0.0.6
-
+# faster engine.
 # The host's suffix, not GOEXE: CI's Windows lint pass sets GOOS=windows on Linux.
 CUSTOM_GCL := .cache/golangci-lint/custom-gcl$(if $(filter Windows_NT,$(OS)),.exe)
 
-# This file pins fastgcl.
-$(CUSTOM_GCL): .custom-gcl.yml Makefile
-	GOOS= GOARCH= $(DOWNLOAD_RETRY) go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination .cache/golangci-lint -name custom-gcl
+# mise.lock holds the fastgcl version.
+$(CUSTOM_GCL): .custom-gcl.yml mise.lock
+	GOOS= GOARCH= $(DOWNLOAD_RETRY) mise run custom-gcl
 
 .PHONY: go-lint
 go-lint: $(CUSTOM_GCL)
@@ -220,7 +217,7 @@ go-lint-ci: $(CUSTOM_GCL)
 
 .PHONY: huma-check
 huma-check: lint-workflow-retries
-	go run go.kenn.io/kit/cmd/huma-check@v0.82.0 ./...
+	mise run huma-check
 
 .PHONY: go-vet
 go-vet:
@@ -247,8 +244,6 @@ go-test-short: duckdb-extensions
 # `make codegen-check` regenerates everything and fails on any diff, proving the
 # artifacts match the server and the clients match the artifacts.
 CODEGEN_PATHS := api/openapi.yaml api/openapi-3.0.yaml web/src/lib/api sdk/go/benchdb/client.gen.go
-# renovate: datasource=go depName=github.com/doordash-oss/oapi-codegen-dd/v3
-OAPI_CODEGEN_VERSION := v3.76.5
 
 .PHONY: openapi
 openapi:
@@ -265,8 +260,7 @@ codegen-ts:
 # Run `go mod tidy` after changing the spec.
 .PHONY: codegen-go
 codegen-go:
-	$(DOWNLOAD_RETRY) go run github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION) \
-		-config sdk/go/benchdb/oapi-codegen.yaml api/openapi.yaml
+	$(DOWNLOAD_RETRY) mise run codegen-go
 
 .PHONY: codegen
 codegen: openapi codegen-ts codegen-go
@@ -339,4 +333,4 @@ actions-lock-check: gh-actions-lock-install
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	CGO_ENABLED=0 GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.47.3 workflow-retries
+	CGO_ENABLED=0 GOOS= GOARCH= mise run workflow-retries

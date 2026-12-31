@@ -1,0 +1,43 @@
+min_version = "2026.11.16"
+
+[tool_config]
+locked = true
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64"]
+
+# The versions below are exact because a newer linter can report new findings and
+# a newer generator can change the code it writes.
+
+[tasks.custom-gcl]
+description = "Build golangci-lint with the plugins in .custom-gcl.yml"
+# Each fastgcl release supports exactly one golangci-lint version, so update
+# .custom-gcl.yml in the same change.
+tools = { "go:go.kenn.io/fastgcl" = "0.0.6" }
+run = "fastgcl -destination .cache/golangci-lint -name custom-gcl"
+
+[tasks.huma-check]
+description = "Check the API contract; fixes what it can in place"
+tools = { "go:go.kenn.io/kit/cmd/huma-check" = "0.82.0" }
+run = "huma-check ./..."
+
+[tasks.workflow-retries]
+description = "Check that workflows retry their downloads"
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.47.3" }
+run = "kennlint workflow-retries"
+
+[tasks.docs-frontmatter]
+description = "Check the metadata header of every Markdown page"
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.73.1" }
+run = "bash scripts/check_docs_frontmatter.sh"
+
+[tasks.sqlc]
+description = "Run sqlc; pass generate or diff"
+tools = { sqlc = "1.30.0" }
+run = "sqlc"
+
+[tasks.codegen-go]
+description = "Generate the Go client from api/openapi.yaml"
+tools = { "go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.76.5" }
+run = "oapi-codegen -config sdk/go/benchdb/oapi-codegen.yaml api/openapi.yaml"
