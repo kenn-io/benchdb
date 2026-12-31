@@ -102,10 +102,11 @@ type TableCell struct {
 	ChangePercent *float64 `json:"change_percent" doc:"Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between."`
 	Status        string   `json:"status" enum:"regressed,improved,unchanged,setup_changed,none" doc:"What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column."`
 
-	Best            bool     `json:"best" doc:"No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same context, and between machines all of them."`
+	Best            bool     `json:"best" doc:"No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them."`
 	FromBestPercent *float64 `json:"from_best_percent" doc:"Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one."`
 
 	setup string // cells with the same one compare
+	age   int    // 0 is the newest result of the table
 }
 
 // tableEntry is one result with everything that can place it in a table.
@@ -117,9 +118,10 @@ type tableEntry struct {
 	benchmark   string // the case name
 	asked       int    // which of the requested names it matches first
 	tags        map[string]any
-	context     string // the setup as text, without the machine
+	setup       string // the hardware and the context
 	machine     string
 	runTag      string
+	age         int       // 0 is the newest entry
 	measuredAt  time.Time // when the newest of the series' results for its place was measured
 }
 
@@ -146,7 +148,7 @@ func (r *Reader) Table(ctx context.Context, q TableQuery) (*Table, error) {
 	listed := make(map[string]tableEntry, len(series))
 	for _, row := range series {
 		entry := tableEntry{
-			fingerprint: row.HistoryFingerprint, benchmark: row.CaseName, context: string(row.ContextTags), machine: row.HardwareName,
+			fingerprint: row.HistoryFingerprint, benchmark: row.CaseName, setup: row.HardwareHash + "\x00" + string(row.ContextTags), machine: row.HardwareName,
 		}
 		entry.asked = slices.IndexFunc(asked, func(name *regexp.Regexp) bool { return name.MatchString(row.CaseName) })
 		if err := json.Unmarshal(row.CaseTags, &entry.tags); err != nil {
@@ -332,7 +334,8 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 		cells         map[[2]string]tableEntry
 	}
 	parts := make(map[partKey]*part)
-	for _, entry := range entries {
+	for age, entry := range entries {
+		entry.age = age
 		var key partKey
 		if !has(PropertyBenchmark) {
 			key.asked, key.benchmark, key.label = entry.asked, benchmarkKey(entry, used), benchmarkLabel(entry, used)
@@ -412,7 +415,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 				if entry, ok := found.cells[[2]string{row, column}]; ok {
 					cells = append(cells, TableCell{
 						Column: i, Value: entry.point.Value, Unit: entry.unit, LessIsBetter: entry.less, ResultID: entry.point.ResultID,
-						Commit: entry.point.Commit, Status: "none", setup: setupOf(entry, q.Columns),
+						Commit: entry.point.Commit, Status: "none", setup: setupOf(entry, q.Columns), age: entry.age,
 					})
 				}
 			}
@@ -428,8 +431,8 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 
 // setupOf says what has to be the same for two cells of a row to compare. Over
 // time it is the history series: the same benchmark, machine, and context.
-// Between the values of a tag it is the context. Machines are compared as they
-// are, each with its own system and compiler, so nothing has to be the same.
+// Between the values of a tag it is all of that but the tag. Machines are
+// compared as they are, each with its own compiler, so nothing has to be the same.
 func setupOf(entry tableEntry, columns string) string {
 	switch {
 	case overTime(columns):
@@ -437,15 +440,13 @@ func setupOf(entry tableEntry, columns string) string {
 	case columns == PropertyMachine:
 		return ""
 	default:
-		return entry.context
+		return entry.setup
 	}
 }
 
 // compareCells fills in what each cell of a row says about the others.
 func compareCells(cells []TableCell, ordered bool) {
-	newest := slices.MaxFunc(cells, func(a, b TableCell) int {
-		return cmp.Or(cmp.Compare(a.Commit, b.Commit), cmp.Compare(a.Column, b.Column))
-	})
+	newest := slices.MinFunc(cells, func(a, b TableCell) int { return cmp.Compare(a.age, b.age) })
 	var comparable []*TableCell
 	for i := range cells {
 		cell := &cells[i]

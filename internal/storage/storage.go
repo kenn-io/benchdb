@@ -847,6 +847,7 @@ type TrendSeriesParams struct {
 type TrendSeriesRow struct {
 	HistoryFingerprint string
 	HardwareName       string
+	HardwareHash       string
 	CaseName           string
 	CaseTags           []byte
 	ContextTags        []byte

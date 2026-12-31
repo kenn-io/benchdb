@@ -129,7 +129,7 @@ ORDER BY br.history_fingerprint, c."timestamp", br.id;
 -- name: SelectTrendSeries :many
 -- The series with a history member on the machines, or on any without a list,
 -- within the time bounds. It reads no measurements.
-SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, hw.hash AS hardware_hash, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
 FROM benchmark_result_local br
 JOIN hardware hw ON hw.id = br.hardware_id
 JOIN "case" cs ON cs.id = br.case_id

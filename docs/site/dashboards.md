@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:46:05Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:03:00Z"}
 ---
 # Dashboards
 
@@ -146,7 +146,7 @@ Each cell is the newest result for its row and column, and links to it.
 - **Machines and tags** have no order in time. Each cell says how many times
   the best result of its row it takes. Machines are compared as they are, each
   with its own system and compiler. Between the values of a tag, only results
-  with the same `context` as the newest one compare.
+  with the same hardware and `context` as the newest one compare.
 - **"other setup"** stands in place of a change if the compiler or another part
   of the `context` changed in between. Such results are
   [not comparable](regression-analysis.md).

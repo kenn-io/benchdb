@@ -531,7 +531,7 @@ func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams
 }
 
 const selectTrendSeries = `-- name: SelectTrendSeries :many
-SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, hw.hash AS hardware_hash, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
 FROM benchmark_result_local br
 JOIN hardware hw ON hw.id = br.hardware_id
 JOIN "case" cs ON cs.id = br.case_id
@@ -558,6 +558,7 @@ type SelectTrendSeriesParams struct {
 type SelectTrendSeriesRow struct {
 	HistoryFingerprint string
 	HardwareName       string
+	HardwareHash       string
 	CaseName           string
 	CaseTags           []byte
 	ContextTags        []byte
@@ -582,6 +583,7 @@ func (q *Queries) SelectTrendSeries(ctx context.Context, arg SelectTrendSeriesPa
 		if err := rows.Scan(
 			&i.HistoryFingerprint,
 			&i.HardwareName,
+			&i.HardwareHash,
 			&i.CaseName,
 			&i.CaseTags,
 			&i.ContextTags,

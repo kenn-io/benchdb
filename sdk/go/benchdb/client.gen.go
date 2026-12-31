@@ -8943,7 +8943,7 @@ func (t Table) Validate() error {
 }
 
 type TableCell struct {
-	// Best No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same context, and between machines all of them.
+	// Best No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them.
 	Best bool `json:"best"`
 
 	// ChangePercent Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.

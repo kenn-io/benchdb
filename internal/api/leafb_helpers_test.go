@@ -67,6 +67,7 @@ type seedOpts struct {
 	tags      map[string]any    // extra case tags merged with name; defaults to {"source":"test"}
 	context   map[string]any    // context tags; defaults to validBody's fixed context
 	machine   string            // hardware name; defaults to "m1"
+	cores     int               // CPU cores, where 0 keeps those of validBody; another number is other hardware
 	repo      string            // repository url; defaults to the org/repo remote
 
 	changeAnnotations map[string]any // optional statistical annotations
@@ -102,6 +103,11 @@ func seedResult(t *testing.T, tapi humatest.TestAPI, o seedOpts) string {
 		machine, ok := body["machine_info"].(map[string]any)
 		require.True(t, ok, "machine_info must be a map")
 		machine["name"] = o.machine
+	}
+	if o.cores != 0 {
+		machine, ok := body["machine_info"].(map[string]any)
+		require.True(t, ok, "machine_info must be a map")
+		machine["cpu_core_count"] = o.cores
 	}
 	body["github"] = map[string]any{"commit": o.sha, "repository": repo}
 	body["timestamp"] = o.ts.UTC().Format(time.RFC3339)

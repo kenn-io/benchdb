@@ -87,7 +87,7 @@ WHERE commit_repo_url=$1 AND error IS NULL AND commit_id IS NOT NULL`, []any{p.R
 			return err
 		}
 		// A changed or stale summary's times say nothing, so its series stay in.
-		series := `SELECT DISTINCT found.history_fingerprint,hw.name AS hardware_name,found.case_id,found.context_id FROM (
+		series := `SELECT DISTINCT found.history_fingerprint,hw.name AS hardware_name,hw.hash AS hardware_hash,found.case_id,found.context_id FROM (
 SELECT history_fingerprint,case_id,context_id,hardware_id FROM archive_series_catalog
 WHERE commit_repo_url=$1 AND ((point_count>0 AND ($3::TIMESTAMP IS NULL OR commit_timestamp>=$3)
 AND ($4::TIMESTAMP IS NULL OR first_commit_timestamp<=$4)) OR history_fingerprint IN (` + affectedSeriesSQL + `))
@@ -100,10 +100,10 @@ WHERE $2::VARCHAR[] IS NULL OR hw.name IN (SELECT unnest($2::VARCHAR[]))`
 		if err != nil {
 			return err
 		}
-		out, err = collectRows(ctx, q, `SELECT s.history_fingerprint,s.hardware_name,cs.name,cs.tags,ctx.tags FROM (`+series+`) s
+		out, err = collectRows(ctx, q, `SELECT s.history_fingerprint,s.hardware_name,s.hardware_hash,cs.name,cs.tags,ctx.tags FROM (`+series+`) s
 JOIN `+rows[0]+` cs ON cs.id=s.case_id JOIN `+rows[1]+` ctx ON ctx.id=s.context_id
 ORDER BY s.history_fingerprint`, args, func(row rowScanner) (out storage.TrendSeriesRow, err error) {
-			err = row.Scan(&out.HistoryFingerprint, &out.HardwareName, &out.CaseName, &out.CaseTags, &out.ContextTags)
+			err = row.Scan(&out.HistoryFingerprint, &out.HardwareName, &out.HardwareHash, &out.CaseName, &out.CaseTags, &out.ContextTags)
 			return
 		})
 		return err

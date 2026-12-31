@@ -185,30 +185,46 @@ func TestTableTakesTheSetupThatMeasuredACommitLast(t *testing.T) {
 	assert.InDelta(t, -50, *cells[1].ChangePercent, 1e-9, "the same compiler, so the two compare")
 }
 
-func TestTableComparesMachinesAsTheyAreButTagsOnlyWithOneSetup(t *testing.T) {
+func TestTableComparesMachinesAsTheyAre(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
-	seed := func(machine, codec, compiler string, d int, seconds float64) {
+	for machine, compiler := range map[string]string{"arm": "clang", "x86": "gcc"} {
 		seedResult(t, tapi, seedOpts{
-			name: "read", tags: map[string]any{"codec": codec}, machine: machine, sha: "setup" + shaN(d), ts: day(d), data: []float64{seconds},
-			context: map[string]any{"compiler": compiler}, runID: machine + codec + compiler,
+			name: "read", machine: machine, sha: "same", ts: day(1), data: []float64{float64(len(compiler))},
+			context: map[string]any{"compiler": compiler}, runID: machine,
 		})
 	}
-	seed("arm", "gzip", "clang", 1, 4)
-	seed("x86", "gzip", "gcc", 1, 2)
-	seed("x86", "zstd", "gcc", 1, 1)
-	seed("x86", "none", "older gcc", 0, 0.5)
+	cells := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"benchmark"}, "columns": {"machine"}}).Parts[0].Rows[0].Cells
+	assert.InDelta(t, 100.0*2/3, *cells[0].FromBestPercent, 1e-9, "each with its own compiler")
+	assert.True(t, cells[1].Best)
+}
 
-	machines := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"tags.codec"}, "columns": {"machine"}}).Parts[0]
-	assert.Equal(t, []string{"gzip", "none", "zstd"}, rowLabels(machines))
-	assert.InDelta(t, 100, *machines.Rows[0].Cells[0].FromBestPercent, 1e-9, "each with its own compiler")
-
-	codecs := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"machine"}, "columns": {"tags.codec"}, "hardware": {"x86"}}).Parts[0]
-	cells := codecs.Rows[0].Cells
-	assert.Equal(t, []string{"gzip", "none", "zstd"}, labels(codecs.Columns...))
-	assert.Nil(t, cells[1].FromBestPercent, "the fastest, but with another compiler than the newest results")
-	assert.False(t, cells[1].Best)
-	assert.True(t, cells[2].Best)
-	assert.InDelta(t, 100, *cells[0].FromBestPercent, 1e-9)
+func TestTableComparesTagsWhereNothingElseDiffers(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	for i, one := range []struct {
+		codec, sha, compiler string
+		cores                int
+		seconds              float64
+	}{
+		{"none", "older", "gcc-13", 8, 0.1},
+		{"lz4", "newer", "gcc-15", 4, 0.2},    // The machine had fewer cores then.
+		{"zstd", "newer", "gcc-14", 8, 0.3},   // Measured before the new compiler, at the same commit.
+		{"brotli", "newer", "gcc-15", 8, 1.0}, // The newest setup from here on.
+		{"gzip", "newer", "gcc-15", 8, 2.0},
+	} {
+		seedResult(t, tapi, seedOpts{
+			name: "read", tags: map[string]any{"codec": one.codec}, machine: "x86", cores: one.cores, sha: one.sha,
+			ts: day(1).Add(time.Duration(i) * time.Hour), data: []float64{one.seconds}, context: map[string]any{"compiler": one.compiler}, runID: one.codec,
+		})
+	}
+	part := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"machine"}, "columns": {"tags.codec"}}).Parts[0]
+	require.Equal(t, []string{"brotli", "gzip", "lz4", "none", "zstd"}, labels(part.Columns...))
+	cells := part.Rows[0].Cells
+	assert.True(t, cells[0].Best)
+	assert.InDelta(t, 100, *cells[1].FromBestPercent, 1e-9)
+	for _, other := range cells[2:] {
+		assert.False(t, other.Best)
+		assert.Nil(t, other.FromBestPercent, "faster, but with another setup than the newest results")
+	}
 }
 
 func TestTableKeepsBenchmarksApartWhoseLabelsLookTheSame(t *testing.T) {
