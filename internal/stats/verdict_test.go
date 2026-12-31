@@ -3,6 +3,7 @@ package stats
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,23 +55,12 @@ func TestVerdictsFromFormula(t *testing.T) {
 	assert.False(t, pw.RegressionIndicated)
 	assert.True(t, pw.ImprovementIndicated)
 
-	// Float-clean strict boundary: (17-16)/16*100 == 6.25 exactly, so percent_change
-	// == threshold -> NOT indicated (strict >, never >=). A naive "+5%" boundary like
-	// (1.05-1.0) is an IEEE754 trap: it equals 0.050000000000000044, which DOES cross
-	// a 5.0 threshold, so it would not test the boundary at all.
+	// Exactly at the threshold is NOT indicated (strict >, never >=).
 	pw = PairwiseVerdict(16.0, 17.0, false, 6.25)
 	require.NotNil(t, pw)
 	assert.InDelta(t, 6.25, pw.PercentChange, 1e-9)
 	assert.False(t, pw.RegressionIndicated)
 	assert.False(t, pw.ImprovementIndicated)
-
-	// IEEE754 edge (parity with Python float64): (0.95-1.0) == -0.050000000000000044,
-	// so after the less_is_better flip percent_change == 5.000000000000004 > 5.0 ->
-	// improvement IS indicated. The booleans compare the raw float, not a rounded value.
-	pw = PairwiseVerdict(1.0, 0.95, true, PairwisePercentThresholdDefault)
-	require.NotNil(t, pw)
-	assert.True(t, pw.ImprovementIndicated)
-	assert.False(t, pw.RegressionIndicated)
 
 	// higher_is_better (i/s): +10% contender is an improvement, not a regression.
 	pw = PairwiseVerdict(1.0, 1.10, false, PairwisePercentThresholdDefault)
@@ -119,4 +109,48 @@ func TestPairwiseVerdictWhenTheDifferenceOverflows(t *testing.T) {
 	require.NotNil(t, pw)
 	assert.InDelta(t, -200.0, pw.PercentChange, 1e-9)
 	assert.True(t, pw.RegressionIndicated)
+}
+
+func TestLimitsDoNotDependOnHowAMeasurementIsWritten(t *testing.T) {
+	// The same measurements in seconds and in nanoseconds. As float64, most of
+	// the decimal numbers are a little off, and so is their difference.
+	units := map[string]float64{"s": 1, "ns": 1e9}
+	for unit, scale := range units {
+		at := func(seconds float64) float64 {
+			if scale == 1 {
+				return seconds
+			}
+			return math.Round(seconds * scale)
+		}
+		for _, pair := range [][2]float64{{1, 1.05}, {1, 0.95}, {2, 2.1}, {0.3, 0.315}, {0.7, 0.665}, {1.1, 1.155}} {
+			pw := PairwiseVerdict(at(pair[0]), at(pair[1]), true, PairwisePercentThresholdDefault)
+			assert.False(t, pw.RegressionIndicated || pw.ImprovementIndicated, "%v %s is a change of exactly 5%%", pair, unit)
+			pw = PairwiseVerdict(at(pair[0]), at(pair[1]+(pair[1]-pair[0])*1e-6), true, PairwisePercentThresholdDefault)
+			assert.True(t, pw.RegressionIndicated || pw.ImprovementIndicated, "%v %s is a little more than 5%%", pair, unit)
+		}
+		for _, pair := range [][2]float64{{2, 2.04}, {1, 0.98}, {0.1, 0.102}, {1.1, 1.122}, {0.7, 0.714}} {
+			assert.False(t, ExceedsMinimumChange(at(pair[1]), at(pair[0])), "%v %s is a change of exactly 2%%", pair, unit)
+			assert.True(t, ExceedsMinimumChange(at(pair[1]+(pair[1]-pair[0])*1e-6), at(pair[0])), "%v %s is a little more than 2%%", pair, unit)
+		}
+		for _, pair := range [][2]float64{{0.25, 0.28}, {0.7, 0.73}, {1.1, 1.07}, {100.1, 100.13}} {
+			assert.False(t, Differs(at(pair[1]), at(pair[0]), at(0.03)), "%v %s are exactly 30 ms apart", pair, unit)
+		}
+
+		// A history that swings between 950 and 1050 ms, and a result three standard deviations from 1 s.
+		var points []SeriesPoint
+		for i := range 20 {
+			points = append(points, SeriesPoint{CommitTimestamp: time.Unix(int64(i), 0), SVS: at([]float64{0.95, 1.05}[i%2])})
+		}
+		_, stddev := BaselineDistribution(points, DistributionCommitsDefault)
+		require.NotNil(t, stddev)
+		baseline, contender := at(1), at(1)+3**stddev
+		z := ZScore(&contender, true, &baseline, stddev)
+		assert.True(t, AtLeastSigma(-*z, BaselineSigmaThreshold), "exactly three standard deviations in %s, got %v", unit, *z)
+		nearer := at(1) + 2.99999*(*stddev)
+		assert.False(t, AtLeastSigma(-*ZScore(&nearer, true, &baseline, stddev), BaselineSigmaThreshold), unit)
+	}
+	assert.True(t, AtLeastSigma(2.9999999999999996, 3), "what an exact limit can come out as")
+	almost := 2.0000000000000004
+	assert.False(t, LookbackZVerdict(&almost, ZScoreThresholdDefault).ImprovementIndicated)
+	assert.True(t, ExceedsMinimumChange(1e-300, 0), "any change from zero counts")
 }
