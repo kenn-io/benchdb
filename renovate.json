@@ -80,7 +80,7 @@
       "groupSlug": "javascript-dependencies"
     },
     {
-      "matchManagers": ["pip_requirements"],
+      "matchManagers": ["pep621"],
       "groupName": "Documentation dependencies",
       "groupSlug": "docs-dependencies"
     },

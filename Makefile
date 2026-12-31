@@ -21,24 +21,13 @@ endif
 export GOFLAGS
 
 # Build the public documentation site locally. Zensical reads zensical.toml and
-# writes the rendered reference under ./site/docs. The version is pinned in
-# requirements-docs.txt and reused by CI.
-ZENSICAL_VERSION := $(shell sed -n 's/^zensical==//p' requirements-docs.txt)
-ZENSICAL ?= uvx --from zensical==$(ZENSICAL_VERSION) zensical
+# writes the rendered reference under ./site/docs. uv.lock holds the version.
+UV_DOCS := uv run --quiet --locked --only-group docs
+ZENSICAL ?= $(UV_DOCS) zensical
 VERCEL ?= vercel
 # Docs and site steps print one line each; set VERBOSE=1 to see their output.
 STEP := ./scripts/run_step.sh
-DOCS_PY := env PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with tomli python -B
-
-.PHONY: check-zensical-version
-check-zensical-version:
-	@test -n "$(ZENSICAL_VERSION)" || { echo 'requirements-docs.txt must pin zensical with zensical==<version>'; exit 1; }
-	@$(STEP) "zensical $(ZENSICAL_VERSION)" sh -c '\
-		actual="$$($(DOWNLOAD_RETRY) $(ZENSICAL) --version)" || exit $$?; \
-		if [ "$$actual" != "$(ZENSICAL_VERSION)" ]; then \
-			echo "expected zensical $(ZENSICAL_VERSION), got $$actual"; \
-			exit 1; \
-		fi'
+DOCS_PY := env PYTHONDONTWRITEBYTECODE=1 $(UV_DOCS) python -B
 
 .PHONY: docs-python
 docs-python:
@@ -63,10 +52,10 @@ docs-screenshot-assets:
 	@$(STEP) --summary "dashboard screenshots" ./scripts/sync_docs_screenshots.sh
 
 .PHONY: build-docs
-build-docs: check-zensical-version docs-link-check docs-assets docs-screenshot-assets
+build-docs: docs-link-check docs-assets docs-screenshot-assets
 
 .PHONY: build-docs-ci
-build-docs-ci: check-zensical-version docs-link-check docs-screenshots-check docs-assets
+build-docs-ci: docs-link-check docs-screenshots-check docs-assets
 
 build-docs build-docs-ci:
 	@$(STEP) "build site" sh -c '\

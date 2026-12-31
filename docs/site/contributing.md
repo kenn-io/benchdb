@@ -2,7 +2,7 @@
 type: Guide
 title: Contributing
 description: Develop and contribute changes using the fork workflow and local checks.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T16:13:58Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T16:54:35Z"}
 ---
 # Contributing
 
@@ -266,7 +266,7 @@ You may revise your own new migration until it merges.
 ## Documentation
 
 Public docs are the Markdown files under `docs/site/`. Zensical builds them,
-at the version pinned in `requirements-docs.txt`.
+at the version in `uv.lock`.
 
 ```bash
 make docs-link-check

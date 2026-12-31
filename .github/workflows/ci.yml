@@ -356,7 +356,7 @@ jobs:
           key: playwright-1.64.1-${{ runner.os }}
       - name: Install Chromium
         working-directory: web
-        run: kit-retry 3 5 bunx playwright install --with-deps chromium
+        run: kit-retry 3 5 bun run e2e:install --with-deps
       - name: Keystone e2e
         env:
           BENCHDB_E2E_SKIP_BROWSER_INSTALL: "1"
