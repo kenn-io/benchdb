@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/stats"
 	"go.kenn.io/benchdb/internal/storage"
 )
@@ -94,6 +95,7 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 		commits = trendCommitsDefault
 	}
 	commits = min(commits, trendCommitsMax)
+	q.Repository = commit.NormalizeRepoURL(q.Repository)
 
 	listed, err := r.trendSeries(ctx, q)
 	if err != nil {

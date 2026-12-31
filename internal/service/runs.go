@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -80,8 +81,23 @@ type RecentRunsPage struct {
 	Runs            []RecentRunListItem `json:"runs"`
 }
 
+// shaInText is a whole commit SHA with nothing that could be part of it around it.
+var shaInText = regexp.MustCompile(`\b[0-9a-fA-F]{40}\b`)
+
+// runSearchText returns what a run search looks for: the text, or only the
+// commit SHA of a URL that has one. GitHub has several addresses for one commit,
+// such as those inside a pull request. In a comparison, the last commit counts.
+func runSearchText(search string) string {
+	search = strings.TrimSpace(search)
+	if shas := shaInText.FindAllString(search, -1); len(shas) > 0 && strings.Contains(search, "/") {
+		return shas[len(shas)-1]
+	}
+	return search
+}
+
 // ListRecentRuns returns grouped summaries for the newest runs.
 func (r *Reader) ListRecentRuns(ctx context.Context, q RecentRunsQuery) (*RecentRunsPage, error) {
+	q.Repository = repositoryFilter(q.Repository)
 	pageSize := q.PageSize
 	if pageSize <= 0 {
 		pageSize = recentRunsPageSizeDefault
@@ -91,7 +107,7 @@ func (r *Reader) ListRecentRuns(ctx context.Context, q RecentRunsQuery) (*Recent
 	}
 
 	rows, err := r.store.SelectRecentRuns(ctx, storage.RecentRunsParams{
-		Search:         strings.TrimSpace(q.Search),
+		Search:         runSearchText(q.Search),
 		Offset:         max(q.Offset, 0),
 		PageSize:       int32(pageSize + 1),
 		Repository:     q.Repository,

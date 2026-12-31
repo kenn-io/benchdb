@@ -373,6 +373,7 @@ func (r *Reader) loadSeriesBatch(ctx context.Context, q SeriesQuery, cursorTs *t
 // read budget; the service performs no cursor string encoding (the API layer
 // owns that).
 func (r *Reader) ListSeries(ctx context.Context, q SeriesQuery) (*SeriesResult, error) {
+	q.Repository = repositoryFilter(q.Repository)
 	pageSize := q.PageSize
 	if pageSize <= 0 {
 		pageSize = listPageSizeDefault

@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:11:17Z"}
 ---
 # Browsing and comparing
 
@@ -37,7 +37,8 @@ run reason, the machines, the run ID, the latest batch, the result count, any
 benchmark errors, and when the last result arrived. With all projects shown, a
 Project column names each run's repository. A summary line above the table
 counts runs, results, machines, and errors. The search box finds runs by commit
-SHA or by any part of a commit URL.
+SHA or by any part of a commit URL. A GitHub address with a whole SHA in it, such
+as a commit inside a pull request, also works.
 
 Each pull-request run shows a verdict when its
 [CI report](ci-reporting.md) against the fork point finds something to act on,

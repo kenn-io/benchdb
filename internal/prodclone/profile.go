@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"go.kenn.io/benchdb/internal/db"
+	"go.kenn.io/benchdb/internal/storage"
 )
 
 const (
@@ -525,14 +526,14 @@ func profileSQLQueries(samples profileSamples) []profileSQLQuery {
 			name:      "SeriesQBroadCaseMatches",
 			operation: "series q broad case cardinality",
 			sql:       seriesQCaseMatchesSQL,
-			args:      []any{profileBroadQ},
+			args:      []any{storage.ContainsPattern(profileBroadQ)},
 			explain:   false,
 		},
 		{
 			name:      "SeriesQBroadRecentMembers",
 			operation: "series q broad bounded recent members",
 			sql:       seriesQRecentMembersSQL,
-			args:      []any{profileBroadQ, profileQRecentCommitLimit, profileMediumPageSize},
+			args:      []any{storage.ContainsPattern(profileBroadQ), profileQRecentCommitLimit, profileMediumPageSize},
 			explain:   true,
 		},
 		{
@@ -789,16 +790,16 @@ ORDER BY br.history_fingerprint, c."timestamp", br.id
 const seriesQCaseMatchesSQL = `
 SELECT count(*)::bigint
 FROM "case"
-WHERE name ILIKE '%' || $1::text || '%'
-   OR tags::text ILIKE '%' || $1::text || '%'
+WHERE name ILIKE $1::text ESCAPE '!'
+   OR tags::text ILIKE $1::text ESCAPE '!'
 `
 
 const seriesQRecentMembersSQL = `
 WITH matched_case(id) AS MATERIALIZED (
   SELECT id
   FROM "case"
-  WHERE name ILIKE '%' || $1::text || '%'
-     OR tags::text ILIKE '%' || $1::text || '%'
+  WHERE name ILIKE $1::text ESCAPE '!'
+     OR tags::text ILIKE $1::text ESCAPE '!'
 ),
 recent_commit_seed AS MATERIALIZED (
   SELECT id, sha AS commit_sha, "timestamp" AS commit_timestamp

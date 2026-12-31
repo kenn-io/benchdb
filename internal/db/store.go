@@ -1347,6 +1347,7 @@ func (s *Store) SelectBenchmarkMachines(ctx context.Context, repository *string)
 // SelectSeriesPage returns the filtered, cursor-paginated series list: one row
 // per history fingerprint with its newest-commit member and point count.
 func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams) ([]storage.SeriesPageRow, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	if p.Fingerprint != nil {
 		rows, err := s.q.SelectSeriesPageForFingerprint(ctx, SelectSeriesPageForFingerprintParams{
 			Fingerprint: *p.Fingerprint,
@@ -1354,7 +1355,8 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 			ActiveUntil: p.ActiveUntil,
 			CursorTs:    p.CursorTs,
 			CursorFp:    p.CursorFp,
-			Q:           p.Q,
+			NamePattern: namePattern,
+			TagsPattern: tagsPattern,
 			Hardware:    p.Hardware,
 			Repository:  p.Repository,
 			PageSize:    p.PageSize,
@@ -1365,7 +1367,7 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		return seriesPageRowsFromFingerprintRows(rows), nil
 	}
 	if p.Q != nil && *p.Q != "" {
-		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, *p.Q)
+		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, SelectSeriesCaseIDsForQParams{NamePattern: *namePattern, TagsPattern: *tagsPattern})
 		if err != nil {
 			return nil, err
 		}
@@ -1465,8 +1467,9 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 // benchmarkPageRows returns one row per logical benchmark, aggregated over
 // its stored machine tracks.
 func benchmarkPageRows(ctx context.Context, q *Queries, p storage.BenchmarkListParams) ([]storage.BenchmarkPageRow, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	params := SelectBenchmarkPageParams{
-		Q: p.Q, Hardware: p.Hardware, Repository: p.Repository,
+		NamePattern: namePattern, TagsPattern: tagsPattern, Hardware: p.Hardware, Repository: p.Repository,
 		BenchmarkID: p.BenchmarkID, ActiveSince: p.ActiveSince,
 		ActiveUntil: p.ActiveUntil, PageSize: p.PageSize,
 	}
@@ -1530,8 +1533,9 @@ func benchmarkPageRows(ctx context.Context, q *Queries, p storage.BenchmarkListP
 // benchmarkStatusCounts counts benchmarks per status in the page's scope,
 // before its status filter and cursor.
 func benchmarkStatusCounts(ctx context.Context, q *Queries, p storage.BenchmarkListParams) (map[string]int64, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	rows, err := q.CountBenchmarkStatuses(ctx, CountBenchmarkStatusesParams{
-		Q: p.Q, Hardware: p.Hardware, Repository: p.Repository,
+		NamePattern: namePattern, TagsPattern: tagsPattern, Hardware: p.Hardware, Repository: p.Repository,
 		BenchmarkID: p.BenchmarkID, ActiveSince: p.ActiveSince, ActiveUntil: p.ActiveUntil,
 	})
 	if err != nil {
