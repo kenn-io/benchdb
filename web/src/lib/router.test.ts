@@ -162,7 +162,7 @@ describe("trend route", () => {
     expect(matchRoute("/series/abc123")).toEqual({
       name: "trend",
       fingerprint: "abc123",
-      query: { range: { mode: "relative", days: 90 }, sigma: 2, yAxis: "zero" },
+      query: DEFAULT_TREND_QUERY,
     });
   });
 
@@ -189,14 +189,11 @@ describe("trend route", () => {
 
   it("is total over junk control values", () => {
     expect(parseTrendQuery("?range=2026&sigma=4")).toEqual({
-      range: { mode: "relative", days: 90 },
+      range: null,
       sigma: 2,
       yAxis: "zero",
     });
-    expect(parseTrendQuery("?range=custom&from=2026-08-30&to=2026-08-01").range).toEqual({
-      mode: "relative",
-      days: 90,
-    });
+    expect(parseTrendQuery("?range=custom&from=2026-08-30&to=2026-08-01").range).toBeNull();
   });
 
   it("formats the canonical search string omitting defaults", () => {
@@ -208,7 +205,8 @@ describe("trend route", () => {
 
   it("round-trips parse(format(q))", () => {
     const queries = [
-      { range: { mode: "relative", days: 30 }, sigma: 1, yAxis: "zero" },
+      { range: null, sigma: 1, yAxis: "zero" },
+      { range: { mode: "relative", days: 90 }, sigma: 1, yAxis: "zero" },
       { range: { mode: "calendar", unit: "month", anchor: "2026-08-10" }, sigma: 2, yAxis: "observed" },
       { range: { mode: "custom", from: "2026-08-01", to: "2026-08-28" }, sigma: 5, yAxis: "zero" },
     ] as const;
