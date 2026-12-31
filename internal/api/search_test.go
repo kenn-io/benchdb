@@ -86,11 +86,22 @@ func TestRunSearchFindsACommitByAnyOfItsAddresses(t *testing.T) {
 	const base, head = "0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef"
 	seedResult(t, tapi, seedOpts{sha: base, ts: day(1), data: []float64{1}, runID: "base-run"})
 	seedResult(t, tapi, seedOpts{sha: head, ts: day(2), data: []float64{1}, runID: "head-run"})
-	for _, address := range []string{
-		"/pull/3/commits/" + head, "/commit/" + head + "?w=1", "/commit/" + head + "/", "/commit/" + strings.ToUpper(head) + "#diff-0",
-		"/compare/" + base + "..." + head,
+	seedResult(t, tapi, seedOpts{sha: head, ts: day(2), data: []float64{1}, runID: "fork-run", repo: "https://github.com/fork/repo"})
+	for search, want := range map[string][]string{
+		defaultRepo + "/pull/3/commits/" + head:                         {"head-run"},
+		defaultRepo + "/pull/3/changes/" + head:                         {"head-run"},
+		defaultRepo + "/commit/" + head + "?w=1":                        {"head-run"},
+		defaultRepo + "/commit/" + head + "/":                           {"head-run"},
+		defaultRepo + "/commit/" + head + ".patch":                      {"head-run"},
+		defaultRepo + "/commit/" + strings.ToUpper(head) + "#diff-0":    {"head-run"},
+		"github.com/org/repo/pull/3/commits/" + head:                    {"head-run"},
+		defaultRepo + "/compare/" + base + "..." + head:                 {"head-run"},
+		defaultRepo + "/compare/" + base + "..." + head[:9]:             {"head-run"},
+		defaultRepo + "/compare/" + base + "...main":                    nil,
+		"https://github.com/fork/repo/pull/7/commits/" + head + "#diff": {"fork-run"},
+		head: {"fork-run", "head-run"},
 	} {
-		resp := tapi.Get("/api/runs/recent?q=" + url.QueryEscape(defaultRepo+address))
+		resp := tapi.Get("/api/runs/recent?q=" + url.QueryEscape(search))
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 		var page struct {
 			Runs []struct {
@@ -98,8 +109,11 @@ func TestRunSearchFindsACommitByAnyOfItsAddresses(t *testing.T) {
 			}
 		}
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
-		if assert.Len(t, page.Runs, 1, address) {
-			assert.Equal(t, "head-run", page.Runs[0].RunID, address)
+		var found []string
+		for _, run := range page.Runs {
+			found = append(found, run.RunID)
 		}
+		slices.Sort(found)
+		assert.Equal(t, want, found, search)
 	}
 }
