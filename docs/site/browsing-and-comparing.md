@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:16:15Z"}
 ---
 # Browsing and comparing
 
@@ -102,6 +102,7 @@ window. Statuses always use the full history.
 
 The table shows each benchmark's last value, point count, machines, status, and
 last commit. Click a column header to sort. Sorting covers loaded rows only.
+By value, benchmarks of one kind stay together: first times, then other units.
 On narrow screens the table drops to two lines per benchmark, and a **Sort**
 menu replaces the column headers.
 

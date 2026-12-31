@@ -99,10 +99,21 @@ func TestFormatAlertValueUsesReadableScales(t *testing.T) {
 		{0.000047499, "s", "47.5 µs"},
 		{3.2e-7, "s", "320 ns"},
 		{1.53e9, "B/s", "1.53 GB/s"},
-		{2.5e7, "B/s", "25.00 MB/s"},
+		{2.5e7, "B/s", "25 MB/s"},
 		{512, "B/s", "512 B/s"},
-		{12345.678, "items/s", "1.235e+04 items/s"},
+		{12345.678, "items/s", "12,346 items/s"},
 		{42, "", "42"},
+		{1.018e6, "ns", "1.02 ms"},
+		{1.299e9, "ns", "1.3 s"},
+		{87.5, "ns", "87.5 ns"},
+		{7.34e7, "B", "73.4 MB"},
+		{2.5e6, "i/s", "2,500,000 i/s"},
+		{-123456, "i/s", "-123,456 i/s"},
+		{1234.5, "s", "1,234 s"},
+		{0.99999, "s", "1 s"},
+		{0.0000125, "x", "0.0000125 x"},
+		{0, "s", "0 s"},
+		{1e300, "x", "1e+300 x"},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, formatAlertValue(tt.value, tt.unit), "%g %s", tt.value, tt.unit)

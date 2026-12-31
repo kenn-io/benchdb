@@ -4,7 +4,12 @@
 // legacy behavior and additional units.
 package units
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
 
 // Unit describes a known measurement unit.
 type Unit struct {
@@ -58,7 +63,8 @@ func LegacyConvert(symbol string) (string, error) {
 		return "B/s", nil
 	}
 	if !Known(symbol) {
-		return "", fmt.Errorf("invalid unit string %q", symbol)
+		symbols := slices.Sorted(maps.Keys(known))
+		return "", fmt.Errorf("unknown unit %q; the units are %s", symbol, strings.Join(symbols, ", "))
 	}
 	return symbol, nil
 }

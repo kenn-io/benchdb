@@ -2,7 +2,7 @@
 type: Guide
 title: Submitting results
 description: Publish result JSON and diagnostic attachments with the BenchDB CLI.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:16:15Z"}
 ---
 # Submitting results
 
@@ -60,6 +60,22 @@ The server enforces these rules:
   `"error": null` is rejected.
 - Measurements must be small enough to average and compute a standard deviation
   without exceeding the range of a 64-bit float.
+
+`stats.unit` is one of these. The unit also decides which direction is better:
+
+| Unit | Meaning | Better |
+| --- | --- | --- |
+| `s` | Seconds | Lower |
+| `ns` | Nanoseconds | Lower |
+| `B` | Bytes | Lower |
+| `B/s` | Bytes per second | Higher |
+| `i/s` | Iterations, items, or operations per second | Higher |
+| `x` | Ratio | Lower |
+| `char` | Characters | Lower |
+| `request` | Requests | Lower |
+
+There is no `ms`, `MB/s`, or `%`. Send a time in `s` or `ns` and a size in `B`;
+BenchDB shows them as `1.5 ms` or `20 MB`.
 
 The CLI also rejects fields the API does not define, so a misspelled field
 fails the submission instead of being dropped.
