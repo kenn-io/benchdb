@@ -83,9 +83,9 @@ type RecentRunsPage struct {
 
 // commitAddress is a page of one commit: its own, its page in a pull request, or
 // a comparison, where the commit after the dots counts. The groups are the
-// repository and the SHA.
+// repository, which is a host, an owner, and a name, and the SHA.
 var commitAddress = regexp.MustCompile(
-	`(?i)^(.+?)/(?:-/)?(?:pull/\d+/)?(?:commits?|changes|files|compare)/(?:[^?#]*\.\.)?([0-9a-f]{7,40})(?:\.patch|\.diff)?(?:[/?#].*)?$`)
+	`(?i)^((?:https?://)?[^/?#]+/[^/?#]+/[^/?#]+)/(?:-/)?(?:pull/\d+/)?(?:commits?|changes|files|compare)/(?:[^?#]*\.\.)?([0-9a-f]{7,40})(?:\.patch|\.diff)?(?:[/?#].*)?$`)
 
 // runSearchText returns what a run search looks for in the addresses of commits,
 // which are all written as <repository>/commit/<sha>.

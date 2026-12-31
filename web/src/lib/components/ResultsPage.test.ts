@@ -155,7 +155,8 @@ describe("ResultsPage", () => {
     if (screen.queryByLabelText(/run reason/i) === null) {
       await fireEvent.click(screen.getByRole("button", { name: /exact result filters/i }));
     }
-    const apply = () => fireEvent.submit(screen.getByRole("button", { name: /apply exact filters/i }).closest("form")!);
+    // A click, unlike a submit event, also checks the fields as a browser does.
+    const apply = () => fireEvent.click(screen.getByRole("button", { name: /apply exact filters/i }));
     const sent = () => new URLSearchParams(window.location.search);
 
     await fireEvent.input(screen.getByLabelText(/run reason/i), { target: { value: "nightly" } });

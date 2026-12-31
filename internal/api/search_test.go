@@ -92,6 +92,8 @@ func TestRunSearchFindsACommitByAnyOfItsAddresses(t *testing.T) {
 	seedResult(t, tapi, seedOpts{sha: base, ts: day(1), data: []float64{1}, runID: "base-run"})
 	seedResult(t, tapi, seedOpts{sha: head, ts: day(2), data: []float64{1}, runID: "head-run"})
 	seedResult(t, tapi, seedOpts{sha: head, ts: day(2), data: []float64{1}, runID: "fork-run", repo: "https://github.com/fork/repo"})
+	const oddName = "https://github.com/org/compare"
+	seedResult(t, tapi, seedOpts{sha: "fedcba9876543210fedcba9876543210fedcba98", ts: day(3), data: []float64{1}, runID: "odd-name-run", repo: oddName})
 	for search, want := range map[string][]string{
 		defaultRepo + "/pull/3/commits/" + head:                         {"head-run"},
 		defaultRepo + "/pull/3/changes/" + head:                         {"head-run"},
@@ -104,7 +106,10 @@ func TestRunSearchFindsACommitByAnyOfItsAddresses(t *testing.T) {
 		defaultRepo + "/compare/" + base + "..." + head[:9]:             {"head-run"},
 		defaultRepo + "/compare/" + base + "...main":                    nil,
 		"https://github.com/fork/repo/pull/7/commits/" + head + "#diff": {"fork-run"},
-		head: {"fork-run", "head-run"},
+		oddName + "/compare/main...fedcba98":                            {"odd-name-run"},
+		oddName + "/commit/fedcba9":                                     {"odd-name-run"},
+		oddName:                                                         {"odd-name-run"},
+		head:                                                            {"fork-run", "head-run"},
 	} {
 		resp := tapi.Get("/api/runs/recent?q=" + url.QueryEscape(search))
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
