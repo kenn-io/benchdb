@@ -749,9 +749,17 @@ export interface GitHubInfo {
 export interface HealthOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** Always true when the server answers. */
+  ok: boolean;
+  /** Process ID of the server on its own host. */
+  pid: number;
   /** Git commit the server was built from; empty when the build did not record one. */
   revision: string;
+  /** Always benchdb, so that a client can tell what answers on a port. */
+  service: string;
   status: string;
+  /** Release the server was built from, or dev. */
+  version: string;
 }
 
 export interface HistorySeries {

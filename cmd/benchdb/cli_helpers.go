@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/benchdb/sdk/go/benchdb"
 )
 
 var errUsage = errors.New("usage")
@@ -68,19 +67,11 @@ func resolveBearer(flagToken, server string) (string, error) {
 	return "Bearer " + token, nil
 }
 
-func newClient(server string) (*benchdb.Client, error) {
-	client, err := benchdb.NewHTTPClient(server, newCLIHTTPClient())
-	if err != nil {
-		return nil, fmt.Errorf("create client: %w", err)
-	}
-	return client, nil
-}
-
-func newCLIHTTPClient() *http.Client {
+func newCLITransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 128
 	transport.MaxIdleConnsPerHost = 64
-	return &http.Client{Transport: rateLimitWaiter{next: transport}}
+	return transport
 }
 
 // rateLimitPatience is how long one request keeps trying while the server
@@ -88,17 +79,23 @@ func newCLIHTTPClient() *http.Client {
 const rateLimitPatience = 5 * time.Minute
 
 // rateLimitWaiter repeats a request that the server refused with a 429, after
-// the wait the server asks for. The server refuses before it reads the
-// request, so repeating a write is safe.
+// the wait the server asks for. BenchDB refuses before it reads the request, so
+// repeating a write is safe, unless something in front of BenchDB can answer:
+// readsOnly then returns the 429 for a write.
 type rateLimitWaiter struct {
-	next http.RoundTripper
+	next      http.RoundTripper
+	readsOnly bool
+}
+
+func isRead(req *http.Request) bool {
+	return req.Method == http.MethodGet || req.Method == http.MethodHead
 }
 
 func (w rateLimitWaiter) RoundTrip(req *http.Request) (*http.Response, error) {
 	giveUp := time.Now().Add(rateLimitPatience)
 	for {
 		resp, err := w.next.RoundTrip(req)
-		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests || (w.readsOnly && !isRead(req)) {
 			return resp, err
 		}
 		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))

@@ -2,7 +2,7 @@
 type: Guide
 title: Authentication and tokens
 description: Manage credentials and endpoint access for users, operators, and CI jobs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:30:01Z"}
 ---
 # Authentication and tokens
 
@@ -108,12 +108,63 @@ export BENCHDB_TOKEN=<token>
 benchdb results submit "bench-results/*.json" --server "$BENCHDB_SERVER_URL"
 ```
 
-The CLI reads `--token` first, then `BENCHDB_TOKEN`, then its credentials
-file. In CI, set `BENCHDB_TOKEN` and leave out `--token` so the token does not
+The CLI reads `--token` first, then `BENCHDB_TOKEN`, then a configured
+[credential provider](#credential-providers), then its credentials file. In CI, set `BENCHDB_TOKEN` and leave out `--token` so the token does not
 appear in the process list.
 
 Keep the static operator token for break-glass writes. It cannot manage tokens
 or alert rules.
+
+## Credential providers
+
+A credential provider is a program on your computer that gives the CLI a
+short-lived token. Use one when a company sign-in tool or a gateway in front of
+BenchDB issues tokens, so that no long-lived token is stored. The server or
+gateway must accept the token as `Authorization: Bearer <token>`; BenchDB itself
+accepts only the [credentials above](#credentials).
+
+[`benchdb remote configure`](cli-reference.md#benchdb-remote-configure) sets the
+program for the saved server. The CLI runs it directly, without a shell, as your
+user and with your environment. It writes one JSON object to the program's
+standard input:
+
+```json
+{"version":1,"endpoint":"https://bench.example.com/tools/bench"}
+```
+
+`endpoint` is the saved URL, and the only server that gets the token. Check that
+it is one your program serves. The program writes one JSON object to standard
+output and exits with `0`:
+
+```json
+{"version":1,"token":"example-token","expires_at":"2030-01-02T15:04:05Z"}
+```
+
+- `token` goes without a `Bearer` prefix. Return a fresh token each time the
+  program runs, because the server can have refused the one before.
+- `expires_at` is an optional RFC 3339 time.
+- Unknown or repeated fields, `null`, and anything after the object are errors.
+
+The program has 60 seconds. The request and the response are each at most 16 KiB.
+Exit with `2` when the program does not serve the endpoint or its own settings
+are wrong, and with `1` for any other failure. The CLI then sends nothing to the
+server and exits with its own error code. It discards the program's error output
+and never prints its standard output, because either can hold a token.
+
+The CLI keeps a token in memory for one command and does not save it. It asks
+for a new one 30 seconds before the token expires, or halfway through a lifetime
+of less than a minute. A token without `expires_at` lasts until the command ends
+or the server refuses it.
+
+If the server answers `401`, the CLI forgets the token:
+
+- A read is sent again, once, with a new token.
+- A write, such as `results submit`, is not sent again and fails. The server may
+  have stored it before the `401`, so check before you repeat it. Later results
+  in the same command use a new token.
+
+A write is not sent again after `429` (too many requests) either, for the same
+reason. A read waits and tries again.
 
 ## Managing tokens
 

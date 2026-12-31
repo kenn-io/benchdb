@@ -89,7 +89,7 @@ func TestAuthLoginLoopback(t *testing.T) {
 	t.Cleanup(func() { credentialsPathFn = prevPathFn })
 
 	var stdout, stderr strings.Builder
-	code := runAuthLogin(t.Context(), srv.URL, &stdout, &stderr)
+	code := runAuthLogin(t.Context(), serverTarget{url: srv.URL}, &stdout, &stderr)
 	require.Equal(t, 0, code, "stderr=%s", stderr.String())
 	assert.Positive(t, iss.TokenCalls(),
 		"login took the real OIDC round-trip (a code exchange happened)")
@@ -146,39 +146,28 @@ func TestAuthLoginLoopback(t *testing.T) {
 	assert.NotContains(t, revokeOut.String(), token, "never print the plaintext token")
 }
 
-func TestParseAuthTokenArgsExplicitSourcesDoNotNeedConfigDir(t *testing.T) {
+func TestExplicitServerAndTokenDoNotNeedConfigDir(t *testing.T) {
 	prevPathFn := credentialsPathFn
 	credentialsPathFn = func() (string, error) { return "", errors.New("config unavailable") }
 	t.Cleanup(func() { credentialsPathFn = prevPathFn })
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"tokens":[]}`)
+	}))
+	t.Cleanup(srv.Close)
 
-	var got authTokenConfig
-	list := newAuthTokenCommand(
-		"list",
-		"list",
-		"List API tokens.",
-		io.Discard,
-		func(_ context.Context, _ string, parsed authTokenConfig, _ io.Writer) error {
-			got = parsed
-			return nil
-		},
-	)
-	require.NoError(t, executeParseCommand(list, []string{"--server", "https://s.example", "--token", "from-flag"}))
-	assert.Equal(t, "from-flag", got.token)
-
+	var stderr bytes.Buffer
+	assert.Zero(t, run([]string{"auth", "token", "list", "--server", srv.URL, "--token", "from-flag"}, io.Discard, &stderr), stderr.String())
 	t.Setenv("BENCHDB_TOKEN", "from-env")
-	revoke := newAuthTokenCommand(
-		"revoke",
-		"revoke <id>",
-		"Revoke an API token.",
-		io.Discard,
-		func(_ context.Context, _ string, parsed authTokenConfig, _ io.Writer) error {
-			got = parsed
-			return nil
-		},
-	)
-	require.NoError(t, executeParseCommand(revoke, []string{"token-id", "--server", "https://s.example"}))
-	assert.Equal(t, "from-env", got.token)
-	assert.Equal(t, "token-id", got.id)
+	assert.Zero(t, run([]string{"auth", "token", "revoke", "token-id", "--server", srv.URL}, io.Discard, &stderr), stderr.String())
+
+	assert.Equal(t, []string{"GET /api/tokens Bearer from-flag", "DELETE /api/tokens/token-id Bearer from-env"}, got)
 }
 
 // TestLoopbackCallbackRejectsStateMismatch pins the CLI-side CSRF control: the
@@ -245,7 +234,7 @@ func TestAuthLoginStopsWhenItsContextEnds(t *testing.T) {
 	t.Cleanup(func() { browserOpener = prevOpener })
 
 	var stdout, stderr strings.Builder
-	code := runAuthLogin(ctx, "http://127.0.0.1:1", &stdout, &stderr)
+	code := runAuthLogin(ctx, serverTarget{url: "http://127.0.0.1:1"}, &stdout, &stderr)
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "benchdb: login: context canceled")

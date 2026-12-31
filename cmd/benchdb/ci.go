@@ -21,7 +21,7 @@ import (
 )
 
 type ciReportConfig struct {
-	server              string
+	server              serverTarget
 	token               string
 	repository          string
 	commit              string
@@ -97,8 +97,6 @@ func newCIReportCommand(
 			switch {
 			case len(args) > 0:
 				return commandUsageError(cmd, "ci report does not accept positional arguments")
-			case cfg.server == "":
-				return commandUsageError(cmd, "--server is required")
 			case (cfg.repository == "") != (cfg.commit == ""):
 				return commandUsageError(cmd, "--repository and --commit must be provided together")
 			case cfg.repository == "" && cfg.runIDs == "":
@@ -131,13 +129,13 @@ func newCIReportCommand(
 					return commandUsageError(cmd, "%s", err)
 				}
 			}
-			return nil
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for read authentication")
 	cmd.Flags().StringVar(&cfg.repository, "repository", "", "repository URL")
 	cmd.Flags().StringVar(&cfg.commit, "commit", "", "commit SHA")
@@ -162,11 +160,7 @@ func newCIReportCommand(
 }
 
 func runCIReportConfig(ctx context.Context, cfg ciReportConfig, stdout io.Writer) error {
-	bearer, err := resolveBearer(cfg.token, cfg.server)
-	if err != nil {
-		return codedError{err: err, code: 2}
-	}
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, cfg.token, tokenAlways)
 	if err != nil {
 		return codedError{err: err, code: 2}
 	}
@@ -196,9 +190,9 @@ func runCIReportConfig(ctx context.Context, cfg ciReportConfig, stdout io.Writer
 		params.ThresholdZ = &thresholdZ
 	}
 
-	resp, err := client.GetCiReportWithResponse(ctx, &benchdb.GetCiReportRequestOptions{Query: &params}, bearerRequestEditor(bearer))
+	resp, err := client.GetCiReportWithResponse(ctx, &benchdb.GetCiReportRequestOptions{Query: &params}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-		return codedError{err: fmt.Errorf("get ci report from %s: %w", cfg.server, err), code: 2}
+		return codedError{err: fmt.Errorf("get ci report from %s: %w", cfg.server.url, err), code: 2}
 	}
 	if resp.JSON200 == nil {
 		return codedError{err: statusError(resp.HTTPResponse, resp.Body), code: 2}
@@ -278,7 +272,7 @@ func publishCIReportGitHub(ctx context.Context, cfg ciReportConfig, report *benc
 	if err != nil {
 		return err
 	}
-	comment := githubPRComment(report, check.HTMLURL, cfg.server)
+	comment := githubPRComment(report, check.HTMLURL, cfg.server.url)
 	if comment == "" {
 		return nil
 	}

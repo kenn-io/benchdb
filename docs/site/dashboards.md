@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-27T21:43:12Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
 ---
 # Dashboards
 
@@ -133,9 +133,9 @@ after a change to `main`. For example, with GitHub Actions:
 
 ```yaml
 - name: Apply the dashboards
-  run: benchdb dashboards apply benchmarks/dashboards/*.yaml --server "$BENCHDB_SERVER"
+  run: benchdb dashboards apply benchmarks/dashboards/*.yaml --server "$BENCHDB_SERVER_URL"
   env:
-    BENCHDB_SERVER: https://bench.example.com
+    BENCHDB_SERVER_URL: https://bench.example.com
     BENCHDB_TOKEN: ${{ secrets.BENCHDB_TOKEN }}
 ```
 

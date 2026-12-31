@@ -49,20 +49,23 @@ func dashboardsCommand(stdout io.Writer) *cobra.Command {
 }
 
 // dashboardServer holds the flags of the commands that talk to a server.
-type dashboardServer struct{ server, token string }
+type dashboardServer struct {
+	server serverTarget
+	token  string
+}
 
 func (s *dashboardServer) flags(cmd *cobra.Command, writes bool) {
-	cmd.Flags().StringVar(&s.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&s.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	if writes {
 		cmd.Flags().StringVar(&s.token, "token", "", "API token (or saved login)")
 	}
 }
 
-func (s *dashboardServer) client(cmd *cobra.Command) (*benchdb.Client, error) {
-	if s.server == "" {
-		return nil, commandUsageError(cmd, "--server is required")
+func (s *dashboardServer) client(cmd *cobra.Command, use tokenUse) (connection, error) {
+	if err := s.server.resolve(cmd); err != nil {
+		return connection{}, err
 	}
-	return newClient(s.server)
+	return connect(s.server, s.token, use)
 }
 
 func dashboardsApplyCommand(stdout io.Writer) *cobra.Command {
@@ -78,16 +81,12 @@ func dashboardsApplyCommand(stdout io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := target.client(cmd)
-			if err != nil {
-				return err
-			}
-			bearer, err := resolveBearer(target.token, target.server)
+			client, err := target.client(cmd, tokenAlways)
 			if err != nil {
 				return err
 			}
 			for _, dashboard := range dashboards {
-				if err := applyDashboard(cmd.Context(), client, target.server, bearer, dashboard, stdout); err != nil {
+				if err := applyDashboard(cmd.Context(), client, target.server.url, dashboard, stdout); err != nil {
 					return err
 				}
 			}
@@ -98,7 +97,7 @@ func dashboardsApplyCommand(stdout io.Writer) *cobra.Command {
 	return cmd
 }
 
-func applyDashboard(ctx context.Context, client *benchdb.Client, server, bearer string, dashboard service.Dashboard, stdout io.Writer) error {
+func applyDashboard(ctx context.Context, client connection, server string, dashboard service.Dashboard, stdout io.Writer) error {
 	raw, err := json.Marshal(dashboard)
 	if err != nil {
 		return fmt.Errorf("encode dashboard %s: %w", dashboard.Name, err)
@@ -109,7 +108,7 @@ func applyDashboard(ctx context.Context, client *benchdb.Client, server, bearer 
 	}
 	resp, err := client.PutDashboardWithResponse(ctx, &benchdb.PutDashboardRequestOptions{
 		PathParams: &benchdb.PutDashboardPath{Name: dashboard.Name}, Body: &body,
-	}, bearerRequestEditor(bearer))
+	}, bearerRequestEditor(client.bearer))
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
 		return fmt.Errorf("apply dashboard %s to %s: %w", dashboard.Name, server, err)
 	}
@@ -195,13 +194,13 @@ func dashboardsListCommand(stdout io.Writer) *cobra.Command {
 		Short: "List the dashboards on a server as JSON.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := target.client(cmd)
+			client, err := target.client(cmd, tokenForRemote)
 			if err != nil {
 				return err
 			}
-			resp, err := client.ListDashboardsWithResponse(cmd.Context())
+			resp, err := client.ListDashboardsWithResponse(cmd.Context(), bearerRequestEditor(client.bearer))
 			if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-				return fmt.Errorf("list dashboards on %s: %w", target.server, err)
+				return fmt.Errorf("list dashboards on %s: %w", target.server.url, err)
 			}
 			if resp.JSON200 == nil {
 				return statusError(resp.HTTPResponse, resp.Body)
@@ -220,15 +219,15 @@ func dashboardsGetCommand(stdout io.Writer) *cobra.Command {
 		Short: "Print a dashboard as YAML, ready to edit and apply.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := target.client(cmd)
+			client, err := target.client(cmd, tokenForRemote)
 			if err != nil {
 				return err
 			}
 			resp, err := client.GetDashboardWithResponse(cmd.Context(), &benchdb.GetDashboardRequestOptions{
 				PathParams: &benchdb.GetDashboardPath{Name: url.PathEscape(args[0])},
-			})
+			}, bearerRequestEditor(client.bearer))
 			if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-				return fmt.Errorf("get dashboard from %s: %w", target.server, err)
+				return fmt.Errorf("get dashboard from %s: %w", target.server.url, err)
 			}
 			if resp.JSON200 == nil {
 				return statusError(resp.HTTPResponse, resp.Body)
@@ -253,19 +252,15 @@ func dashboardsDeleteCommand(stdout io.Writer) *cobra.Command {
 		Short: "Delete a dashboard. The benchmark results stay.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := target.client(cmd)
-			if err != nil {
-				return err
-			}
-			bearer, err := resolveBearer(target.token, target.server)
+			client, err := target.client(cmd, tokenAlways)
 			if err != nil {
 				return err
 			}
 			resp, err := client.DeleteDashboardWithResponse(cmd.Context(), &benchdb.DeleteDashboardRequestOptions{
 				PathParams: &benchdb.DeleteDashboardPath{Name: url.PathEscape(args[0])},
-			}, bearerRequestEditor(bearer))
+			}, bearerRequestEditor(client.bearer))
 			if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
-				return fmt.Errorf("delete dashboard on %s: %w", target.server, err)
+				return fmt.Errorf("delete dashboard on %s: %w", target.server.url, err)
 			}
 			if resp.StatusCode/100 != 2 {
 				return statusError(resp.HTTPResponse, resp.Body)

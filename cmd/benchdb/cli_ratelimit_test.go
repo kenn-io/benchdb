@@ -59,3 +59,27 @@ func TestCLIWaitsOutRateLimit(t *testing.T) {
 		})
 	}
 }
+
+// A gateway can answer 429 after the server has acted, so with a credential
+// provider only reads wait.
+func TestReadsStillWaitOutRateLimitWithAProvider(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for method, want := range map[string]int{http.MethodGet: 2, http.MethodPost: 1, http.MethodPut: 1, http.MethodDelete: 1} {
+			tries := 0
+			waiter := rateLimitWaiter{readsOnly: true, next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				tries++
+				status := http.StatusTooManyRequests
+				if tries > 1 {
+					status = http.StatusOK
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {"60"}}, Body: http.NoBody, Request: r}, nil
+			})}
+			request, err := http.NewRequestWithContext(t.Context(), method, "https://bench.example.com", nil)
+			require.NoError(t, err)
+			response, err := waiter.RoundTrip(request)
+			require.NoError(t, err)
+			response.Body.Close()
+			assert.Equal(t, want, tries, method)
+		}
+	})
+}

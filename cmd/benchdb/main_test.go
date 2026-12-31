@@ -97,13 +97,8 @@ func decodeFixtureRequests(path string) ([]submitRequestBody, error) {
 	return out, err
 }
 
-func TestNewCLIHTTPClientKeepsSubmitConnectionsWarm(t *testing.T) {
-	client := newCLIHTTPClient()
-	require.NotNil(t, client)
-	waiter, ok := client.Transport.(rateLimitWaiter)
-	require.True(t, ok)
-	transport, ok := waiter.next.(*http.Transport)
-	require.True(t, ok)
+func TestNewCLITransportKeepsSubmitConnectionsWarm(t *testing.T) {
+	transport := newCLITransport()
 	assert.GreaterOrEqual(t, transport.MaxIdleConnsPerHost, defaultSubmitJobs)
 	assert.GreaterOrEqual(t, transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
 	assert.NotSame(t, http.DefaultTransport, transport)
@@ -1730,7 +1725,7 @@ func TestCIReportParseArgs(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, ciReportConfig{
-		server:           "http://h",
+		server:           serverTarget{url: "http://h"},
 		token:            "tok",
 		repository:       "https://github.com/org/repo",
 		commit:           "abc",
@@ -2156,7 +2151,7 @@ func TestSeriesListCommandParseArgs(t *testing.T) {
 		{
 			name: "server only",
 			args: []string{"--server", "http://h"},
-			want: seriesListConfig{server: "http://h"},
+			want: seriesListConfig{server: serverTarget{url: "http://h"}},
 		},
 		{
 			name: "all filters",
@@ -2172,7 +2167,7 @@ func TestSeriesListCommandParseArgs(t *testing.T) {
 				"--page-size", "5",
 			},
 			want: seriesListConfig{
-				server:      "http://h",
+				server:      serverTarget{url: "http://h"},
 				q:           "case",
 				hardware:    "runner",
 				repository:  "https://github.com/benchdb/demo",
@@ -2476,7 +2471,7 @@ func TestSubmitMultipleResultsUsesWorkerConcurrency(t *testing.T) {
 	var stdout bytes.Buffer
 	err := runSubmitConfig(t.Context(), submitConfig{
 		fixtures: []string{filepath.Join(tempDir, "a.json"), filepath.Join(tempDir, "b.json")},
-		server:   srv.URL,
+		server:   serverTarget{url: srv.URL},
 		jobs:     2,
 	}, &stdout)
 
@@ -2553,7 +2548,7 @@ func TestSubmitArrayFileSubmitsEachResult(t *testing.T) {
 	var stdout bytes.Buffer
 	err = runSubmitConfig(t.Context(), submitConfig{
 		fixtures: []string{path},
-		server:   srv.URL,
+		server:   serverTarget{url: srv.URL},
 		jobs:     2,
 	}, &stdout)
 
@@ -2588,7 +2583,7 @@ func TestSubmitArrayFilePrintsReceiptsBeforeAnInvalidEntry(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	var stdout bytes.Buffer
-	err = runSubmitConfig(t.Context(), submitConfig{fixtures: []string{path}, server: srv.URL, jobs: 1}, &stdout)
+	err = runSubmitConfig(t.Context(), submitConfig{fixtures: []string{path}, server: serverTarget{url: srv.URL}, jobs: 1}, &stdout)
 
 	require.ErrorIs(t, err, submitPartialFailure{})
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")

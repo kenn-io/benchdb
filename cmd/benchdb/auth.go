@@ -48,7 +48,7 @@ func openBrowser(ctx context.Context, target string) error {
 // server. On success it prints exactly one line to stdout — the server and the
 // token prefix, never the plaintext token. All diagnostics go to stderr. It
 // returns the process exit code.
-func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Writer) int {
+func runAuthLogin(ctx context.Context, server serverTarget, stdout, stderr io.Writer) int {
 	loop, err := startLoopback(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "benchdb: start loopback listener:", err)
@@ -56,7 +56,7 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 	}
 	defer loop.shutdown()
 
-	startURL := serverURL + "/api/auth/cli-start?redirect_uri=" +
+	startURL := server.url + "/api/auth/cli-start?redirect_uri=" +
 		url.QueryEscape(loop.redirectURI) + "&state=" + url.QueryEscape(loop.state)
 	if err := browserOpener(ctx, startURL); err != nil {
 		fmt.Fprintln(stderr, "benchdb: open browser:", err)
@@ -77,7 +77,7 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 		return 1
 	}
 
-	token, prefix, err := exchangeCode(ctx, serverURL, code)
+	token, prefix, err := exchangeCode(ctx, server, code)
 	if err != nil {
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
@@ -88,12 +88,12 @@ func runAuthLogin(ctx context.Context, serverURL string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
 	}
-	if err := saveToken(path, serverURL, token); err != nil {
+	if err := saveToken(path, server.url, token); err != nil {
 		fmt.Fprintln(stderr, "benchdb:", err)
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Logged in to %s. Token prefix: %s\n", serverURL, prefix)
+	fmt.Fprintf(stdout, "Logged in to %s. Token prefix: %s\n", server.url, prefix)
 	return 0
 }
 
@@ -166,10 +166,10 @@ func (l *loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 // exchangeCode posts the one-time code to cli-exchange and returns the minted
 // token plaintext and its prefix.
-func exchangeCode(ctx context.Context, serverURL, code string) (token, prefix string, err error) {
-	client, err := newClient(serverURL)
+func exchangeCode(ctx context.Context, server serverTarget, code string) (token, prefix string, err error) {
+	client, err := connect(server, "", tokenNever)
 	if err != nil {
-		return "", "", fmt.Errorf("create client: %w", err)
+		return "", "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -208,24 +208,21 @@ func tokenName() string {
 
 // authTokenConfig is a parsed `auth token <sub>` invocation.
 type authTokenConfig struct {
-	server string
+	server serverTarget
 	token  string
 	id     string
 }
 
 func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
-	var server string
+	var server serverTarget
 	cmd := configureCommand(&cobra.Command{
 		Use:   "login",
 		Short: "Run loopback browser login.",
 		Args: func(cmd *cobra.Command, args []string) error {
-			switch {
-			case len(args) > 0:
+			if len(args) > 0 {
 				return commandUsageError(cmd, "auth login does not accept positional arguments")
-			case server == "":
-				return commandUsageError(cmd, "--server is required")
 			}
-			return nil
+			return server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if rc := runAuthLogin(cmd.Context(), server, stdout, stderr); rc != 0 {
@@ -234,7 +231,7 @@ func authLoginCommand(stdout, stderr io.Writer) *cobra.Command {
 			return nil
 		},
 	})
-	cmd.Flags().StringVar(&server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	return cmd
 }
 
@@ -258,9 +255,6 @@ func newAuthTokenCommand(
 		Use:   use,
 		Short: short,
 		Args: func(cmd *cobra.Command, args []string) error {
-			if cfg.server == "" {
-				return commandUsageError(cmd, "--server is required")
-			}
 			switch sub {
 			case "list":
 				if len(args) != 0 {
@@ -274,46 +268,36 @@ func newAuthTokenCommand(
 			default:
 				return commandUsageError(cmd, "unknown auth token subcommand %q", sub)
 			}
-
-			resolved, err := resolveTokenFromSources(cfg.token, cfg.server)
-			if err != nil {
-				return err
-			}
-			cfg.token = resolved
-			return nil
+			return cfg.server.resolve(cmd)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), sub, cfg, stdout)
 		},
 	})
-	cmd.Flags().StringVar(&cfg.server, "server", "", "BenchDB server base URL (required)")
+	cmd.Flags().StringVar(&cfg.server.url, "server", "", "BenchDB server base URL (default: BENCHDB_SERVER_URL, then the saved server)")
 	cmd.Flags().StringVar(&cfg.token, "token", "", "bearer token for authentication")
 	return cmd
 }
 
 func runAuthTokenConfig(ctx context.Context, sub string, cfg authTokenConfig, stdout io.Writer) error {
-	bearer := ""
-	if cfg.token != "" {
-		bearer = "Bearer " + cfg.token
-	}
-	client, err := newClient(cfg.server)
+	client, err := connect(cfg.server, cfg.token, tokenAlways)
 	if err != nil {
-		return fmt.Errorf("create client: %w", err)
+		return err
 	}
 	switch sub {
 	case "list":
-		return listTokens(ctx, client, bearer, stdout)
+		return listTokens(ctx, client, stdout)
 	case "revoke":
-		return revokeToken(ctx, client, cfg.id, bearer, stdout)
+		return revokeToken(ctx, client, cfg.id, stdout)
 	default:
 		return usageError(fmt.Sprintf("unknown auth token subcommand %q", sub))
 	}
 }
 
-func listTokens(ctx context.Context, client *benchdb.Client, bearer string, stdout io.Writer) error {
+func listTokens(ctx context.Context, client connection, stdout io.Writer) error {
 	params := &benchdb.ListTokensHeaders{}
-	if bearer != "" {
-		params.Authorization = &bearer
+	if client.bearer != "" {
+		params.Authorization = &client.bearer
 	}
 	resp, err := client.ListTokensWithResponse(ctx, &benchdb.ListTokensRequestOptions{Header: params})
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {
@@ -330,10 +314,10 @@ func listTokens(ctx context.Context, client *benchdb.Client, bearer string, stdo
 	return nil
 }
 
-func revokeToken(ctx context.Context, client *benchdb.Client, id, bearer string, stdout io.Writer) error {
+func revokeToken(ctx context.Context, client connection, id string, stdout io.Writer) error {
 	params := &benchdb.DeleteTokenHeaders{}
-	if bearer != "" {
-		params.Authorization = &bearer
+	if client.bearer != "" {
+		params.Authorization = &client.bearer
 	}
 	resp, err := client.DeleteTokenWithResponse(ctx, &benchdb.DeleteTokenRequestOptions{PathParams: &benchdb.DeleteTokenPath{ID: id}, Header: params})
 	if err != nil && (resp == nil || resp.StatusCode/100 == 2) {

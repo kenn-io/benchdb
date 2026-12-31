@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
@@ -22,4 +23,8 @@ func TestHealthPing(t *testing.T) {
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
 	assert.Equal(t, "ok", out["status"])
 	assert.Contains(t, out, "revision", "clients read the server's build revision from ping")
+	assert.Equal(t, true, out["ok"])
+	assert.Equal(t, "benchdb", out["service"])
+	assert.EqualValues(t, os.Getpid(), out["pid"])
+	assert.NotEmpty(t, out["version"])
 }

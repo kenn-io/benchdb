@@ -7478,9 +7478,21 @@ type HealthOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
+	// Ok Always true when the server answers.
+	Ok bool `json:"ok"`
+
+	// Pid Process ID of the server on its own host.
+	Pid int64 `json:"pid"`
+
 	// Revision Git commit the server was built from; empty when the build did not record one.
 	Revision string `json:"revision" validate:"required"`
-	Status   string `json:"status" validate:"required"`
+
+	// Service Always benchdb, so that a client can tell what answers on a port.
+	Service string `json:"service" validate:"required"`
+	Status  string `json:"status" validate:"required"`
+
+	// Version Release the server was built from, or dev.
+	Version string `json:"version" validate:"required"`
 }
 
 func (h HealthOutputBody) Validate() error {
