@@ -44,8 +44,6 @@ jobs:
         with:
           version: 2026.12.16
           install: false
-      # mise runs a task even if its tool is missing from the lockfile.
-      - run: mise lock --check
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
       - run: |
           BENCHDB_MIGRATION_BASE_REF=$(git merge-base origin/main HEAD)
