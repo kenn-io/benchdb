@@ -24,12 +24,12 @@ run = "huma-check ./..."
 
 [tasks.workflow-retries]
 description = "Check that workflows retry their downloads"
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.47.3" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.82.0" }
 run = "kennlint workflow-retries"
 
 [tasks.docs-frontmatter]
 description = "Check the metadata header of every Markdown page"
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.73.1" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.82.0" }
 run = "bash scripts/check_docs_frontmatter.sh"
 
 [tasks.sqlc]
