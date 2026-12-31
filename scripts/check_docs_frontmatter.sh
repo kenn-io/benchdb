@@ -10,7 +10,7 @@ set -euo pipefail
 base=$(git rev-parse --verify --end-of-options "${DOCS_BASE-HEAD}^{commit}")
 # NOTICE.md is a legal notice, and CONTRIBUTING.md is the policy text that every
 # kenn-io repository shares.
-lint=(go run go.kenn.io/kit/cmd/kennlint@v0.73.1 frontmatter
+lint=(go run go.kenn.io/kit/cmd/kennlint@v0.82.0 frontmatter
   -exclude NOTICE.md -exclude CONTRIBUTING.md)
 
 if ! "${lint[@]}"; then
