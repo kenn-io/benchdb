@@ -6,7 +6,7 @@
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
-  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadSection, MAX_MACHINES } from "../dashboard/loader";
+  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadSection, loadTable, MAX_MACHINES } from "../dashboard/loader";
   import { githubLink } from "../dashboard/transform";
   import { formatMeasurement } from "../format";
   import { repositoryLabel } from "../repository";
@@ -53,20 +53,24 @@
     }
   }
 
+  /** A table with machines on one side compares all of them, whatever the page has selected. */
+  const comparesMachines = (table: DashboardTableDefinition | undefined) => table?.rows === "machine" || table?.columns === "machine";
+
   /** Without machines in the definition, the first one that has results comes first. */
   async function withResults(loaded: Dashboard): Promise<string[]> {
     const machines = await loadMachines(client, loaded.repository);
     for (const machine of view.machines.length > 0 ? [] : machines) {
       // A section that fails here shows its error and a way to try again on the page.
-      const sections = await Promise.allSettled(loaded.sections.map((section) => loadSection(client, loaded.repository, section, [machine], 1)));
-      if (sections.some((one) => one.status === "rejected" || one.value[0]!.series.length > 0)) return [machine, ...machines.filter((other) => other !== machine)];
+      const sections = await Promise.allSettled(loaded.sections.filter((section) => !comparesMachines(section.table)).map(async (section) =>
+        section.table !== undefined
+          ? (await loadTable(client, loaded.repository, section, [machine])).parts.length > 0
+          : (await loadSection(client, loaded.repository, section, [machine], 1))[0]!.series.length > 0));
+      if (sections.some((one) => one.status === "rejected" || one.value)) return [machine, ...machines.filter((other) => other !== machine)];
     }
     return machines;
   }
 
   const machines = $derived((view.machines.length > 0 ? view.machines : offered.slice(0, 1)).slice(0, MAX_MACHINES));
-  /** A table with machines on one side compares all of them, whatever the page has selected. */
-  const comparesMachines = (table: DashboardTableDefinition | undefined) => table?.rows === "machine" || table?.columns === "machine";
   const hasCharts = $derived(dashboard?.sections.some((section) => section.table === undefined) ?? false);
   const usesMachine = $derived(dashboard?.sections.some((section) => !comparesMachines(section.table)) ?? false);
   const commits = $derived(view.commits ?? dashboard?.commits ?? DEFAULT_COMMITS);
@@ -190,7 +194,7 @@
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
         {#if section.table !== undefined}
-          <DashboardTable {client} repository={dashboard.repository} {section} machines={comparesMachines(section.table) ? offered : machines} {labelOf} />
+          <DashboardTable {client} repository={dashboard.repository} {section} machines={comparesMachines(section.table) ? (dashboard.machines ?? []) : machines} {labelOf} />
         {:else}
           <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
         {/if}

@@ -110,3 +110,29 @@ it("shows why a table failed, and tries again", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("No results")).toBeInTheDocument();
 });
+
+it("asks for every machine when the dashboard lists none", async () => {
+  delete definition.machines;
+  delete definition.machine_labels;
+  const everyMachine = Array.from({ length: 30 }, (_, i) => `bench-${i}`);
+  GET.mockImplementation(async (path: string) =>
+    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: everyMachine } : definition });
+  show();
+  await screen.findByRole("table");
+  expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ hardware: [] }) }));
+});
+
+it("opens a table of one machine with one that has results for it", async () => {
+  delete definition.machines;
+  delete definition.machine_labels;
+  definition.sections = [{ title: "Releases", benchmarks: ["suite-*"], table: { rows: "benchmark", columns: "run_tags.version" } }];
+  GET.mockImplementation(async (path: string, config: { params: { hardware: string[] } }) => {
+    if (path === "/api/machines") return { status: 200, data: { machines: ["nightly-only", "release-runner"] } };
+    if (path !== "/api/table") return { status: 200, data: definition };
+    const released = config.params.hardware.includes("release-runner");
+    return { status: 200, data: { ...byVersion, rows: "benchmark", parts: released ? [{ ...byVersion.parts[0]!, benchmark: undefined, machine: "release-runner" }] : [] } };
+  });
+  show();
+  expect(await screen.findByRole("table")).toBeInTheDocument();
+  expect(screen.getByText("release-runner")).toBeInTheDocument();
+});

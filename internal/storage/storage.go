@@ -99,7 +99,7 @@ type Store interface {
 	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
 	// SelectTrendRows returns the requested fingerprints' history members at
 	// their newest commits, ordered by fingerprint and then commit time. Rows
-	// carry only the measurements and the commit.
+	// carry only the measurements, their time, the commit, and the run tag.
 	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
 	// CountCommitsBetween counts, for each range, the commits after its earlier
 	// one, up to and including its later one. It leaves out a range whose

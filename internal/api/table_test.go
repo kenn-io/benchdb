@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,57 @@ func TestTableGivesWhatRowsAndColumnsLeaveOpenAPartOfItsOwn(t *testing.T) {
 	assert.Empty(t, getTable(t, tapi, url.Values{"name": {"nothing"}, "rows": {"machine"}, "columns": {"benchmark"}}).Parts)
 }
 
+func TestTableTakesTheSetupThatMeasuredACommitLast(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	compiler := func(name string) map[string]any { return map[string]any{"compiler": name} }
+	// Commit 1 is measured with three compilers. Whichever series sorts first, the last run counts.
+	for i, name := range []string{"gcc-13", "gcc-15", "gcc-14"} {
+		seedResult(t, tapi, seedOpts{
+			name: "total", sha: "again", ts: day(1).Add(time.Duration(i) * time.Hour), data: []float64{float64(10 + i)}, context: compiler(name), runID: name,
+		})
+	}
+	seedResult(t, tapi, seedOpts{name: "total", sha: "later", ts: day(2), data: []float64{6}, context: compiler("gcc-14"), runID: "later"})
+	table := getTable(t, tapi, url.Values{"name": {"total"}, "rows": {"machine"}, "columns": {"commit"}})
+	cells := table.Parts[0].Rows[0].Cells
+	assert.InDelta(t, 12, cells[0].Value, 1e-9)
+	assert.InDelta(t, -50, *cells[1].ChangePercent, 1e-9, "the same compiler, so the two compare")
+}
+
+func TestTableComparesMachinesAsTheyAreButTagsOnlyWithOneSetup(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	seed := func(machine, codec, compiler string, d int, seconds float64) {
+		seedResult(t, tapi, seedOpts{
+			name: "read", tags: map[string]any{"codec": codec}, machine: machine, sha: "setup" + shaN(d), ts: day(d), data: []float64{seconds},
+			context: map[string]any{"compiler": compiler}, runID: machine + codec + compiler,
+		})
+	}
+	seed("arm", "gzip", "clang", 1, 4)
+	seed("x86", "gzip", "gcc", 1, 2)
+	seed("x86", "zstd", "gcc", 1, 1)
+	seed("x86", "none", "older gcc", 0, 0.5)
+
+	machines := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"tags.codec"}, "columns": {"machine"}}).Parts[0]
+	assert.Equal(t, []string{"gzip", "none", "zstd"}, rowLabels(machines))
+	assert.InDelta(t, 100, *machines.Rows[0].Cells[0].FromBestPercent, 1e-9, "each with its own compiler")
+
+	codecs := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"machine"}, "columns": {"tags.codec"}, "hardware": {"x86"}}).Parts[0]
+	cells := codecs.Rows[0].Cells
+	assert.Equal(t, []string{"gzip", "none", "zstd"}, labels(codecs.Columns...))
+	assert.Nil(t, cells[1].FromBestPercent, "the fastest, but with another compiler than the newest results")
+	assert.False(t, cells[1].Best)
+	assert.True(t, cells[2].Best)
+	assert.InDelta(t, 100, *cells[0].FromBestPercent, 1e-9)
+}
+
+func TestTableKeepsBenchmarksApartWhoseLabelsLookTheSame(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	seedResult(t, tapi, seedOpts{name: "read", tags: map[string]any{"a": "1 b=2"}, sha: "same", ts: day(1), data: []float64{1}})
+	seedResult(t, tapi, seedOpts{name: "read", tags: map[string]any{"a": "1", "b": "2"}, sha: "same", ts: day(1), data: []float64{2}, runID: "run-2"})
+	rows := getTable(t, tapi, url.Values{"name": {"read"}, "rows": {"benchmark"}, "columns": {"machine"}}).Parts[0].Rows
+	require.Len(t, rows, 2)
+	assert.ElementsMatch(t, []float64{1, 2}, []float64{rows[0].Cells[0].Value, rows[1].Cells[0].Value})
+}
+
 func TestTableOfHigherIsBetterTurnsAround(t *testing.T) {
 	tapi, _, _ := seedAPI(t)
 	for d, rate := range []float64{100, 120, 90} {
@@ -164,6 +216,7 @@ func TestTableRefusesWhatItCannotLayOut(t *testing.T) {
 		"rows=machine&columns=machine":                    "are both",
 		"rows=machine&columns=version":                    "columns must be benchmark, machine, commit, tags.NAME, or run_tags.NAME",
 		"rows=run_tags.&columns=machine":                  "rows must be",
+		"rows=tags.name&columns=machine":                  "write benchmark instead",
 		"rows=commit&columns=run_tags.version":            "cannot both be commits or run tags",
 		"rows=machine&columns=commit&since=yesterday":     "since",
 		"rows=machine&columns=commit&commits=1001":        "commits",

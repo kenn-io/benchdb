@@ -137,7 +137,7 @@
               </tr>
             </thead>
             <tbody>
-              {#each sortRows(part.rows, sort) as row (row.label)}
+              {#each sortRows(part.rows, sort) as row (row)}
                 <tr>
                   <th scope="row" title={row.label}>{headerLabel(row, table.rows)}</th>
                   {#each part.columns as _, at (at)}

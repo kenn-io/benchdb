@@ -65,7 +65,7 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	require.NoError(t, err)
 	tiedResultID, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
 		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
-		RunID: "old-commit-tied-result", RunTags: []byte(`{"version":2.5,"nested":{"flag":true},"list":[1],"flag":true}`), CommitID: &oldCommitID,
+		RunID: "old-commit-tied-result", RunTags: []byte(`{"":"unnamed","version":2.5,"nested":{"flag":true},"list":[1],"flag":true}`), CommitID: &oldCommitID,
 		CommitRepoUrl: "https://example.test/old-repository", HistoryFingerprint: "old-repository-fingerprint",
 		Timestamp: oldCommitAt.Add(time.Hour), Unit: baseline.Unit, Data: []*float64{new(2.5)},
 	})

@@ -39,7 +39,7 @@ export async function loadSection(
   );
 }
 
-/** loadTable returns the table of a section. A table with machines on one side shows all of them. */
+/** loadTable returns the table of a section. Without hardware, it has every machine with results. */
 export async function loadTable(client: Client, repository: string, section: DashboardSection, hardware: string[]): Promise<Table> {
   const { rows, columns, commits } = section.table!;
   const query = { repository, name: section.benchmarks, rows, columns, hardware, ...(commits !== undefined && { commits }) };

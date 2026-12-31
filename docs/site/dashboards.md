@@ -133,7 +133,7 @@ sections:
 | Rows or columns | What they are |
 | --- | --- |
 | `benchmark` | Benchmark names, with their tags. |
-| `machine` | The dashboard's `machines`, all of them at once. |
+| `machine` | The dashboard's `machines`, all of them at once. Without that list, every machine with results. |
 | `commit` | The newest measured commits, 10 without `commits`. |
 | `run_tags.NAME` | The values of a run tag. |
 | `tags.NAME` | The values of a benchmark's tag, such as `tags.format`. |
@@ -144,7 +144,9 @@ Each cell is the newest result for its row and column, and links to it.
   the result before it: green for better, red for worse, and no color below 3%.
   The newest column also says how far it is behind the best one.
 - **Machines and tags** have no order in time. Each cell says how many times
-  the best result of its row it takes.
+  the best result of its row it takes. Machines are compared as they are, each
+  with its own system and compiler. Between the values of a tag, only results
+  with the same `context` as the newest one compare.
 - **"other setup"** stands in place of a change if the compiler or another part
   of the `context` changed in between. Such results are
   [not comparable](regression-analysis.md).

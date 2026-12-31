@@ -102,10 +102,10 @@ type TableCell struct {
 	ChangePercent *float64 `json:"change_percent" doc:"Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between."`
 	Status        string   `json:"status" enum:"regressed,improved,unchanged,setup_changed,none" doc:"What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column."`
 
-	Best            bool     `json:"best" doc:"No comparable cell in the row is better."`
+	Best            bool     `json:"best" doc:"No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same context, and between machines all of them."`
 	FromBestPercent *float64 `json:"from_best_percent" doc:"Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one."`
 
-	fingerprint string
+	setup string // cells with the same one compare
 }
 
 // tableEntry is one result with everything that can place it in a table.
@@ -117,8 +117,10 @@ type tableEntry struct {
 	benchmark   string // the case name
 	asked       int    // which of the requested names it matches first
 	tags        map[string]any
+	context     string // the setup as text, without the machine
 	machine     string
 	runTag      string
+	measuredAt  time.Time // when the newest of the series' results for its place was measured
 }
 
 // Table returns the results that q selects, laid out by its two properties.
@@ -143,7 +145,9 @@ func (r *Reader) Table(ctx context.Context, q TableQuery) (*Table, error) {
 	}
 	listed := make(map[string]tableEntry, len(series))
 	for _, row := range series {
-		entry := tableEntry{fingerprint: row.HistoryFingerprint, benchmark: row.CaseName, machine: row.HardwareName}
+		entry := tableEntry{
+			fingerprint: row.HistoryFingerprint, benchmark: row.CaseName, context: string(row.ContextTags), machine: row.HardwareName,
+		}
 		entry.asked = slices.IndexFunc(asked, func(name *regexp.Regexp) bool { return name.MatchString(row.CaseName) })
 		if err := json.Unmarshal(row.CaseTags, &entry.tags); err != nil {
 			return nil, fmt.Errorf("decode benchmark tags: %w", err)
@@ -186,6 +190,9 @@ func checkTableProperties(rows, columns string) error {
 			return &ValidationError{Message: fmt.Sprintf(
 				"%s must be benchmark, machine, commit, tags.NAME, or run_tags.NAME; got %q", side.name, side.property)}
 		}
+	}
+	if slices.Contains([]string{rows, columns}, propertyTag+"name") {
+		return &ValidationError{Message: "tags.name is the benchmark's name; write benchmark instead"}
 	}
 	if rows == columns {
 		return &ValidationError{Message: fmt.Sprintf("rows and columns are both %q", rows)}
@@ -237,6 +244,7 @@ func tableEntries(listed map[string]tableEntry, rows map[string][]storage.Histor
 			continue // Values in different units share no scale.
 		}
 		points := make(map[place][]TrendPoint)
+		measured := make(map[place]time.Time)
 		for _, row := range rows[fingerprint] {
 			at, known := position[row.CommitSha]
 			value, _, err := historySVS(row.Unit, row.Data)
@@ -245,16 +253,21 @@ func tableEntries(listed map[string]tableEntry, rows map[string][]storage.Histor
 			}
 			where := place{commit: at, runTag: row.RunTag}
 			points[where] = append(points[where], TrendPoint{Commit: at, Value: value, ResultID: row.ID})
+			if row.Timestamp.After(measured[where]) {
+				measured[where] = row.Timestamp
+			}
 		}
 		for where, same := range points {
 			entry := listed[fingerprint]
-			entry.point, entry.unit, entry.less, entry.runTag = middlePointPerCommit(same, *less)[0], *unit, *less, where.runTag
+			entry.point, entry.unit, entry.less = middlePointPerCommit(same, *less)[0], *unit, *less
+			entry.runTag, entry.measuredAt = where.runTag, measured[where]
 			out = append(out, entry)
 		}
 	}
-	// The newest result comes first, and then wins its cell.
+	// The newest result comes first, and then wins its cell. If the setup changed
+	// and a commit was measured again, that is the one measured last.
 	slices.SortFunc(out, func(a, b tableEntry) int {
-		return cmp.Or(cmp.Compare(b.point.Commit, a.point.Commit), cmp.Compare(a.fingerprint, b.fingerprint),
+		return cmp.Or(cmp.Compare(b.point.Commit, a.point.Commit), b.measuredAt.Compare(a.measuredAt), cmp.Compare(a.fingerprint, b.fingerprint),
 			cmp.Compare(b.runTag, a.runTag), cmp.Compare(a.point.ResultID, b.point.ResultID))
 	})
 	return out
@@ -271,8 +284,7 @@ type axis struct {
 func (a *axis) keyOf(entry tableEntry, commits []TrendCommit, used []string) (key, label string, ok bool) {
 	switch {
 	case a.property == PropertyBenchmark:
-		label = benchmarkLabel(entry, used)
-		return label, label, true
+		return benchmarkKey(entry, used), benchmarkLabel(entry, used), true
 	case a.property == PropertyMachine:
 		return entry.machine, entry.machine, true
 	case a.property == PropertyCommit:
@@ -294,7 +306,7 @@ func (a *axis) ordered() []string {
 		if overTime(a.property) {
 			return cmp.Or(cmp.Compare(*a.headers[x].Commit, *a.headers[y].Commit), compareNatural(x, y))
 		}
-		return cmp.Or(cmp.Compare(a.ranks[x], a.ranks[y]), compareNatural(x, y))
+		return cmp.Or(cmp.Compare(a.ranks[x], a.ranks[y]), compareNatural(a.headers[x].Label, a.headers[y].Label), compareNatural(x, y))
 	})
 	return keys
 }
@@ -310,7 +322,8 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 	}
 	type partKey struct {
 		asked     int
-		benchmark string
+		benchmark string // tells benchmarks apart whose labels look the same
+		label     string
 		rank      int // of the machine
 		machine   string
 	}
@@ -322,7 +335,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 	for _, entry := range entries {
 		var key partKey
 		if !has(PropertyBenchmark) {
-			key.asked, key.benchmark = entry.asked, benchmarkLabel(entry, used)
+			key.asked, key.benchmark, key.label = entry.asked, benchmarkKey(entry, used), benchmarkLabel(entry, used)
 		}
 		if !has(PropertyMachine) {
 			key.rank, key.machine = slices.Index(machines, entry.machine), entry.machine
@@ -369,7 +382,8 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 	}
 
 	keys := slices.SortedFunc(maps.Keys(parts), func(a, b partKey) int {
-		return cmp.Or(cmp.Compare(a.asked, b.asked), compareNatural(a.benchmark, b.benchmark), cmp.Compare(a.rank, b.rank), compareNatural(a.machine, b.machine))
+		return cmp.Or(cmp.Compare(a.asked, b.asked), compareNatural(a.label, b.label), compareNatural(a.benchmark, b.benchmark),
+			cmp.Compare(a.rank, b.rank), compareNatural(a.machine, b.machine))
 	})
 	out := make([]TablePart, 0, len(keys))
 	for _, key := range keys {
@@ -382,7 +396,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 			return nil, fmt.Errorf("%w: %d rows and %d columns, and the limit is %d and %d; use a longer name or fewer commits",
 				ErrTableTooLarge, len(rows), len(columns), maxTableRows, maxTableColumns)
 		}
-		one := TablePart{Benchmark: key.benchmark, Machine: key.machine, Columns: make([]TableHeader, len(columns)), Rows: make([]TableRow, 0, len(rows))}
+		one := TablePart{Benchmark: key.label, Machine: key.machine, Columns: make([]TableHeader, len(columns)), Rows: make([]TableRow, 0, len(rows))}
 		for i, column := range columns {
 			one.Columns[i] = found.columns.headers[column]
 		}
@@ -392,7 +406,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 				if entry, ok := found.cells[[2]string{row, column}]; ok {
 					cells = append(cells, TableCell{
 						Column: i, Value: entry.point.Value, Unit: entry.unit, LessIsBetter: entry.less, ResultID: entry.point.ResultID,
-						Commit: entry.point.Commit, Status: "none", fingerprint: entry.fingerprint,
+						Commit: entry.point.Commit, Status: "none", setup: setupOf(entry, q.Columns),
 					})
 				}
 			}
@@ -406,24 +420,39 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 	return out, nil
 }
 
-// compareCells fills in what each cell of a row says about the others. Over
-// time, only cells of one history series compare: the same benchmark, machine,
-// and context. Machines and tags are what such a row compares, so there the
-// unit has to be the same and nothing else.
+// setupOf says what has to be the same for two cells of a row to compare. Over
+// time it is the history series: the same benchmark, machine, and context.
+// Between the values of a tag it is the context. Machines are compared as they
+// are, each with its own system and compiler, so nothing has to be the same.
+func setupOf(entry tableEntry, columns string) string {
+	switch {
+	case overTime(columns):
+		return entry.fingerprint
+	case columns == PropertyMachine:
+		return ""
+	default:
+		return entry.context
+	}
+}
+
+// compareCells fills in what each cell of a row says about the others.
 func compareCells(cells []TableCell, ordered bool) {
+	newest := slices.MaxFunc(cells, func(a, b TableCell) int {
+		return cmp.Or(cmp.Compare(a.Commit, b.Commit), cmp.Compare(a.Column, b.Column))
+	})
 	var comparable []*TableCell
 	for i := range cells {
-		cell, newest := &cells[i], &cells[len(cells)-1]
+		cell := &cells[i]
 		if ordered && i > 0 {
 			before := cells[i-1]
 			cell.Previous = new(before.Column)
 			cell.Status = "setup_changed"
-			if before.fingerprint == cell.fingerprint {
+			if before.setup == cell.setup {
 				change := changePercent(before.Value, cell.Value)
 				cell.ChangePercent, cell.Status = &change, changeStatus(change, cell.LessIsBetter)
 			}
 		}
-		if cell.Unit == newest.Unit && (!ordered || cell.fingerprint == newest.fingerprint) {
+		if cell.Unit == newest.Unit && cell.setup == newest.setup {
 			comparable = append(comparable, cell)
 		}
 	}
@@ -458,6 +487,15 @@ func changeStatus(percent float64, lessIsBetter bool) string {
 	default:
 		return statusRegressed
 	}
+}
+
+// benchmarkKey tells benchmarks apart by their name and tags, without those in used.
+func benchmarkKey(entry tableEntry, used []string) string {
+	tags := maps.Clone(entry.tags)
+	for _, tag := range used {
+		delete(tags, tag)
+	}
+	return tagText(entry.benchmark) + "\x00" + tagText(tags)
 }
 
 // benchmarkLabel names a benchmark with its tags, without those in used.

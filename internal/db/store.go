@@ -1172,7 +1172,7 @@ func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) 
 		out.OlderCommits = r.OlderCommits
 		out.Rows[i] = storage.HistoryRow{
 			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
-			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp, RunTag: r.RunTag,
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp, Timestamp: r.Timestamp, RunTag: r.RunTag,
 		}
 	}
 	return out, nil

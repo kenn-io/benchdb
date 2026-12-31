@@ -1381,7 +1381,7 @@ export const TableCellStatus = {
 } as const;
 
 export interface TableCell {
-  /** No comparable cell in the row is better. */
+  /** No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same context, and between machines all of them. */
   best: boolean;
   /**
      * Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.

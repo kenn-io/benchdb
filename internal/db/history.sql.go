@@ -455,7 +455,8 @@ SELECT
   r.sha AS commit_sha,
   r.message AS commit_message,
   r.commit_timestamp,
-  COALESCE(br.run_tags->>$1::text, '')::text AS run_tag,
+  br."timestamp",
+  (CASE WHEN $1::text = '' THEN '' ELSE COALESCE(br.run_tags->>$1::text, '') END)::text AS run_tag,
   EXISTS (SELECT 1 FROM ranked o WHERE o.newest > $2::bigint) AS older_commits
 FROM ranked r
 JOIN benchmark_result_local br ON br.id = r.id
@@ -481,6 +482,7 @@ type SelectTrendRowsRow struct {
 	CommitSha          string
 	CommitMessage      string
 	CommitTimestamp    *time.Time
+	Timestamp          time.Time
 	RunTag             string
 	OlderCommits       bool
 }
@@ -514,6 +516,7 @@ func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams
 			&i.CommitSha,
 			&i.CommitMessage,
 			&i.CommitTimestamp,
+			&i.Timestamp,
 			&i.RunTag,
 			&i.OlderCommits,
 		); err != nil {

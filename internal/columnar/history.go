@@ -145,12 +145,12 @@ WHERE br.commit_id IN (SELECT unnest($2::VARCHAR[])) AND `+facts+` ORDER BY br.h
 		if err != nil {
 			return err
 		}
-		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,string_split(c.message,chr(10))[1],c."timestamp",`+runTag+`
+		out.Rows, err = collectRows(ctx, q, `SELECT br.id,br.history_fingerprint,br.unit,br.data,c.sha,string_split(c.message,chr(10))[1],c."timestamp",br."timestamp",`+runTag+`
 FROM benchmark_result br JOIN `+postgresRows("commit", commits)+` c ON c.id=br.commit_id
 WHERE `+facts+` ORDER BY br.history_fingerprint,c."timestamp",br.id`, []any{series},
 			func(row rowScanner) (out storage.HistoryRow, err error) {
 				err = row.Scan(&out.ID, &out.HistoryFingerprint, &out.Unit, denseFloats{&out.Data},
-					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp, &out.RunTag)
+					&out.CommitSha, &out.CommitMessage, &out.CommitTimestamp, &out.Timestamp, &out.RunTag)
 				return
 			})
 		return err

@@ -187,7 +187,8 @@ SELECT
   r.sha AS commit_sha,
   r.message AS commit_message,
   r.commit_timestamp,
-  COALESCE(br.run_tags->>sqlc.arg('run_tag')::text, '')::text AS run_tag,
+  br."timestamp",
+  (CASE WHEN sqlc.arg('run_tag')::text = '' THEN '' ELSE COALESCE(br.run_tags->>sqlc.arg('run_tag')::text, '') END)::text AS run_tag,
   EXISTS (SELECT 1 FROM ranked o WHERE o.newest > sqlc.arg('commits')::bigint) AS older_commits
 FROM ranked r
 JOIN benchmark_result_local br ON br.id = r.id
