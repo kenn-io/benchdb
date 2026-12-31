@@ -1143,10 +1143,10 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 	return historyAsOfRowsFromRows(rows), nil
 }
 
-// SelectTrendSeries lists the series of one repository on one machine.
+// SelectTrendSeries lists the series of one repository.
 func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
 	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
-		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+		Repository: p.Repository, Machines: p.Machines, Since: p.Since, Until: p.Until,
 	})
 	if err != nil {
 		return nil, err
@@ -1162,7 +1162,7 @@ func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesPara
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
 	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
 		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
-		Commits: int64(p.Commits), Series: int64(p.Series),
+		Commits: int64(p.Commits), Series: int64(p.Series), RunTag: p.RunTag,
 	})
 	if err != nil {
 		return storage.TrendRows{}, err
@@ -1172,7 +1172,7 @@ func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) 
 		out.OlderCommits = r.OlderCommits
 		out.Rows[i] = storage.HistoryRow{
 			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
-			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp, RunTag: r.RunTag,
 		}
 	}
 	return out, nil

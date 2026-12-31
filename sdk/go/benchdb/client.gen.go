@@ -1770,6 +1770,50 @@ func (o *ListSeriesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetTableRequestOptions is the options needed to make a request to GetTable.
+type GetTableRequestOptions struct {
+	Query *GetTableQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetTableRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetTableRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetTableRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetTableRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetTableRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListTokensRequestOptions is the options needed to make a request to ListTokens.
 type ListTokensRequestOptions struct {
 	Header *ListTokensHeaders
@@ -2028,6 +2072,7 @@ type ClientInterface interface {
 	ListRecentRunsWithResponse(ctx context.Context, options *ListRecentRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRecentRunsResp, error)
 	ListSeriesWithResponse(ctx context.Context, options *ListSeriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListSeriesResp, error)
 	StorageStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StorageStatusResp, error)
+	GetTableWithResponse(ctx context.Context, options *GetTableRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTableResp, error)
 	ListTokensWithResponse(ctx context.Context, options *ListTokensRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListTokensResp, error)
 	CreateTokenWithResponse(ctx context.Context, options *CreateTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateTokenResp, error)
 	DeleteTokenWithResponse(ctx context.Context, options *DeleteTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteTokenResp, error)
@@ -4571,6 +4616,67 @@ func (c *Client) StorageStatusWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
+// GetTable Lay out the newest results of a group of benchmarks by two of their properties, such as machine and version
+func (c *Client) GetTableWithResponse(ctx context.Context, options *GetTableRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTableResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/table",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/table")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetTableResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetTableResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTableResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetTableErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTableErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListTokens List the caller's API tokens
 func (c *Client) ListTokensWithResponse(ctx context.Context, options *ListTokensRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListTokensResp, error) {
 	var err error
@@ -5073,6 +5179,27 @@ func (s StorageStatusBackend) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid StorageStatusBackend value, got: %v", s))
+	}
+}
+
+// TableCellStatus What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+type TableCellStatus string
+
+const (
+	None                     TableCellStatus = "none"
+	SetupChanged             TableCellStatus = "setup_changed"
+	TableCellStatusImproved  TableCellStatus = "improved"
+	TableCellStatusRegressed TableCellStatus = "regressed"
+	Unchanged                TableCellStatus = "unchanged"
+)
+
+// Validate checks if the TableCellStatus value is valid
+func (t TableCellStatus) Validate() error {
+	switch t {
+	case None, SetupChanged, TableCellStatusImproved, TableCellStatusRegressed, Unchanged:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid TableCellStatus value, got: %v", t))
 	}
 }
 
@@ -5739,6 +5866,66 @@ func (l ListSeriesQuery) Validate() error {
 	return errors
 }
 
+type GetTableQuery struct {
+	// Repository Repository URL.
+	Repository string `json:"repository" validate:"required,min=1"`
+
+	// Name Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+	Name []string `json:"name" validate:"required"`
+
+	// Rows The property that the rows have: benchmark, machine, commit, tags.NAME for a tag of the benchmark, or run_tags.NAME for a tag of the run, such as run_tags.version.
+	Rows string `json:"rows" validate:"required"`
+
+	// Columns The property that the columns have. The same choices as for rows.
+	Columns string `json:"columns" validate:"required"`
+
+	// Hardware Hardware name, in the order in which the table shows them. Repeat it for several. Without any, every machine with results counts.
+	Hardware []string `json:"hardware,omitempty"`
+
+	// Since Only commits at or after this instant, RFC3339.
+	Since *string `json:"since,omitempty"`
+
+	// Until Only commits at or before this instant, RFC3339.
+	Until *string `json:"until,omitempty"`
+
+	// Commits Look at this many of the newest commits. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100. With a run tag, only commits with this tag count.
+	Commits *int64 `json:"commits,omitempty" validate:"omitempty,gte=0,lte=1000"`
+}
+
+func (g GetTableQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(g.Repository, "required,min=1"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(g.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if g.Name != nil && len(g.Name) < 1 {
+		errors = errors.Add("Name", fmt.Sprintf("must have at least 1 items, got %d", len(g.Name)))
+	}
+	if len(g.Name) > 50 {
+		errors = errors.Add("Name", fmt.Sprintf("must have at most 50 items, got %d", len(g.Name)))
+	}
+	if err := typesValidator.Var(g.Rows, "required"); err != nil {
+		errors = errors.Append("Rows", err)
+	}
+	if err := typesValidator.Var(g.Columns, "required"); err != nil {
+		errors = errors.Append("Columns", err)
+	}
+	if len(g.Hardware) > 20 {
+		errors = errors.Add("Hardware", fmt.Sprintf("must have at most 20 items, got %d", len(g.Hardware)))
+	}
+	if g.Commits != nil {
+		if err := typesValidator.Var(g.Commits, "omitempty,gte=0,lte=1000"); err != nil {
+			errors = errors.Append("Commits", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type GetTrendsQuery struct {
 	// Repository Repository URL.
 	Repository string `json:"repository" validate:"required,min=1"`
@@ -5946,6 +6133,10 @@ type StorageStatusResponse = StorageStatus
 type StorageStatusErrorResponse = ErrorModel
 
 type StorageStatusErrorResponseApplicationProblemPlusJSON = ErrorModel
+
+type GetTableResponse = Table
+
+type GetTableErrorResponse = ErrorModel
 
 type ListTokensResponse = ListTokensOutputBody
 
@@ -6325,6 +6516,14 @@ type StorageStatusResp struct {
 	JSON200                       *StorageStatusResponse
 	ApplicationProblemPlusJSON500 *StorageStatusErrorResponse
 	ApplicationProblemPlusJSON503 *StorageStatusErrorResponseApplicationProblemPlusJSON
+}
+
+type GetTableResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *GetTableResponse
+	ApplicationProblemPlusJSONDefault *GetTableErrorResponse
 }
 
 type ListTokensResp struct {
@@ -7329,7 +7528,8 @@ func (d DashboardListBody) Validate() error {
 
 type DashboardSection struct {
 	// Benchmarks Benchmark names. * stands for any text, as in suite-q*. Each benchmark gets a chart.
-	Benchmarks []string `json:"benchmarks" validate:"required"`
+	Benchmarks []string        `json:"benchmarks" validate:"required"`
+	Table      *DashboardTable `json:"table,omitempty"`
 
 	// Title Heading of the group.
 	Title string `json:"title" validate:"required"`
@@ -7339,6 +7539,38 @@ type DashboardSection struct {
 }
 
 func (d DashboardSection) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Benchmarks, "required"); err != nil {
+		errors = errors.Append("Benchmarks", err)
+	}
+	if d.Table != nil {
+		if v, ok := any(d.Table).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Table", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.Title, "required"); err != nil {
+		errors = errors.Append("Title", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DashboardTable struct {
+	// Columns The property that the columns have. Commits and run tags go from old to new, and each cell shows its change from the column before.
+	Columns string `json:"columns" validate:"required"`
+
+	// Commits How many of the newest commits count. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100.
+	Commits *int64 `json:"commits,omitempty"`
+
+	// Rows The property that the rows have: benchmark, machine, commit, tags.NAME, or run_tags.NAME.
+	Rows string `json:"rows" validate:"required"`
+}
+
+func (d DashboardTable) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
@@ -8645,6 +8877,194 @@ func (s SubmitRequest) Validate() error {
 	}
 	if err := typesValidator.Var(s.Timestamp, "required"); err != nil {
 		errors = errors.Append("Timestamp", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type Table struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Columns The property that the columns have, as in the request.
+	Columns string `json:"columns" validate:"required"`
+
+	// Commits The commits that the table looked at, oldest first.
+	Commits []TrendCommit `json:"commits" validate:"required"`
+
+	// OlderCommits Older commits in the requested range were left out.
+	OlderCommits bool `json:"older_commits"`
+
+	// Parts One table for each benchmark, unless rows or columns are benchmarks, and for each machine, unless they are machines.
+	Parts      []TablePart `json:"parts" validate:"required"`
+	Repository string      `json:"repository" validate:"required"`
+
+	// Rows The property that the rows have, as in the request.
+	Rows string `json:"rows" validate:"required"`
+}
+
+func (t Table) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Columns, "required"); err != nil {
+		errors = errors.Append("Columns", err)
+	}
+	if err := typesValidator.Var(t.Commits, "required"); err != nil {
+		errors = errors.Append("Commits", err)
+	}
+	for i, item := range t.Commits {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Commits[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Parts, "required"); err != nil {
+		errors = errors.Append("Parts", err)
+	}
+	for i, item := range t.Parts {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Parts[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Repository, "required"); err != nil {
+		errors = errors.Append("Repository", err)
+	}
+	if err := typesValidator.Var(t.Rows, "required"); err != nil {
+		errors = errors.Append("Rows", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TableCell struct {
+	// Best No comparable cell in the row is better.
+	Best bool `json:"best"`
+
+	// ChangePercent Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.
+	ChangePercent *float64 `json:"change_percent"`
+
+	// Column Index into columns.
+	Column int64 `json:"column"`
+
+	// Commit Index into commits.
+	Commit int64 `json:"commit"`
+
+	// FromBestPercent Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one.
+	FromBestPercent *float64 `json:"from_best_percent"`
+	LessIsBetter    bool     `json:"less_is_better"`
+
+	// Previous Column of the result before this one in the row, if the columns are commits or a run tag. Null for the first one.
+	Previous *int64 `json:"previous"`
+	ResultID string `json:"result_id" validate:"required"`
+
+	// Status What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+	Status TableCellStatus `json:"status" validate:"required"`
+	Unit   string          `json:"unit" validate:"required"`
+
+	// Value Single value summary. Of several results for the commit, the middle one.
+	Value float64 `json:"value"`
+}
+
+func (t TableCell) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.ResultID, "required"); err != nil {
+		errors = errors.Append("ResultID", err)
+	}
+	if v, ok := any(t.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if err := typesValidator.Var(t.Unit, "required"); err != nil {
+		errors = errors.Append("Unit", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TableHeader struct {
+	// Commit For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else.
+	Commit *int64 `json:"commit"`
+	Label  string `json:"label" validate:"required"`
+}
+
+func (t TableHeader) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TablePart struct {
+	// Benchmark The benchmark of all cells, with its tags. Empty if rows or columns are benchmarks.
+	Benchmark *string `json:"benchmark,omitempty"`
+
+	// Columns Commits and run tags from old to new, benchmarks and machines in the order of the request, everything else by name.
+	Columns []TableHeader `json:"columns" validate:"required"`
+
+	// Machine The machine of all cells. Empty if rows or columns are machines.
+	Machine *string `json:"machine,omitempty"`
+
+	// Rows Ordered like the columns.
+	Rows []TableRow `json:"rows" validate:"required"`
+}
+
+func (t TablePart) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Columns, "required"); err != nil {
+		errors = errors.Append("Columns", err)
+	}
+	for i, item := range t.Columns {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Columns[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Rows, "required"); err != nil {
+		errors = errors.Append("Rows", err)
+	}
+	for i, item := range t.Rows {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Rows[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TableRow struct {
+	// Cells The columns that have a result, from left to right.
+	Cells []TableCell `json:"cells" validate:"required"`
+
+	// Commit For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else.
+	Commit *int64 `json:"commit"`
+	Label  string `json:"label" validate:"required"`
+}
+
+func (t TableRow) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Cells, "required"); err != nil {
+		errors = errors.Append("Cells", err)
+	}
+	for i, item := range t.Cells {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Cells[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(t.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
 	}
 	if len(errors) == 0 {
 		return nil

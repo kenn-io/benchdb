@@ -1,0 +1,72 @@
+import type { TableCell, TableRow } from "../api/benchdb";
+import { changeStatus } from "./transform";
+
+/** Which column orders the rows, and whether its best value comes first. */
+export interface TableSort {
+  /** Null orders by the name of the row. */
+  column: number | null;
+  reversed: boolean;
+}
+
+export const DEFAULT_SORT: TableSort = { column: null, reversed: false };
+
+/** nextSort is what another click on a column's heading asks for: its best value
+ * first, then its worst, then the order that the server gives. */
+export function nextSort(sort: TableSort, column: number | null): TableSort {
+  if (sort.column !== column) return { column, reversed: column === null };
+  if (!sort.reversed) return { column, reversed: true };
+  return DEFAULT_SORT;
+}
+
+export function cellAt(row: TableRow, column: number): TableCell | undefined {
+  return row.cells.find((cell) => cell.column === column);
+}
+
+/** sortRows orders rows by one column. Rows without a result there come last, either way. */
+export function sortRows(rows: readonly TableRow[], { column, reversed }: TableSort): TableRow[] {
+  if (column === null) return reversed ? [...rows].reverse() : [...rows];
+  const rank = (row: TableRow) => {
+    const cell = cellAt(row, column);
+    return cell === undefined ? null : cell.less_is_better ? cell.value : -cell.value;
+  };
+  return [...rows].sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return reversed ? y - x : x - y;
+  });
+}
+
+/** isOrdered reports whether a property goes from old to new. */
+export function isOrdered(property: string): boolean {
+  return property === "commit" || property.startsWith("run_tags.");
+}
+
+/** propertyLabel is what people call a property: the last part of a tag, or its own name. */
+export function propertyLabel(property: string): string {
+  const name = property.replace(/^(run_)?tags\./, "");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** shortNames leaves out the start that all names share, up to a separator: of
+ * suite-warm-total and suite-cold-total, warm-total and cold-total stay. */
+export function shortNames(names: readonly string[]): Map<string, string> {
+  const all = [...new Set(names)];
+  let shared = all[0] ?? "";
+  for (const name of all) while (!name.startsWith(shared)) shared = shared.slice(0, -1);
+  const start = all.length < 2 ? "" : (/^.*[-/_.: ]/s.exec(shared)?.[0] ?? "");
+  return new Map(all.map((name) => [name, name.slice(start.length) || name]));
+}
+
+/** timesBest is how many times the best value of its row a cell takes, or null for the best one. */
+export function timesBest(cell: TableCell): number | null {
+  if (cell.best || cell.from_best_percent === null || cell.from_best_percent <= -100) return null;
+  const ratio = 1 + cell.from_best_percent / 100;
+  return cell.less_is_better ? ratio : 1 / ratio;
+}
+
+/** behindBest is by how many percent a cell is worse than the best one of its
+ * row, or null if the difference is too small to have a verdict. */
+export function behindBest(cell: TableCell): number | null {
+  if (cell.from_best_percent === null || changeStatus(cell.from_best_percent, cell.less_is_better) !== "regressed") return null;
+  return Math.abs(cell.from_best_percent);
+}

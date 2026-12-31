@@ -2,7 +2,7 @@
 type: Reference
 title: CLI reference
 description: Find BenchDB CLI commands, flags, defaults, and environment variables.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:00:00Z"}
 ---
 # CLI reference
 
@@ -76,8 +76,8 @@ macOS it is `~/Library/Application Support/benchdb/credentials.json`. It maps ea
 server URL to a token, so the server URL must match the one used at login.
 The CLI writes the file with mode `0600`.
 
-`results get`, `compare`, `series list`, `trends`, `dashboards list`, and
-`dashboards get` send a token only to the saved server, because a gateway in
+`results get`, `compare`, `series list`, `trends`, `table`, `dashboards list`,
+and `dashboards get` send a token only to the saved server, because a gateway in
 front of that server can require one. They have no `--token` flag, so they start
 at `BENCHDB_TOKEN`.
 
@@ -200,6 +200,32 @@ benchdb trends --server URL --repository https://github.com/org/repo \
 Each series lists its `steps`: the lasting changes, with their size and the
 commits that can be the cause. See
 [Lasting changes](regression-analysis.md#lasting-changes).
+
+### `benchdb table`
+
+Print the newest results of a group of benchmarks as a table, in JSON:
+
+```bash
+benchdb table --server URL --repository https://github.com/org/repo \
+  --name suite-total --rows machine --columns run_tags.version
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--repository` | none, required | Repository URL. |
+| `--name` | none, required | Benchmark name. `*` stands for any text. Repeat it for more names. |
+| `--rows` | none, required | What the rows are: `benchmark`, `machine`, `commit`, `tags.NAME`, or `run_tags.NAME`. |
+| `--columns` | none, required | What the columns are, with the same choices. |
+| `--hardware` | every machine with results | Hardware name. Repeat it for more machines. |
+| `--since` | none | Only commits at or after this RFC3339 instant. |
+| `--until` | none | Only commits at or before this RFC3339 instant. |
+| `--commits` | depends on rows and columns | Look at this many of the newest commits, at most 1000. |
+
+A row lists only the cells that have a result. `column` says where a cell
+belongs, `change_percent` and `status` compare it with the result before it, and
+`from_best_percent` with the best one in its row. It is the table that a
+[dashboard](dashboards.md#compare-in-a-table) shows.
 
 ### `benchdb dashboards`
 

@@ -603,9 +603,20 @@ export interface CreateTokenOutputBody {
  */
 export type DashboardMachineLabels = {[key: string]: string};
 
+export interface DashboardTable {
+  /** The property that the columns have. Commits and run tags go from old to new, and each cell shows its change from the column before. */
+  columns: string;
+  /** How many of the newest commits count. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100. */
+  commits?: number;
+  /** The property that the rows have: benchmark, machine, commit, tags.NAME, or run_tags.NAME. */
+  rows: string;
+}
+
 export interface DashboardSection {
   /** Benchmark names. * stands for any text, as in suite-q*. Each benchmark gets a chart. */
   benchmarks: string[];
+  /** Shows the newest results in a table instead of charts. */
+  table?: DashboardTable;
   /** Heading of the group. */
   title: string;
   /** The benchmark that sums up the group. It gets a large chart above the others. */
@@ -1339,6 +1350,105 @@ export interface SubmitRequest {
   validation?: SubmitRequestValidation;
 }
 
+export interface TrendCommit {
+  sha: string;
+  timestamp: string;
+  /** First line of the commit message. */
+  title: string;
+}
+
+export interface TableHeader {
+  /**
+     * For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else.
+     * @nullable
+     */
+  commit: number | null;
+  label: string;
+}
+
+/**
+ * What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+ */
+export type TableCellStatus = typeof TableCellStatus[keyof typeof TableCellStatus];
+
+
+export const TableCellStatus = {
+  regressed: 'regressed',
+  improved: 'improved',
+  unchanged: 'unchanged',
+  setup_changed: 'setup_changed',
+  none: 'none',
+} as const;
+
+export interface TableCell {
+  /** No comparable cell in the row is better. */
+  best: boolean;
+  /**
+     * Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.
+     * @nullable
+     */
+  change_percent: number | null;
+  /** Index into columns. */
+  column: number;
+  /** Index into commits. */
+  commit: number;
+  /**
+     * Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one.
+     * @nullable
+     */
+  from_best_percent: number | null;
+  less_is_better: boolean;
+  /**
+     * Column of the result before this one in the row, if the columns are commits or a run tag. Null for the first one.
+     * @nullable
+     */
+  previous: number | null;
+  result_id: string;
+  /** What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column. */
+  status: TableCellStatus;
+  unit: string;
+  /** Single value summary. Of several results for the commit, the middle one. */
+  value: number;
+}
+
+export interface TableRow {
+  /** The columns that have a result, from left to right. */
+  cells: TableCell[];
+  /**
+     * For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else.
+     * @nullable
+     */
+  commit: number | null;
+  label: string;
+}
+
+export interface TablePart {
+  /** The benchmark of all cells, with its tags. Empty if rows or columns are benchmarks. */
+  benchmark?: string;
+  /** Commits and run tags from old to new, benchmarks and machines in the order of the request, everything else by name. */
+  columns: TableHeader[];
+  /** The machine of all cells. Empty if rows or columns are machines. */
+  machine?: string;
+  /** Ordered like the columns. */
+  rows: TableRow[];
+}
+
+export interface Table {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** The property that the columns have, as in the request. */
+  columns: string;
+  /** The commits that the table looked at, oldest first. */
+  commits: TrendCommit[];
+  /** Older commits in the requested range were left out. */
+  older_commits: boolean;
+  /** One table for each benchmark, unless rows or columns are benchmarks, and for each machine, unless they are machines. */
+  parts: TablePart[];
+  repository: string;
+  /** The property that the rows have, as in the request. */
+  rows: string;
+}
+
 export type TrackPointContext = { [key: string]: unknown };
 
 export interface TrackPoint {
@@ -1361,13 +1471,6 @@ export interface TrackHistoryOutputBody {
   points: TrackPoint[] | null;
   /** @nullable */
   units: string[] | null;
-}
-
-export interface TrendCommit {
-  sha: string;
-  timestamp: string;
-  /** First line of the commit message. */
-  title: string;
 }
 
 export interface TrendPoint {
@@ -1663,6 +1766,41 @@ export const ListSeriesStatus = {
   stable: 'stable',
   insufficient: 'insufficient',
 } as const;
+
+export type GetTableParams = {
+  /**
+   * Repository URL.
+   * @minLength 1
+   */
+  repository: string;
+  /**
+   * Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+   * @minItems 1
+   * @maxItems 50
+   * @nullable
+   */
+  name: string[] | null;
+  /** The property that the rows have: benchmark, machine, commit, tags.NAME for a tag of the benchmark, or run_tags.NAME for a tag of the run, such as run_tags.version. */
+  rows: string;
+  /** The property that the columns have. The same choices as for rows. */
+  columns: string;
+  /**
+   * Hardware name, in the order in which the table shows them. Repeat it for several. Without any, every machine with results counts.
+   * @maxItems 20
+   * @nullable
+   */
+  hardware?: string[] | null;
+  /** Only commits at or after this instant, RFC3339. */
+  since?: string;
+  /** Only commits at or before this instant, RFC3339. */
+  until?: string;
+  /**
+   * Look at this many of the newest commits. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100. With a run tag, only commits with this tag count.
+   * @minimum 0
+   * @maximum 1000
+   */
+  commits?: number;
+};
 
 export type GetTrendsParams = {
   /**
@@ -2722,6 +2860,31 @@ const getStorageStatusUrl = () => {
 }
 
 /**
+ * @summary Lay out the newest results of a group of benchmarks by two of their properties, such as machine and version
+ */
+const getTable = (
+    params: GetTableParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<Table>> => {
+    return axiosInstance.get(
+      `/api/table`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getGetTableUrl = (params: GetTableParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/table`,
+    baseURL: '',
+    params,
+
+  });
+}
+
+/**
  * @summary List the caller's API tokens
  */
 const listTokens = (
@@ -2839,7 +3002,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,getTable,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getGetTableUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -2882,6 +3045,7 @@ export type SubmitResultResult = AxiosResponse<SubmitOutputBody>
 export type ListRecentRunsResult = AxiosResponse<RecentRunsPage>
 export type ListSeriesResult = AxiosResponse<SeriesPage>
 export type StorageStatusResult = AxiosResponse<StorageStatus>
+export type GetTableResult = AxiosResponse<Table>
 export type ListTokensResult = AxiosResponse<ListTokensOutputBody>
 export type CreateTokenResult = AxiosResponse<CreateTokenOutputBody>
 export type DeleteTokenResult = AxiosResponse<void>

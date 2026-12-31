@@ -55,18 +55,19 @@ func drainVerdicts(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 // name, hardware name, and repository all feed the history_fingerprint.
 type seedOpts struct {
 	tolerance map[string]any
-	sha       string         // github commit sha (distinct sha => distinct default-branch commit)
-	ts        time.Time      // result timestamp == commit timestamp (LocalProvider)
-	unit      string         // measurement unit; defaults to "s"
-	data      []float64      // per-iteration measurements; SVS = best-of-mode over these
-	runID     string         // defaults to "run-1"
-	runReason string         // optional; omitted when empty
-	batchID   string         // optional; omitted when empty
-	name      string         // case name (the "name" tag); defaults to "bench"
-	tags      map[string]any // extra case tags merged with name; defaults to {"source":"test"}
-	context   map[string]any // context tags; defaults to validBody's fixed context
-	machine   string         // hardware name; defaults to "m1"
-	repo      string         // repository url; defaults to the org/repo remote
+	sha       string            // github commit sha (distinct sha => distinct default-branch commit)
+	ts        time.Time         // result timestamp == commit timestamp (LocalProvider)
+	unit      string            // measurement unit; defaults to "s"
+	data      []float64         // per-iteration measurements; SVS = best-of-mode over these
+	runID     string            // defaults to "run-1"
+	runReason string            // optional; omitted when empty
+	runTags   map[string]string // optional; omitted when nil
+	batchID   string            // optional; omitted when empty
+	name      string            // case name (the "name" tag); defaults to "bench"
+	tags      map[string]any    // extra case tags merged with name; defaults to {"source":"test"}
+	context   map[string]any    // context tags; defaults to validBody's fixed context
+	machine   string            // hardware name; defaults to "m1"
+	repo      string            // repository url; defaults to the org/repo remote
 
 	changeAnnotations map[string]any // optional statistical annotations
 }
@@ -111,6 +112,9 @@ func seedResult(t *testing.T, tapi humatest.TestAPI, o seedOpts) string {
 	body["run_id"] = runID
 	if o.runReason != "" {
 		body["run_reason"] = o.runReason
+	}
+	if o.runTags != nil {
+		body["run_tags"] = o.runTags
 	}
 	if o.changeAnnotations != nil {
 		body["change_annotations"] = o.changeAnnotations

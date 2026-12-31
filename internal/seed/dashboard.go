@@ -49,6 +49,11 @@ var queryCommits = []struct {
 	{"Limit the threads of small queries", nil},
 }
 
+// queryReleases are the commits that were released, with the run tag that says so.
+var queryReleases = map[int]map[string]any{
+	2: {"version": "1.8"}, 9: {"version": "1.9"}, 16: {"version": "1.10"}, 25: {"version": "2.0"},
+}
+
 // queryUnmeasured is a commit without results, right before one that changes
 // some queries, so either of the two can be the cause.
 const queryUnmeasured = 8
@@ -56,8 +61,8 @@ const queryUnmeasured = 8
 // querySeconds is each query's time on the first commit and the first machine.
 var querySeconds = []float64{4.2, 1.1, 2.6, 0.38, 3.3, 0.92, 5.7, 1.9}
 
-// Dashboard adds a query suite in a project of its own, and the dashboard that
-// shows it. Its results are older than those of Run, which stay the newest.
+// Dashboard adds a query suite in a project of its own, and the dashboards that
+// show it. Its results are older than those of Run, which stay the newest.
 func Dashboard(ctx context.Context, store interface {
 	storage.Store
 	service.DashboardStore
@@ -83,7 +88,7 @@ func Dashboard(ctx context.Context, store interface {
 			Info:        map[string]any{"scale": "small"},
 			MachineInfo: machineInfo(machine),
 			GitHub:      service.GitHubInfo{Commit: sha(i), Repository: queriesRepo},
-			RunID:       run, RunName: new("nightly"), BatchID: run, Timestamp: day(at(i)),
+			RunID:       run, RunName: new("nightly"), RunTags: queryReleases[i], BatchID: run, Timestamp: day(at(i)),
 			Stats: &service.StatsInput{Data: []*float64{&seconds}, Unit: "s"},
 		})
 		if err != nil {
@@ -123,14 +128,31 @@ func Dashboard(ctx context.Context, store interface {
 			}
 		}
 	}
-	_, err := service.NewDashboards(store).Put(ctx, service.Dashboard{
-		Name: "queries", Title: "Query suite", Repository: queriesRepo,
-		Description: "Each query of the demo suite, and the time that all of them take together.",
-		Machines:    []string{demoMachines[0].name, demoMachines[1].name},
-		Sections:    []service.DashboardSection{{Title: "Queries", Benchmarks: []string{"queries-q*"}, Total: "queries-total"}},
-	})
-	if err != nil {
-		return fmt.Errorf("seed dashboard: %w", err)
+	machines := []string{demoMachines[0].name, demoMachines[1].name}
+	for _, dashboard := range []service.Dashboard{
+		{
+			Name: "queries", Title: "Query suite", Repository: queriesRepo, Machines: machines,
+			Description: "Each query of the demo suite, and the time that all of them take together.",
+			Sections:    []service.DashboardSection{{Title: "Queries", Benchmarks: []string{"queries-q*"}, Total: "queries-total"}},
+		},
+		{
+			Name: "releases", Title: "Releases", Repository: queriesRepo, Machines: machines,
+			Description: "What each release of the demo project changed.",
+			Sections: []service.DashboardSection{
+				{
+					Title: "All queries together", Benchmarks: []string{"queries-total"},
+					Table: &service.DashboardTable{Rows: service.PropertyMachine, Columns: "run_tags.version"},
+				},
+				{
+					Title: "Each query", Benchmarks: []string{"queries-q*"},
+					Table: &service.DashboardTable{Rows: service.PropertyBenchmark, Columns: "run_tags.version"},
+				},
+			},
+		},
+	} {
+		if _, err := service.NewDashboards(store).Put(ctx, dashboard); err != nil {
+			return fmt.Errorf("seed dashboard %s: %w", dashboard.Name, err)
+		}
 	}
 	return nil
 }

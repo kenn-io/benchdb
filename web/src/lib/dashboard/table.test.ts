@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+
+import type { TableCell, TableRow } from "../api/benchdb";
+import { behindBest, DEFAULT_SORT, nextSort, shortNames, sortRows, timesBest } from "./table";
+
+function cell(column: number, value: number, more: Partial<TableCell> = {}): TableCell {
+  return {
+    column, value, unit: "s", less_is_better: true, result_id: `r${value}`, commit: 0, previous: null,
+    change_percent: null, status: "none", best: false, from_best_percent: null, ...more,
+  };
+}
+const row = (label: string, ...cells: TableCell[]): TableRow => ({ label, commit: null, cells });
+const labels = (rows: TableRow[]) => rows.map((one) => one.label);
+
+describe("sorting a table", () => {
+  const rows = [row("a", cell(0, 2)), row("b", cell(1, 9)), row("c", cell(0, 1)), row("d", cell(0, 3))];
+
+  it("puts the best value first, then the worst, and rows without a result last", () => {
+    const first = nextSort(DEFAULT_SORT, 0);
+    expect(labels(sortRows(rows, first))).toEqual(["c", "a", "d", "b"]);
+    const second = nextSort(first, 0);
+    expect(labels(sortRows(rows, second))).toEqual(["d", "a", "c", "b"]);
+    expect(labels(sortRows(rows, nextSort(second, 0)))).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("takes the highest value for the best where higher is better", () => {
+    const rates = [row("slow", cell(0, 1, { less_is_better: false })), row("fast", cell(0, 5, { less_is_better: false }))];
+    expect(labels(sortRows(rates, { column: 0, reversed: false }))).toEqual(["fast", "slow"]);
+  });
+
+  it("turns the order of the names around and back", () => {
+    const turned = nextSort(DEFAULT_SORT, null);
+    expect(labels(sortRows(rows, turned))).toEqual(["d", "c", "b", "a"]);
+    expect(nextSort(turned, null)).toEqual(DEFAULT_SORT);
+  });
+});
+
+describe("the distance from the best", () => {
+  it("is a multiple of the best, whichever direction is better", () => {
+    expect(timesBest(cell(0, 3, { from_best_percent: 200 }))).toBeCloseTo(3);
+    expect(timesBest(cell(0, 25, { from_best_percent: -75, less_is_better: false }))).toBeCloseTo(4);
+    expect(timesBest(cell(0, 0, { from_best_percent: -100, less_is_better: false }))).toBeNull();
+    expect(timesBest(cell(0, 1, { best: true, from_best_percent: 0 }))).toBeNull();
+  });
+
+  it("has no verdict below 3 percent", () => {
+    expect(behindBest(cell(0, 1, { from_best_percent: 2.9 }))).toBeNull();
+    expect(behindBest(cell(0, 1, { from_best_percent: 6 }))).toBe(6);
+    expect(behindBest(cell(0, 1, { from_best_percent: -6, less_is_better: false }))).toBe(6);
+  });
+});
+
+describe("shortNames", () => {
+  it("leaves out what all names share, up to a separator", () => {
+    expect([...shortNames(["db-warm-total", "db-warm-tail", "db-cold-total"]).values()]).toEqual(["warm-total", "warm-tail", "cold-total"]);
+    expect([...shortNames(["query1", "query2"]).values()]).toEqual(["query1", "query2"]);
+    expect([...shortNames(["only-one"]).values()]).toEqual(["only-one"]);
+    expect([...shortNames(["db-", "db-a"]).values()]).toEqual(["db-", "a"]);
+    expect(shortNames([]).size).toBe(0);
+  });
+});

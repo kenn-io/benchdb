@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboard screenshots
 description: View dashboard screenshots and learn how contributors capture and check them.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:00:00Z"}
 ---
 # Dashboard screenshots
 
@@ -23,6 +23,7 @@ show the navigation drawer closed.
 | Benchmarks | `/series?q=ingest-events-10m` | Find benchmarks by name, filter by machine, time window, and status, and see each one's latest change. |
 | Benchmark trend | `/benchmarks/:benchmark_id?range=all` | Follow one benchmark over time on each machine, with outliers, steps, and its results table. |
 | Dashboard | `/dashboards/queries` | See the history of every benchmark in a suite, what changed, and at which commit. |
+| Dashboard table | `/dashboards/releases` | Compare releases on every machine and for every benchmark, and see what got faster. |
 | Result | `/results/:id` | See one result's measurements and metadata, and where it sits in its benchmark's history. |
 | Results list | `/results?run_id=...` | List submitted results, filter by run or batch, and open a result or its trend. |
 | Run | `/runs/:run_id` | See one run's comparison with its baseline and open its results, batches, and trends. |
@@ -73,6 +74,16 @@ queries on top, the commits that changed it, and one chart for each query.
 ![Dashboard desktop](assets/screenshots/dashboard-dashboard-desktop.png)
 
 ![Dashboard mobile](assets/screenshots/dashboard-dashboard-mobile.png)
+
+## Dashboard table
+
+A dashboard can show tables instead of charts. This one has the four releases of
+the demo project as columns: for the whole suite on each machine, and for each
+query. [Compare in a table](dashboards.md#compare-in-a-table) shows how.
+
+![Dashboard table desktop](assets/screenshots/dashboard-table-desktop.png)
+
+![Dashboard table mobile](assets/screenshots/dashboard-table-mobile.png)
 
 ## Result
 

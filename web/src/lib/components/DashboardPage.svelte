@@ -2,7 +2,7 @@
   import { tick, untrack } from "svelte";
   import { PageHeader, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
 
-  import type { Dashboard } from "../api/benchdb";
+  import type { Dashboard, DashboardTable as DashboardTableDefinition } from "../api/benchdb";
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
@@ -15,6 +15,7 @@
   } from "../router";
   import CommitTitle from "./CommitTitle.svelte";
   import DashboardSection from "./DashboardSection.svelte";
+  import DashboardTable from "./DashboardTable.svelte";
 
   let { route, baseUrl = "" }: { route: DashboardRoute; baseUrl?: string } = $props();
 
@@ -64,6 +65,10 @@
   }
 
   const machines = $derived((view.machines.length > 0 ? view.machines : offered.slice(0, 1)).slice(0, MAX_MACHINES));
+  /** A table with machines on one side compares all of them, whatever the page has selected. */
+  const comparesMachines = (table: DashboardTableDefinition | undefined) => table?.rows === "machine" || table?.columns === "machine";
+  const hasCharts = $derived(dashboard?.sections.some((section) => section.table === undefined) ?? false);
+  const usesMachine = $derived(dashboard?.sections.some((section) => !comparesMachines(section.table)) ?? false);
   const commits = $derived(view.commits ?? dashboard?.commits ?? DEFAULT_COMMITS);
 
   // The commit under the pointer, or the one that a click holds in every chart.
@@ -147,7 +152,7 @@
   {:else if machines.length === 0}
     <section class="panel state-panel empty-panel"><h2>No results in {repositoryLabel(dashboard.repository)}</h2></section>
   {:else}
-    <div class="panel controls">
+    {#if dashboard.sections.length > 1 || usesMachine || hasCharts}<div class="panel controls">
       {#if dashboard.sections.length > 1}
         <nav aria-label="Sections">
           {#each dashboard.sections as section, i (section.title)}
@@ -155,32 +160,40 @@
           {/each}
         </nav>
       {/if}
-      <SelectDropdown value={machines[0]!} options={machineOptions} title="Machine"
-        onchange={(name) => change({ machines: [name, ...machines.slice(1).filter((other) => other !== name)] })} />
-      {#if machineOptions.length > 1}
-        <SelectDropdown value={machines[1] ?? ""} options={secondOptions} title="Second machine"
-          onchange={(name) => change({ machines: [machines[0]!, name].filter((one) => one !== "") })} />
+      {#if usesMachine}
+        <SelectDropdown value={machines[0]!} options={machineOptions} title="Machine"
+          onchange={(name) => change({ machines: [name, ...machines.slice(1).filter((other) => other !== name)] })} />
+        {#if machineOptions.length > 1}
+          <SelectDropdown value={machines[1] ?? ""} options={secondOptions} title="Second machine"
+            onchange={(name) => change({ machines: [machines[0]!, name].filter((one) => one !== "") })} />
+        {/if}
       {/if}
-      <SelectDropdown value={String(commits)} options={commitOptions} title="Range" onchange={(value) => change({ commits: Number(value) })} />
-      <div class="segmented-control" role="group" aria-label="Sort">
-        <button type="button" class:active={view.sort === "name"} aria-pressed={view.sort === "name"} onclick={() => change({ sort: "name" })}>Name</button>
-        <button type="button" class:active={view.sort === "change"} aria-pressed={view.sort === "change"} onclick={() => change({ sort: "change" })}>Largest change</button>
-      </div>
-      <div class="segmented-control" role="group" aria-label="Y axis">
-        <button type="button" class:active={view.range === "own"} aria-pressed={view.range === "own"} onclick={() => change({ range: "own" })}>Fit each chart</button>
-        <button type="button" class:active={view.range === "same"} aria-pressed={view.range === "same"} onclick={() => change({ range: "same" })}>Same range</button>
-      </div>
-      {#if view.base !== ""}
-        <button type="button" class="filter-chip" onclick={() => change({ base: "" })} aria-label="Remove baseline">
-          <strong>Baseline</strong> <code>{view.base.slice(0, 8)}</code> ×
-        </button>
+      {#if hasCharts}
+        <SelectDropdown value={String(commits)} options={commitOptions} title="Range" onchange={(value) => change({ commits: Number(value) })} />
+        <div class="segmented-control" role="group" aria-label="Sort">
+          <button type="button" class:active={view.sort === "name"} aria-pressed={view.sort === "name"} onclick={() => change({ sort: "name" })}>Name</button>
+          <button type="button" class:active={view.sort === "change"} aria-pressed={view.sort === "change"} onclick={() => change({ sort: "change" })}>Largest change</button>
+        </div>
+        <div class="segmented-control" role="group" aria-label="Y axis">
+          <button type="button" class:active={view.range === "own"} aria-pressed={view.range === "own"} onclick={() => change({ range: "own" })}>Fit each chart</button>
+          <button type="button" class:active={view.range === "same"} aria-pressed={view.range === "same"} onclick={() => change({ range: "same" })}>Same range</button>
+        </div>
+        {#if view.base !== ""}
+          <button type="button" class="filter-chip" onclick={() => change({ base: "" })} aria-label="Remove baseline">
+            <strong>Baseline</strong> <code>{view.base.slice(0, 8)}</code> ×
+          </button>
+        {/if}
       {/if}
-    </div>
+    </div>{/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
-        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
+        {#if section.table !== undefined}
+          <DashboardTable {client} repository={dashboard.repository} {section} machines={comparesMachines(section.table) ? offered : machines} {labelOf} />
+        {:else}
+          <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
+        {/if}
       {/each}
     </div>
 

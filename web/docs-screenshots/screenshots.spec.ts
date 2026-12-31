@@ -99,6 +99,9 @@ test("capture documentation screenshots from the seeded dashboard", async ({ pag
     await gotoDashboard(page);
     await screenshot(page, "dashboard", suffix, captured);
 
+    await gotoTable(page);
+    await screenshot(page, "table", suffix, captured);
+
     await gotoReady(page, `/results/${encodeURIComponent(targets.latestResultID)}`, /ingest-events-10m/i);
     await expect(page.getByRole("link", { name: /explore full series/i })).toBeVisible();
     await expectPaintedCanvas(page.locator(".trend-hero canvas").first());
@@ -145,6 +148,10 @@ test("capture documentation screenshots from the seeded dashboard", async ({ pag
     await gotoDashboard(page);
     await expectNavigationReachable(page);
     await screenshot(page, "dashboard", suffix, captured);
+
+    await gotoTable(page);
+    await expectNavigationReachable(page);
+    await screenshot(page, "table", suffix, captured);
 
     await gotoReady(page, `/results/${encodeURIComponent(targets.latestResultID)}`, /ingest-events-10m/i);
     await expect(page.getByRole("link", { name: /explore full series/i })).toBeVisible();
@@ -251,6 +258,12 @@ async function gotoTrend(page: Page, benchmarkID: string) {
 async function gotoDashboard(page: Page) {
   await gotoReady(page, "/dashboards/queries", /query suite/i);
   await expect(page.getByRole("region", { name: "Queries" }).getByRole("img", { name: /lasting changes/ })).toHaveCount(9);
+  await expectNoDocumentOverflow(page);
+}
+
+async function gotoTable(page: Page) {
+  await gotoReady(page, "/dashboards/releases", /^releases$/i);
+  await expect(page.getByRole("region", { name: "Each query" }).first().getByRole("row")).toHaveCount(9);
   await expectNoDocumentOverflow(page);
 }
 

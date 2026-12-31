@@ -41,7 +41,7 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	for i, annotations := range [][]byte{nil, []byte(`null`), []byte(`{"exclude_from_history":false}`), []byte(`{"exclude_from_history":true}`), []byte(`{"exclude_from_history":"true"}`)} {
 		_, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
 			CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
-			RunID: "annotation-values", RunTags: []byte(`{}`), CommitID: baseline.CommitID,
+			RunID: "annotation-values", RunTags: []byte(`{"version":null}`), CommitID: baseline.CommitID,
 			CommitRepoUrl: baseline.CommitRepoUrl, HistoryFingerprint: baseline.HistoryFingerprint,
 			Timestamp: baseline.Timestamp.Add(time.Duration(i) * time.Minute), Unit: baseline.Unit,
 			Data: []*float64{new(1.25)}, ChangeAnnotations: annotations,
@@ -58,14 +58,14 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	require.NoError(t, err)
 	oldResultID, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
 		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
-		RunID: "old-commit-new-result", RunTags: []byte(`{}`), CommitID: &oldCommitID,
+		RunID: "old-commit-new-result", RunTags: []byte(`{"version":"1.0","an \"odd\\ key.$[0]":"kept"}`), CommitID: &oldCommitID,
 		CommitRepoUrl: "https://example.test/old-repository", HistoryFingerprint: "old-repository-fingerprint",
 		Timestamp: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC), Unit: baseline.Unit, Data: []*float64{new(1.25)},
 	})
 	require.NoError(t, err)
 	tiedResultID, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
 		CaseID: baseline.CaseID, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
-		RunID: "old-commit-tied-result", RunTags: []byte(`{}`), CommitID: &oldCommitID,
+		RunID: "old-commit-tied-result", RunTags: []byte(`{"version":2.5,"nested":{"flag":true},"list":[1],"flag":true}`), CommitID: &oldCommitID,
 		CommitRepoUrl: "https://example.test/old-repository", HistoryFingerprint: "old-repository-fingerprint",
 		Timestamp: oldCommitAt.Add(time.Hour), Unit: baseline.Unit, Data: []*float64{new(2.5)},
 	})
@@ -100,7 +100,7 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, series, 1)
 	seriesCursor := series[0].LatestCommitTimestamp
-	trendSeries := storage.TrendSeriesParams{Repository: series[0].CommitRepoUrl, Hardware: series[0].HardwareName}
+	trendSeries := storage.TrendSeriesParams{Repository: series[0].CommitRepoUrl, Machines: []string{series[0].HardwareName}}
 	listed, err := pg.SelectTrendSeries(ctx, trendSeries)
 	require.NoError(t, err)
 	require.NotEmpty(t, listed)
@@ -113,6 +113,22 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 	require.Len(t, benchmarks.Rows, 1)
 	benchmarkCursor := storage.BenchmarkCursor{Status: benchmarks.Rows[0].Status, Name: benchmarks.Rows[0].CaseName, ID: benchmarks.Rows[0].BenchmarkID}
 	runIDs := []string{target.RecentRunID, contender.RunID, baseline.RunID}
+	tagged := func(tag string) func(storage.Store) (any, error) {
+		return func(st storage.Store) (any, error) {
+			return st.SelectTrendRows(ctx, storage.TrendRowsParams{
+				Fingerprints: []string{summary.Fingerprint, "old-repository-fingerprint"}, RunTag: tag, Commits: 1000, Series: 10,
+			})
+		}
+	}
+	for tag, want := range map[string][]string{"version": {"1.0", "2.5"}, `an "odd\ key.$[0]`: {"kept"}, "flag": {"true"}, "nested": {}, "missing": {}} {
+		found, err := tagged(tag)(pg)
+		require.NoError(t, err)
+		values := []string{}
+		for _, row := range found.(storage.TrendRows).Rows {
+			values = append(values, row.RunTag)
+		}
+		assert.ElementsMatch(t, want, values, tag)
+	}
 	checks := []struct {
 		name string
 		read func(storage.Store) (any, error)
@@ -132,14 +148,17 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		{"trend-series", func(st storage.Store) (any, error) {
 			return st.SelectTrendSeries(ctx, trendSeries)
 		}},
+		{"trend-series-any-machine", func(st storage.Store) (any, error) {
+			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{Repository: trendSeries.Repository})
+		}},
 		{"trend-series-since", func(st storage.Store) (any, error) {
 			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{
-				Repository: trendSeries.Repository, Hardware: trendSeries.Hardware, Since: &seriesCursor, Until: &asOf,
+				Repository: trendSeries.Repository, Machines: trendSeries.Machines, Since: &seriesCursor, Until: &asOf,
 			})
 		}},
 		{"trend-series-ends-before-range", func(st storage.Store) (any, error) {
 			return st.SelectTrendSeries(ctx, storage.TrendSeriesParams{
-				Repository: "https://example.test/old-repository", Hardware: trendSeries.Hardware, Since: new(oldCommitAt.Add(time.Hour)),
+				Repository: "https://example.test/old-repository", Machines: trendSeries.Machines, Since: new(oldCommitAt.Add(time.Hour)),
 			})
 		}},
 		{"trends", func(st storage.Store) (any, error) {
@@ -154,6 +173,10 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		{"trends-since", func(st storage.Store) (any, error) {
 			return st.SelectTrendRows(ctx, storage.TrendRowsParams{Fingerprints: []string{summary.Fingerprint}, Since: &seriesCursor, Commits: 1000, Series: 10})
 		}},
+		{"trends-run-tag", tagged("version")},
+		{"trends-odd-run-tag", tagged(`an "odd\ key.$[0]`)},
+		{"trends-run-tag-flag", tagged("flag")},
+		{"trends-run-tag-object", tagged("nested")},
 		{"benchmark-history", func(st storage.Store) (any, error) { return st.SelectHistoryForBenchmark(ctx, benchmarkID) }},
 		{"series-members", func(st storage.Store) (any, error) {
 			return st.SelectSeriesMembers(ctx, storage.SeriesMembersParams{Fingerprints: []string{summary.Fingerprint}})
