@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:56:27Z"}
 ---
 # Browsing and comparing
 
@@ -226,7 +226,8 @@ records.
 
 A result page at `/results/<result_id>` shows one result. The top section gives
 the single value summary, the unit's direction, and how the value compares with
-the previous point in its history. It also lists iteration counts and
+the previous point in its history. If the result is not part of the history, it
+says why: excluded, failed, or not on the default branch. It also lists iteration counts and
 aggregates, the raw data and times counts, and any error. A chart shows the
 result's series, followed by diagnostic artifacts and the commit, run, and
 machine details.
@@ -247,14 +248,16 @@ the same authenticated result APIs that automation uses.
 ## Run and batch pages
 
 The run page at `/runs/<run_id>` shows the run's CI report. The report compares
-the run with the default-branch run at its fork point. When the run has no
+the run with the default-branch run at its fork point, and a run of the default
+branch with the one at the commit before it. When the run has no
 commit metadata, the server infers the baseline from the run alone. The run's
 results are listed below the report in a collapsed section, with links to each
 result, batch, and trend.
 
 The batch page at `/batches/<batch_id>` lists the runs in one batch, with their
 reasons, commits, result counts, errors, and CI report links. Below that it
-lists the batch's results, with **Load more** for long batches.
+lists the batch's results, with **Load more** for long batches. The counts cover
+the loaded results; the line above the table then starts with "First".
 
 ## History CSV export
 

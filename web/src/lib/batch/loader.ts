@@ -1,6 +1,7 @@
 import type { createBenchDBClient } from "../api/client";
 import type { ResultListItem } from "../api/benchdb";
 import { resultTrendHref } from "../results/loader";
+import { ciReportHref } from "../run/loader";
 
 type Client = ReturnType<typeof createBenchDBClient>;
 type ResultItem = ResultListItem;
@@ -88,7 +89,7 @@ export async function loadBatchPage(
 function toBatchPage(batchId: string, results: ResultItem[], nextCursor: string | null): BatchPageViewModel {
   const rows = results.map(toBatchResultRow);
   const newest = results[0] ?? null;
-  const repository = newest?.commit?.repository ?? "";
+  const repository = newest?.commit?.repository ?? newest?.commit_repo_url ?? "";
   const commitSha = newest?.commit?.hash ?? null;
   const timestamps = results.map((row) => row.timestamp).sort();
   const runGroups = groupRuns(results);
@@ -149,7 +150,7 @@ function groupRuns(results: ResultItem[]): BatchRunGroup[] {
 function toBatchRunGroup(runId: string, results: ResultItem[]): BatchRunGroup {
   const first = results[0]!;
   const timestamps = results.map((row) => row.timestamp).sort();
-  const repository = first.commit?.repository ?? "";
+  const repository = first.commit?.repository ?? first.commit_repo_url;
   const commitSha = first.commit?.hash ?? null;
   const historyFingerprints = Array.from(new Set(results.map((row) => row.history_fingerprint)));
   return {
@@ -167,21 +168,8 @@ function toBatchRunGroup(runId: string, results: ResultItem[]): BatchRunGroup {
     shortCommit: commitSha === null ? null : commitSha.slice(0, 8),
     firstLoadedAt: timestamps[0]!,
     lastLoadedAt: timestamps[timestamps.length - 1]!,
-    ciReportHref: ciReportHref(repository, commitSha, runId),
+    ciReportHref: ciReportHref(repository, first.commit, runId),
   };
-}
-
-function ciReportHref(repository: string, commitSha: string | null, runId: string): string | null {
-  if (repository === "" || commitSha === null || commitSha === "") {
-    return null;
-  }
-  const params = new URLSearchParams({
-    repository,
-    commit_sha: commitSha,
-    run_ids: runId,
-    baseline: "fork_point",
-  });
-  return `/ci/report?${params.toString()}`;
 }
 
 const TAG_PRIORITY = ["query_id", "suite", "dataset", "scale_factor", "format", "language", "engine"];

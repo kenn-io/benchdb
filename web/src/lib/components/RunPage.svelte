@@ -81,9 +81,7 @@
     }
   }
 
-  // The same comparison the Runs page links to: this run against the
-  // default-branch run at its fork point. Without commit metadata the server
-  // infers the baseline from the run alone.
+  // Without commit metadata the server infers the baseline from the run alone.
   function reportQuery(model: RunPageViewModel): CIReportQuery {
     const byCommit = model.repository !== "" && model.commitSha !== null;
     return {
@@ -92,7 +90,7 @@
       commit: byCommit ? model.commitSha! : "",
       runIDs: model.runId,
       baselineRunIDs: "",
-      baseline: byCommit ? "fork_point" : "",
+      baseline: byCommit ? model.baseline : "",
       threshold: "",
       thresholdZ: "",
     };

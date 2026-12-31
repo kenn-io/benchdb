@@ -750,6 +750,7 @@ type ResultListRow struct {
 	Data                  []*float64
 	Error                 []byte
 	HistoryFingerprint    string
+	CommitRepoUrl         string
 	CaseName              string
 	CaseTags              []byte
 	CommitSha             *string

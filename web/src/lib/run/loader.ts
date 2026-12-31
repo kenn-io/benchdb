@@ -52,6 +52,7 @@ export interface RunPageViewModel {
   authorAvatar: string | null;
   firstLoadedAt: string | null;
   ciReportHref: string | null;
+  baseline: "fork_point" | "parent";
   rows: RunResultRow[];
   nextCursor: string | null;
 }
@@ -81,7 +82,7 @@ export async function loadRunPage(
 function toRunPage(runId: string, results: ResultItem[], nextCursor: string | null): RunPageViewModel {
   const rows = results.map(toRunResultRow);
   const newest = results[0] ?? null;
-  const repository = newest?.commit?.repository ?? "";
+  const repository = newest?.commit?.repository ?? newest?.commit_repo_url ?? "";
   const commitSha = newest?.commit?.hash ?? null;
   const shortCommit = commitSha === null ? null : commitSha.slice(0, 8);
   const commitMessage = cleanString(newest?.commit?.message ?? null);
@@ -109,7 +110,8 @@ function toRunPage(runId: string, results: ResultItem[], nextCursor: string | nu
     authorLogin,
     authorAvatar: usableHTTPURL(newest?.commit?.author_avatar ?? null),
     firstLoadedAt: timestamps[0] ?? null,
-    ciReportHref: ciReportHref(repository, commitSha, runId),
+    ciReportHref: ciReportHref(repository, newest?.commit ?? null, runId),
+    baseline: runBaseline(newest?.commit ?? null),
     rows,
     nextCursor,
   };
@@ -177,15 +179,21 @@ function commitHref(repository: string, commitSha: string | null): string | null
   return `https://github.com/${parts[0]}/${parts[1]}/commit/${encodeURIComponent(commitSha)}`;
 }
 
-function ciReportHref(repository: string, commitSha: string | null, runId: string): string | null {
-  if (repository === "" || commitSha === null || commitSha === "") {
+/** runBaseline is what a run is compared with: the default branch where its own
+ * branch left it, or the commit before for a run of the default branch itself. */
+function runBaseline(commit: ResultItem["commit"]): "fork_point" | "parent" {
+  return commit?.is_default_branch === true ? "parent" : "fork_point";
+}
+
+export function ciReportHref(repository: string, commit: ResultItem["commit"], runId: string): string | null {
+  if (repository === "" || !commit?.hash) {
     return null;
   }
   const params = new URLSearchParams({
     repository,
-    commit_sha: commitSha,
+    commit_sha: commit.hash,
     run_ids: runId,
-    baseline: "fork_point",
+    baseline: runBaseline(commit),
   });
   return `/ci/report?${params.toString()}`;
 }
