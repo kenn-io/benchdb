@@ -111,7 +111,7 @@
     <div class="panel state-panel empty-panel"><p>No results</p></div>
   {:else}
     <div class="parts">
-    {#each table.parts as part, i (`${part.benchmark} ${part.machine}`)}
+    {#each table.parts as part, i (part)}
       {@const sort = sorts[i] ?? DEFAULT_SORT}
       {@const name = partLabel(part)}
       <div class="part">

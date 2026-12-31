@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:00:00Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:46:05Z"}
 ---
 # Dashboards
 
@@ -175,8 +175,9 @@ their commits. Results without this tag stay out of the table.
 | `commits` | no | How many of the newest commits to look at, at most 1000. Without it: 10 if rows or columns are commits, 500 with a run tag, and 100 otherwise. With a run tag, only commits that have it count. |
 
 A table can have 500 rows and 50 columns. If there are more versions, the newest
-50 stay. [`benchdb table`](cli-reference.md#benchdb-table) prints the same table
-as JSON, for scripts and agents.
+50 stay, and rows without a result in them are left out.
+[`benchdb table`](cli-reference.md#benchdb-table) prints the same table as JSON,
+for scripts and agents.
 
 ## Give machines a label
 

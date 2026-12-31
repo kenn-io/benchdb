@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,27 @@ func TestTableGivesWhatRowsAndColumnsLeaveOpenAPartOfItsOwn(t *testing.T) {
 	}
 
 	assert.Empty(t, getTable(t, tapi, url.Values{"name": {"nothing"}, "rows": {"machine"}, "columns": {"benchmark"}}).Parts)
+}
+
+func TestTableKeepsTheNewestVersionsAndTheRowsInThem(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	seed := func(machine string, version int) {
+		seedResult(t, tapi, seedOpts{
+			name: "total", machine: machine, sha: "release" + strconv.Itoa(version), ts: day(1).AddDate(0, 0, version), data: []float64{1},
+			runID: machine + strconv.Itoa(version), runTags: map[string]string{"version": strconv.Itoa(version)},
+		})
+	}
+	for version := range 51 {
+		seed("current", version)
+	}
+	seed("retired", 0)
+	seed("occasional", 1)
+	table := getTable(t, tapi, url.Values{"name": {"total"}, "rows": {"machine"}, "columns": {"run_tags.version"}})
+	require.Len(t, table.Parts, 1)
+	columns := labels(table.Parts[0].Columns...)
+	assert.Len(t, columns, 50)
+	assert.Equal(t, []string{"1", "50"}, []string{columns[0], columns[49]})
+	assert.Equal(t, []string{"current", "occasional"}, rowLabels(table.Parts[0]))
 }
 
 func TestTableTakesTheSetupThatMeasuredACommitLast(t *testing.T) {

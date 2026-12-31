@@ -391,6 +391,12 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 		rows, columns := found.rows.ordered(), found.columns.ordered()
 		if len(columns) > maxTableColumns && overTime(q.Columns) {
 			columns = columns[len(columns)-maxTableColumns:]
+			rows = slices.DeleteFunc(rows, func(row string) bool {
+				return !slices.ContainsFunc(columns, func(column string) bool {
+					_, ok := found.cells[[2]string{row, column}]
+					return ok
+				})
+			})
 		}
 		if len(rows) > maxTableRows || len(columns) > maxTableColumns {
 			return nil, fmt.Errorf("%w: %d rows and %d columns, and the limit is %d and %d; use a longer name or fewer commits",

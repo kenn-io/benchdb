@@ -136,3 +136,9 @@ it("opens a table of one machine with one that has results for it", async () => 
   expect(await screen.findByRole("table")).toBeInTheDocument();
   expect(screen.getByText("release-runner")).toBeInTheDocument();
 });
+
+it("shows a table for each benchmark, even if two have the same label", async () => {
+  answer = { status: 200, data: { ...byVersion, parts: [byVersion.parts[0]!, { ...byVersion.parts[0]! }] } };
+  show();
+  expect(await screen.findAllByRole("table")).toHaveLength(2);
+});
