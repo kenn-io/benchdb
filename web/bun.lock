@@ -5,7 +5,7 @@
     "": {
       "name": "@benchdb/web",
       "dependencies": {
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#0b1bd90549994a4d0f86940414529bc2ab19fb84",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#5b93066ef034f7a6deaf4d852bcfd4fff57206c1",
         "@lucide/svelte": "1.66.0",
         "axios": "1.22.0",
         "uplot": "1.6.32",
@@ -126,7 +126,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#0b1bd90", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-0b1bd90", "sha512-pICVVIX4Rhrwi7M6TmeEGOiwmKWAxrUMeBHo691pJbIwuV0ctsb4OYm4l9SxtSzlgCCY7b6VxKK/F4kdjLcUVg=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#5b93066", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-5b93066", "sha512-KLwRqnmjBaCaPDq2ZAyrhfrflqrEtFCf/uTTbjR+aW1UnHAhoonRqdZhv4nYrBXp3Nd0M8tsRpPSlLSa0hfOuw=="],
 
     "@lit-labs/ssr-dom-shim": ["@lit-labs/ssr-dom-shim@1.6.0", "", {}, "sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ=="],
 
