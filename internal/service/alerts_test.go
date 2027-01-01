@@ -1549,15 +1549,21 @@ func TestAlertEvaluatorCountsASeriesMeasuredTwiceInARunOnce(t *testing.T) {
 }
 
 // TestAlertEvaluatorOpensRulesWithoutGitHubCredentials covers #309: a server
-// using LocalProvider (no GitHub credentials) chains default-branch commits by
-// timestamp so both parent and latest_default alert rules open on a sustained
-// slowdown on main.
+// using LocalProvider (no GitHub credentials) evaluates default-branch
+// baselines in timestamp order without writing synthetic Git parents, so
+// parent rules open on sustained slowdowns (including when slow runs arrive in
+// a batch before evaluation) and latest_default opens on run-by-run evaluation.
 func TestAlertEvaluatorOpensRulesWithoutGitHubCredentials(t *testing.T) {
-	for _, baseline := range []service.CIReportBaseline{
-		service.CIReportBaselineParent,
-		service.CIReportBaselineLatestDefault,
+	for _, tc := range []struct {
+		name     string
+		baseline service.CIReportBaseline
+		batched  bool
+	}{
+		{"parent run-by-run", service.CIReportBaselineParent, false},
+		{"parent batched", service.CIReportBaselineParent, true},
+		{"latest_default run-by-run", service.CIReportBaselineLatestDefault, false},
 	} {
-		t.Run(string(baseline), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			ing, store, pool, ctx := newIngester(t)
 			t0 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 			day := 0
@@ -1576,8 +1582,8 @@ func TestAlertEvaluatorOpensRulesWithoutGitHubCredentials(t *testing.T) {
 				finalizeAlertRun(t, ctx, store, res.RunID, res.ID)
 			}
 			_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
-				UserID: dbtest.SeedUser(t, ctx, pool), Name: "main-" + string(baseline), Repository: testRepo,
-				Baseline: string(baseline), Threshold: 5, ThresholdZ: 2,
+				UserID: dbtest.SeedUser(t, ctx, pool), Name: "main-" + tc.name, Repository: testRepo,
+				Baseline: string(tc.baseline), Threshold: 5, ThresholdZ: 2,
 				Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
 			})
 			require.NoError(t, err)
@@ -1589,21 +1595,40 @@ func TestAlertEvaluatorOpensRulesWithoutGitHubCredentials(t *testing.T) {
 			assert.Equal(t, 1, start.Evaluated)
 			assert.Equal(t, 1, start.Unchanged)
 
-			slow1 := submitMain("slow-1", 20)
-			finalizeAlertRun(t, ctx, store, slow1.RunID, slow1.ID)
-			s1, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
-			require.NoError(t, err)
-			assert.Equal(t, 1, s1.Evaluated)
-			assert.Equal(t, 1, s1.Unconfirmed)
+			if tc.batched {
+				slow1 := submitMain("slow-1", 20)
+				finalizeAlertRun(t, ctx, store, slow1.RunID, slow1.ID)
+				slow2 := submitMain("slow-2", 20)
+				finalizeAlertRun(t, ctx, store, slow2.RunID, slow2.ID)
+				s, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, 2, s.Evaluated)
+				assert.Equal(t, 1, s.Unconfirmed)
+				assert.Equal(t, 1, s.Opened, "batched slow runs must open parent rule without GitHub credentials")
+				require.Len(t, s.Events, 1)
+				assert.Equal(t, storage.AlertEventKindOpened, s.Events[0].Kind)
+			} else {
+				slow1 := submitMain("slow-1", 20)
+				finalizeAlertRun(t, ctx, store, slow1.RunID, slow1.ID)
+				s1, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, 1, s1.Evaluated)
+				assert.Equal(t, 1, s1.Unconfirmed)
 
-			slow2 := submitMain("slow-2", 20)
-			finalizeAlertRun(t, ctx, store, slow2.RunID, slow2.ID)
-			s2, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
-			require.NoError(t, err)
-			assert.Equal(t, 1, s2.Evaluated)
-			assert.Equal(t, 1, s2.Opened, "sustained slowdown must open alert rule without GitHub credentials")
-			require.Len(t, s2.Events, 1)
-			assert.Equal(t, storage.AlertEventKindOpened, s2.Events[0].Kind)
+				slow2 := submitMain("slow-2", 20)
+				finalizeAlertRun(t, ctx, store, slow2.RunID, slow2.ID)
+				s2, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, 1, s2.Evaluated)
+				assert.Equal(t, 1, s2.Opened, "sustained slowdown must open alert rule without GitHub credentials")
+				require.Len(t, s2.Events, 1)
+				assert.Equal(t, storage.AlertEventKindOpened, s2.Events[0].Kind)
+			}
+
+			// Verify synthetic parents were not persisted into commit.parent.
+			var nonNullParents int
+			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM commit WHERE parent IS NOT NULL AND parent <> ''`).Scan(&nonNullParents))
+			assert.Zero(t, nonNullParents, "local commits must not store synthetic Git parents")
 		})
 	}
 }

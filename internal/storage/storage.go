@@ -76,10 +76,6 @@ type Store interface {
 	// that starts with prefix, in lowercase. None or several ->
 	// ErrNotFound.
 	FullCommitSHA(ctx context.Context, prefix, repository string) (string, error)
-	// PreviousDefaultCommitSHA returns the newest default-branch commit SHA in
-	// repository at or before beforeTimestamp, excluding sha itself. Missing ->
-	// ErrNotFound.
-	PreviousDefaultCommitSHA(ctx context.Context, repository, sha string, beforeTimestamp time.Time) (string, error)
 	InsertBenchmarkResult(ctx context.Context, p InsertBenchmarkResultParams) (string, error)
 	GetBenchmarkResultBySubmissionKey(ctx context.Context, key string) (SubmissionResult, error)
 	// UpdateBenchmarkResultChangeAnnotations stores what update returns for the
@@ -132,6 +128,7 @@ type Store interface {
 	GetCIReportCommit(ctx context.Context, repository, sha string) (CIReportCommitRow, error)
 	SelectLatestDefaultCommit(ctx context.Context, repository string) (CIReportCommitRow, error)
 	SelectCIReportBaselineAncestry(ctx context.Context, repository, sha string, limit int32) ([]CIReportCommitRow, error)
+	SelectCIReportDefaultBranchAncestryByTimestamp(ctx context.Context, repository string, beforeTimestamp time.Time, beforeSHA string, limit int32) ([]CIReportCommitRow, error)
 	CountCIReportRows(ctx context.Context, runs []CIReportRunKey) (int64, error)
 	SelectCIReportCandidateRows(ctx context.Context, runs []CIReportRunKey) ([]CIReportCandidateRow, error)
 	SelectCIReportRows(ctx context.Context, runs []CIReportRunKey, baselineRuns []CIReportRunKey) ([]CIReportResultRow, error)

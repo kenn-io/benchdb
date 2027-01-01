@@ -56,7 +56,7 @@ func NormalizeAlertRule(in AlertRuleSpec) (AlertRuleConfig, error) {
 		return AlertRuleConfig{}, &ValidationError{Message: "name is required"}
 	}
 	repository := strings.TrimSpace(commit.NormalizeRepoURL(strings.TrimSpace(in.Repository)))
-	if repository == "" {
+	if !validAlertRuleRepository(repository) {
 		return AlertRuleConfig{}, &ValidationError{Message: "repository is required"}
 	}
 	baseline := in.Baseline
@@ -109,6 +109,23 @@ func positiveOrDefault(value *float64, fallback float64, field string) (float64,
 		return 0, &ValidationError{Message: field + " must be greater than zero"}
 	}
 	return v, nil
+}
+
+func validAlertRuleRepository(repo string) bool {
+	if strings.Trim(repo, "/ \t\r\n") == "" {
+		return false
+	}
+	// Credentials stripping on "https://user:pass@/" leaves "https:" after
+	// trailing slashes are trimmed; reject scheme-only strings.
+	if strings.HasSuffix(repo, ":") {
+		return false
+	}
+	if scheme, rest, ok := strings.Cut(repo, "://"); ok {
+		if strings.TrimSpace(scheme) == "" || strings.Trim(rest, "/ \t\r\n") == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func validAlertBaseline(v string) bool {

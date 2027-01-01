@@ -1,20 +1,6 @@
 -- name: GetCommitByShaRepo :one
 SELECT id FROM commit WHERE sha = $1 AND repository = $2;
 
--- name: SelectPreviousDefaultCommitSHA :one
--- Returns the newest default-branch commit at or before before_timestamp
--- (excluding sha itself), used when ingesting without GitHub credentials so
--- parent and latest_default baselines can follow submission history.
-SELECT sha
-FROM commit
-WHERE repository = sqlc.arg('repository')
-  AND "timestamp" IS NOT NULL
-  AND "timestamp" <= sqlc.arg('before_timestamp')
-  AND sha = fork_point_sha
-  AND sha <> sqlc.arg('sha')
-ORDER BY "timestamp" DESC, sha DESC
-LIMIT 1;
-
 -- name: SelectFullCommitSHAs :many
 -- The range lets the unique index serve the lookup; "g" sorts after every
 -- hexadecimal digit. Two rows are enough to tell that the prefix is ambiguous.

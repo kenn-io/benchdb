@@ -699,27 +699,49 @@ func (r *CIReporter) selectBaselineRuns(
 				continue
 			}
 		}
-		candidateSHA, candidateErr, err := r.resolveBaselineCandidate(ctx, baseline, run)
-		if err != nil {
-			return nil, err
-		}
-		if candidateErr != nil {
-			selection.baselineError = candidateErr
-			selections[run.RunID] = selection
-			continue
-		}
-
-		ancestry, err := r.store.SelectCIReportBaselineAncestry(ctx, commit.NormalizeRepoURL(run.CommitRepoURL), candidateSHA, CIReportBaselineAncestorLimit)
-		if err != nil {
-			return nil, fmt.Errorf("select ci report baseline ancestry: %w", err)
+		var ancestry []storage.CIReportCommitRow
+		repoURL := commit.NormalizeRepoURL(run.CommitRepoURL)
+		if baseline == CIReportBaselineParent && isLocalDefaultBranchRun(run) {
+			var err error
+			ancestry, err = r.store.SelectCIReportDefaultBranchAncestryByTimestamp(
+				ctx, repoURL, *run.CommitTimestamp, *run.CommitSha, CIReportBaselineAncestorLimit,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("select ci report default branch ancestry by timestamp: %w", err)
+			}
 		}
 		if len(ancestry) == 0 {
-			selection.baselineError = &CIReportBaselineError{
-				Code: CIReportBaselineErrorUnknownCandidate, Message: "baseline candidate commit metadata not found",
-				RunID: run.RunID, Baseline: baseline, CommitSHA: run.CommitSha,
+			candidateSHA, candidateErr, err := r.resolveBaselineCandidate(ctx, baseline, run)
+			if err != nil {
+				return nil, err
 			}
-			selections[run.RunID] = selection
-			continue
+			if candidateErr != nil {
+				selection.baselineError = candidateErr
+				selections[run.RunID] = selection
+				continue
+			}
+
+			ancestry, err = r.store.SelectCIReportBaselineAncestry(ctx, repoURL, candidateSHA, CIReportBaselineAncestorLimit)
+			if err != nil {
+				return nil, fmt.Errorf("select ci report baseline ancestry: %w", err)
+			}
+			if baseline == CIReportBaselineLatestDefault && len(ancestry) == 1 && isLocalDefaultBranchCommit(ancestry[0]) && CIReportBaselineAncestorLimit > 1 {
+				earlier, err := r.store.SelectCIReportDefaultBranchAncestryByTimestamp(
+					ctx, repoURL, *ancestry[0].Timestamp, ancestry[0].CommitSha, CIReportBaselineAncestorLimit-1,
+				)
+				if err != nil {
+					return nil, fmt.Errorf("select ci report default branch ancestry by timestamp: %w", err)
+				}
+				ancestry = append(ancestry, earlier...)
+			}
+			if len(ancestry) == 0 {
+				selection.baselineError = &CIReportBaselineError{
+					Code: CIReportBaselineErrorUnknownCandidate, Message: "baseline candidate commit metadata not found",
+					RunID: run.RunID, Baseline: baseline, CommitSHA: run.CommitSha,
+				}
+				selections[run.RunID] = selection
+				continue
+			}
 		}
 
 		candidate, fallbacks, ok, err := r.findBaselineRun(ctx, run, contendersByRun[run.RunID], ancestry)
@@ -877,6 +899,22 @@ var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // default branch, where a pull-request baseline does not apply.
 func knownDefaultBranchRun(run storage.CIReportRunRow) bool {
 	return run.CommitSha != nil && run.CommitForkPointSha != nil && *run.CommitForkPointSha == *run.CommitSha
+}
+
+// isLocalDefaultBranchRun reports a default-branch commit recorded without
+// GitHub metadata (LocalProvider leaves parent and message empty).
+func isLocalDefaultBranchRun(run storage.CIReportRunRow) bool {
+	return knownDefaultBranchRun(run) &&
+		(run.CommitParent == nil || *run.CommitParent == "") &&
+		run.CommitTimestamp != nil &&
+		derefString(run.CommitMessage) == ""
+}
+
+func isLocalDefaultBranchCommit(c storage.CIReportCommitRow) bool {
+	return c.ForkPointSha != nil && *c.ForkPointSha == c.CommitSha &&
+		(c.Parent == nil || *c.Parent == "") &&
+		c.Timestamp != nil &&
+		c.Message == ""
 }
 
 // mergedBaseRun finds the fork_point baseline for a run measured on merged

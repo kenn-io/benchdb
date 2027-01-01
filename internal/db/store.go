@@ -962,21 +962,6 @@ func (s *Store) FullCommitSHA(ctx context.Context, prefix, repository string) (s
 	return found[0], nil
 }
 
-// PreviousDefaultCommitSHA returns the newest default-branch commit SHA in
-// repository at or before beforeTimestamp, excluding sha itself, or
-// storage.ErrNotFound when none exists.
-func (s *Store) PreviousDefaultCommitSHA(ctx context.Context, repository, sha string, beforeTimestamp time.Time) (string, error) {
-	prev, err := s.q.SelectPreviousDefaultCommitSHA(ctx, SelectPreviousDefaultCommitSHAParams{
-		Repository:      repository,
-		Sha:             sha,
-		BeforeTimestamp: &beforeTimestamp,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", storage.ErrNotFound
-	}
-	return prev, err
-}
-
 // SelectUnknownCommitRepairCandidates returns commit rows that still need Git
 // metadata repair. Repository and cursor values are matched exactly as supplied.
 func (s *Store) SelectUnknownCommitRepairCandidates(
@@ -1829,6 +1814,39 @@ func (s *Store) SelectCIReportBaselineAncestry(
 		return nil, err
 	}
 	return ciReportCommitRowsFromAncestryRows(rows), nil
+}
+
+// SelectCIReportDefaultBranchAncestryByTimestamp returns up to limit
+// default-branch commits strictly ordered before (beforeTimestamp, beforeSHA).
+func (s *Store) SelectCIReportDefaultBranchAncestryByTimestamp(
+	ctx context.Context,
+	repository string,
+	beforeTimestamp time.Time,
+	beforeSHA string,
+	limit int32,
+) ([]storage.CIReportCommitRow, error) {
+	rows, err := s.q.SelectCIReportDefaultBranchAncestryByTimestamp(ctx, SelectCIReportDefaultBranchAncestryByTimestampParams{
+		Repository:      repository,
+		BeforeTimestamp: &beforeTimestamp,
+		BeforeSha:       beforeSHA,
+		AncestorLimit:   limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.CIReportCommitRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, storage.CIReportCommitRow{
+			CommitID:     row.CommitID,
+			CommitSha:    row.CommitSha,
+			Repository:   row.Repository,
+			Parent:       row.Parent,
+			ForkPointSha: row.ForkPointSha,
+			Timestamp:    row.Timestamp,
+			Message:      row.Message,
+		})
+	}
+	return out, nil
 }
 
 // CountCIReportRows counts contender result rows before full report assembly.
