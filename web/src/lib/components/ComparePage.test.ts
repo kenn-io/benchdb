@@ -264,6 +264,44 @@ describe("ComparePage", () => {
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
   });
 
+  it("loads the rest of a long list for the same search", async () => {
+    const pages: Record<string, { ids: string[]; next: string | null }> = {
+      "": { ids: ["b1", "b2"], next: "after-b2" }, "after-b2": { ids: ["b2", "b3"], next: null },
+    };
+    let fail = true;
+    GET.mockImplementation(async (_url: string, opts: { params: { q?: string; cursor?: string } }) => {
+      if (opts.params.q !== "size") return { status: 200, data: { benchmarks: [seriesListItem()], next_page_cursor: "all" } };
+      if (opts.params.cursor !== undefined && fail) return { status: 503, data: { detail: "too busy" } };
+      const page = pages[opts.params.cursor ?? ""]!;
+      return { status: 200, data: { benchmarks: page.ids.map((id) => seriesListItem({ benchmark_id: id, name: id })), next_page_cursor: page.next } };
+    });
+    render(ComparePage, { props: { query: EMPTY_QUERY } });
+    const names = () => within(screen.getByRole("list", { name: "Benchmarks" })).getAllByRole("button").map((button) => button.textContent!.slice(0, 2));
+    await fireEvent.input(await screen.findByRole("searchbox", { name: /search benchmarks/i }), { target: { value: "size" } });
+    await screen.findByRole("button", { name: /^b2/ });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load more: too busy");
+    expect(names()).toEqual(["b1", "b2"]);
+    fail = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("button", { name: /^b3/ });
+    expect(names()).toEqual(["b1", "b2", "b3"]);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the project of each benchmark when there are several", async () => {
+    const twin = (id: string, project: string) => seriesListItem({ benchmark_id: id, repository: `https://github.com/org/${project}` });
+    mockBenchmarkList((q) => (q === undefined ? [twin("a", "one"), twin("b", "two")] : [twin("a", "one")]));
+    render(ComparePage, { props: { query: EMPTY_QUERY } });
+    expect(await screen.findByRole("button", { name: /org\/one/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /org\/two/ })).toBeInTheDocument();
+    await fireEvent.input(screen.getByRole("searchbox", { name: /search benchmarks/i }), { target: { value: "x" } });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /org\// })).toBeNull());
+    expect(screen.getByRole("button", { name: /demo-benchmark/ })).toBeInTheDocument();
+  });
+
   it("searches a benchmark and compares its latest two commits in one click", async () => {
     GET.mockImplementation(async (url: string) => {
       if (url === "/api/benchmarks") {

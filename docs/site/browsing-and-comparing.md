@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:33:55Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:50:19Z"}
 ---
 # Browsing and comparing
 
@@ -282,7 +282,8 @@ check a change by hand or to follow a link from a CI report row.
 Without result IDs in the URL, the page walks you through a choice:
 
 1. Choose a benchmark. The list follows the Benchmarks page order, regressions
-   first, and the search box matches names and tags.
+   first, and the search box matches names and tags. **Load more** adds the next
+   200. If the list has benchmarks of several projects, each one names its own.
 2. Choose a machine and history when the benchmark has more than one.
 3. Pick a baseline commit and a contender commit, then select **Compare**.
 
