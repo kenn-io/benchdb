@@ -8334,10 +8334,13 @@ func (r ResultDetail) Validate() error {
 }
 
 type ResultListItem struct {
-	BatchID                *string        `json:"batch_id" validate:"required"`
-	CaseName               string         `json:"case_name" validate:"required"`
-	CaseTags               map[string]any `json:"case_tags"`
-	Commit                 *ListCommit    `json:"commit"`
+	BatchID  *string        `json:"batch_id" validate:"required"`
+	CaseName string         `json:"case_name" validate:"required"`
+	CaseTags map[string]any `json:"case_tags"`
+	Commit   *ListCommit    `json:"commit"`
+
+	// CommitRepoURL The repository that the submitter named, also when the result has no commit.
+	CommitRepoURL          string         `json:"commit_repo_url" validate:"required"`
 	HasError               bool           `json:"has_error"`
 	HistoryFingerprint     string         `json:"history_fingerprint" validate:"required"`
 	ID                     string         `json:"id" validate:"required"`
@@ -8366,6 +8369,9 @@ func (r ResultListItem) Validate() error {
 				errors = errors.Append("Commit", err)
 			}
 		}
+	}
+	if err := typesValidator.Var(r.CommitRepoURL, "required"); err != nil {
+		errors = errors.Append("CommitRepoURL", err)
 	}
 	if err := typesValidator.Var(r.HistoryFingerprint, "required"); err != nil {
 		errors = errors.Append("HistoryFingerprint", err)

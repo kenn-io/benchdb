@@ -1061,6 +1061,8 @@ export interface ResultListItem {
   case_name: string;
   case_tags: ResultListItemCaseTags;
   commit: ListCommit | null;
+  /** The repository that the submitter named, also when the result has no commit. */
+  commit_repo_url: string;
   has_error: boolean;
   history_fingerprint: string;
   id: string;

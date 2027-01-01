@@ -83,6 +83,15 @@ func TestStepsSpansResultsBetweenTwoLevels(t *testing.T) {
 	assert.Empty(t, Steps(slices.Concat(wobble(1, 20), wobble(1.5, 3), wobble(1, 20))), "back at the old level")
 }
 
+func TestStepsReportsAStepAtTheThresholdInEveryUnit(t *testing.T) {
+	for _, levels := range [][2]float64{{1, 1.03}, {0.1, 0.103}, {1e8, 1.03e8}, {100, 103}, {200, 206}, {2, 1.94}} {
+		values := slices.Concat(slices.Repeat([]float64{levels[0]}, 10), slices.Repeat([]float64{levels[1]}, 10))
+		assert.Len(t, Steps(values), 1, "%v is a change of exactly 3%%", levels)
+		smaller := levels[0] + (levels[1]-levels[0])*(1-1e-6)
+		assert.Empty(t, Steps(append(slices.Repeat([]float64{levels[0]}, 10), slices.Repeat([]float64{smaller}, 10)...)), "%v is a little less", levels)
+	}
+}
+
 func TestStepsSkipsValuesThatAreNotPositive(t *testing.T) {
 	t.Parallel()
 	steps := Steps(slices.Concat([]float64{0}, wobble(100, 10), []float64{0, -1}, wobble(200, 10), []float64{0}))

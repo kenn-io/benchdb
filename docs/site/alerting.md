@@ -2,7 +2,7 @@
 type: Guide
 title: Alerting
 description: Configure scheduled alert rules and evaluate and deliver their events.
-generated: {by: unknown/claude-opus-5-5, at: "2026-11-29T21:33:13Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-01T14:46:00Z"}
 ---
 # Alerting
 
@@ -249,9 +249,17 @@ counts rules that failed. It prints a warning to stderr for each rule that faile
 `1` if any rule failed.
 
 The evaluator uses commit metadata already in the database, so it does not
-need `GITHUB_API_TOKEN`. `BENCHDB_INTENDED_BASE_URL` is optional. Set it in
-deployed environments so report URLs are absolute. GitHub Checks and Slack
-messages include a report link only when the URL is absolute.
+need `GITHUB_API_TOKEN`. On a server without GitHub credentials, BenchDB orders
+default-branch commits by timestamp at evaluation time (without synthesizing
+Git parents), so `parent` rules alert on default-branch slowdowns even when
+several runs arrive between passes. Prefer `parent` over `latest_default` for
+default-branch rules, because `latest_default` compares against the newest
+default-branch commit when multiple slow runs arrive before evaluation.
+`fork_point` rules follow pull requests and require GitHub credentials (or a
+`run_tags.base-sha` tag on each pull request run) to locate the baseline
+commit. `BENCHDB_INTENDED_BASE_URL` is optional. Set it in deployed
+environments so report URLs are absolute. GitHub Checks and Slack messages
+include a report link only when the URL is absolute.
 
 Test cadence or rule-count changes against a production clone first.
 

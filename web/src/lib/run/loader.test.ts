@@ -20,6 +20,7 @@ const result = (id: string, overrides: Record<string, unknown> = {}) => ({
   history_fingerprint: `fp-${id}`,
   case_name: "AceroAggregate",
   case_tags: { source: "cpp", fixture: "hash-join" },
+  commit_repo_url: "https://github.com/apache/arrow",
   commit: {
     hash: "abcdef123456",
     repository: "https://github.com/apache/arrow",
@@ -84,6 +85,18 @@ describe("loadRunPage", () => {
       trendHref: null,
       hasError: true,
     });
+  });
+
+  it("compares a default-branch run with the commit before it", async () => {
+    const onMain = result("r1", { commit: { hash: "abc", repository: "https://github.com/apache/arrow", is_default_branch: true } });
+    const page = await loadRunPage(fakeClient({ results: [onMain], next_page_cursor: null }).client, "run-a");
+    expect(page.baseline).toBe("parent");
+    expect(page.ciReportHref).toMatch(/&baseline=parent$/);
+  });
+
+  it("names the submitted repository of a run without a commit", async () => {
+    const page = await loadRunPage(fakeClient({ results: [result("r1", { commit: null })], next_page_cursor: null }).client, "run-a");
+    expect(page).toMatchObject({ repositoryLabel: "apache/arrow", commitSha: null, ciReportHref: null });
   });
 
   it("passes cursor when loading more", async () => {

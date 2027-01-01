@@ -105,6 +105,10 @@ func TestFinalizedReportKeepsCommitEnrichmentOutsideSnapshot(t *testing.T) {
 		latest, err := transaction.SelectLatestDefaultCommit(ctx, repository)
 		require.NoError(t, err)
 		assert.Equal(t, "c3", latest.CommitSha)
+		byTS, err := transaction.SelectCIReportDefaultBranchAncestryByTimestamp(ctx, repository, start.Add(96*time.Hour), "z", 20)
+		require.NoError(t, err)
+		require.NotEmpty(t, byTS)
+		assert.Equal(t, "c3", byTS[0].CommitSha, "timestamp ancestry lookup must see the report's pinned snapshot, not late repair")
 		report, err := service.NewCIReporter(transaction).Report(ctx, query)
 		if err != nil {
 			return storage.RunReport{}, err

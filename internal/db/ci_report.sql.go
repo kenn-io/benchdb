@@ -230,6 +230,79 @@ func (q *Queries) SelectCIReportCandidateRows(ctx context.Context, arg SelectCIR
 	return items, nil
 }
 
+const selectCIReportDefaultBranchAncestryByTimestamp = `-- name: SelectCIReportDefaultBranchAncestryByTimestamp :many
+SELECT
+  id AS commit_id,
+  sha AS commit_sha,
+  repository,
+  parent,
+  fork_point_sha,
+  "timestamp",
+  message
+FROM commit
+WHERE repository = $1::text
+  AND "timestamp" IS NOT NULL
+  AND sha = fork_point_sha
+  AND ("timestamp", sha) < ($2, $3::text)
+ORDER BY "timestamp" DESC, sha DESC
+LIMIT $4::integer
+`
+
+type SelectCIReportDefaultBranchAncestryByTimestampParams struct {
+	Repository      string
+	BeforeTimestamp *time.Time
+	BeforeSha       string
+	AncestorLimit   int32
+}
+
+type SelectCIReportDefaultBranchAncestryByTimestampRow struct {
+	CommitID     string
+	CommitSha    string
+	Repository   string
+	Parent       *string
+	ForkPointSha *string
+	Timestamp    *time.Time
+	Message      string
+}
+
+// Returns up to ancestor_limit default-branch commits strictly ordered before
+// (before_timestamp, before_sha) using commit_repository_timestamp_index.
+// Used when evaluating commits recorded without GitHub credentials (where
+// commit.parent is empty) so parent and latest_default baselines follow
+// timestamp order without synthesizing Git parents.
+func (q *Queries) SelectCIReportDefaultBranchAncestryByTimestamp(ctx context.Context, arg SelectCIReportDefaultBranchAncestryByTimestampParams) ([]SelectCIReportDefaultBranchAncestryByTimestampRow, error) {
+	rows, err := q.db.Query(ctx, selectCIReportDefaultBranchAncestryByTimestamp,
+		arg.Repository,
+		arg.BeforeTimestamp,
+		arg.BeforeSha,
+		arg.AncestorLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectCIReportDefaultBranchAncestryByTimestampRow{}
+	for rows.Next() {
+		var i SelectCIReportDefaultBranchAncestryByTimestampRow
+		if err := rows.Scan(
+			&i.CommitID,
+			&i.CommitSha,
+			&i.Repository,
+			&i.Parent,
+			&i.ForkPointSha,
+			&i.Timestamp,
+			&i.Message,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectCIReportRows = `-- name: SelectCIReportRows :many
 WITH contender_runs AS MATERIALIZED (
   SELECT runs.run_id, commits.commit_id

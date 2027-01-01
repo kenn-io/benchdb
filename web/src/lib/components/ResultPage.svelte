@@ -195,6 +195,15 @@
     previous: SeriesPoint | null,
     result: ResultViewModel | null,
   ): { headline: string; detail: string; tone: "good" | "bad" | "neutral" } {
+    if (current === null && result !== null && (result.excludedFromHistory || result.error !== null)) {
+      return {
+        headline: result.excludedFromHistory ? "Excluded from history" : "Failed",
+        detail: result.excludedFromHistory
+          ? "It is marked exclude_from_history, so trends and statistics leave it out."
+          : "Failed results are not part of the history.",
+        tone: "neutral",
+      };
+    }
     if (current === null) {
       return {
         headline: "Not in default-branch history",

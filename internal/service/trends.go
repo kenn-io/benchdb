@@ -3,7 +3,6 @@ package service
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/stats"
 	"go.kenn.io/benchdb/internal/storage"
 )
@@ -94,6 +94,7 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 		commits = trendCommitsDefault
 	}
 	commits = min(commits, trendCommitsMax)
+	q.Repository = commit.NormalizeRepoURL(q.Repository)
 
 	listed, err := r.trendSeries(ctx, q, []string{q.Hardware})
 	if err != nil {
@@ -227,8 +228,12 @@ func trendSeriesFromRows(listed storage.TrendSeriesRow, rows []storage.HistoryRo
 		HistoryFingerprint: listed.HistoryFingerprint, Name: listed.CaseName,
 		Unit: unit, LessIsBetter: lessIsBetter, Points: []TrendPoint{}, Steps: []TrendStep{},
 	}
-	if err := errors.Join(json.Unmarshal(listed.CaseTags, &out.Tags), json.Unmarshal(listed.ContextTags, &out.Context)); err != nil {
+	var err error
+	if out.Tags, err = jsonObject(listed.CaseTags); err != nil {
 		return TrendSeries{}, fmt.Errorf("decode series tags: %w", err)
+	}
+	if out.Context, err = jsonObject(listed.ContextTags); err != nil {
+		return TrendSeries{}, fmt.Errorf("decode series context: %w", err)
 	}
 	// Values in different units share no scale.
 	if lessIsBetter == nil {

@@ -2,7 +2,7 @@
 type: Explanation
 title: Regression analysis
 description: Understand how BenchDB detects benchmark changes and tune its thresholds.
-generated: {by: human:rodboev, at: "2026-11-26T18:50:57Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:20:44Z"}
 ---
 # Regression analysis
 
@@ -43,6 +43,13 @@ and the maximum otherwise.
 A series is the default-branch history of one history fingerprint. Results
 share a fingerprint when they have the same case, context, hardware, and
 repository. Results with an error payload are not part of the history.
+
+A machine's hardware is its name, its number of CPU cores, threads, and GPUs, and
+its memory. When one of them changes, a new series starts. Another CPU model with
+the same numbers does **not** start one, so its different speed looks like a
+change in the code. If your CI can give a job different CPUs, put the model in the
+`context`, for example `"cpu_model": "EPYC 9654"`. Each model then has a series of
+its own.
 
 The rolling window is the last 100 distinct commit timestamps, not the last 100
 rows and not a span of time. Results that share a commit timestamp share one

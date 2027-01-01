@@ -69,19 +69,20 @@ WHERE history_fingerprint NOT IN (` + affectedSeriesSQL + `) UNION ALL ` + hotGr
 			fingerprint, id string
 			count           int64
 		}
+		name, tags := storage.SearchPatterns(p.Q)
 		page, err := collectRows(ctx, snapshot, `WITH groups AS MATERIALIZED (`+groups+`), latest AS (
 SELECT m.history_fingerprint,arg_max(m.latest_result_id,(m.commit_timestamp,m.latest_result_id)) AS id,
 max(m.commit_timestamp) AS commit_timestamp
 FROM groups m JOIN "case" cs ON cs.id=m.case_id JOIN hardware hw ON hw.id=m.hardware_id
 WHERE m.point_count>0
-AND ($1::VARCHAR IS NULL OR cs.name ILIKE '%'||$1||'%' OR cs.tags ILIKE '%'||$1||'%')
+AND ($1::VARCHAR IS NULL OR cs.name ILIKE $1 ESCAPE '!' OR replace(cs.tags::VARCHAR, '\\', chr(1)) ILIKE $7 ESCAPE '!')
 AND ($2::VARCHAR IS NULL OR hw.name=$2) AND ($3::VARCHAR IS NULL OR m.commit_repo_url=$3)
 GROUP BY m.history_fingerprint), page AS (
 SELECT * FROM latest m WHERE $4::TIMESTAMP IS NULL OR (m.commit_timestamp,m.history_fingerprint)<($4::TIMESTAMP,$5::VARCHAR)
 ORDER BY m.commit_timestamp DESC,m.history_fingerprint DESC LIMIT $6)
 SELECT p.history_fingerprint,p.id,sum(g.point_count)::BIGINT FROM page p JOIN groups g ON g.history_fingerprint=p.history_fingerprint
 GROUP BY p.history_fingerprint,p.id,p.commit_timestamp ORDER BY p.commit_timestamp DESC,p.history_fingerprint DESC`,
-			[]any{p.Q, p.Hardware, p.Repository, p.CursorTs, p.CursorFp, p.PageSize}, func(row rowScanner) (out selectedSeries, err error) {
+			[]any{name, p.Hardware, p.Repository, p.CursorTs, p.CursorFp, p.PageSize, tags}, func(row rowScanner) (out selectedSeries, err error) {
 				err = row.Scan(&out.fingerprint, &out.id, &out.count)
 				return
 			})

@@ -290,36 +290,57 @@ func signedPercent(value float64) string {
 	return sign + strconv.FormatFloat(math.Abs(value), 'f', 1, 64) + "%"
 }
 
-// formatAlertValue scales seconds and byte rates to a readable unit; other
-// units keep their value with four significant digits.
+type alertScale struct {
+	factor float64
+	unit   string
+}
+
+// alertScales are the readable forms of a unit, the largest first.
+var alertScales = map[string][]alertScale{
+	"s":   {{1, "s"}, {1e-3, "ms"}, {1e-6, "µs"}, {1e-9, "ns"}},
+	"ns":  {{1e9, "s"}, {1e6, "ms"}, {1e3, "µs"}, {1, "ns"}},
+	"B":   {{1e12, "TB"}, {1e9, "GB"}, {1e6, "MB"}, {1e3, "kB"}, {1, "B"}},
+	"B/s": {{1e12, "TB/s"}, {1e9, "GB/s"}, {1e6, "MB/s"}, {1e3, "kB/s"}, {1, "B/s"}},
+}
+
+// formatAlertValue writes times, bytes, and byte rates in a readable unit with
+// three significant digits, and other values in their own unit with four.
 func formatAlertValue(value float64, unit string) string {
-	switch unit {
-	case "s":
-		for _, scale := range []struct {
-			factor float64
-			suffix string
-		}{{1, "s"}, {1e-3, "ms"}, {1e-6, "µs"}} {
-			if math.Abs(value) >= scale.factor {
-				return strconv.FormatFloat(value/scale.factor, 'g', 3, 64) + " " + scale.suffix
+	digits := 4
+	if scales := alertScales[unit]; scales != nil && value != 0 {
+		digits = 3
+		scale := scales[len(scales)-1]
+		for _, larger := range scales {
+			if math.Abs(value) >= 0.9995*larger.factor { // what rounds up to 1
+				scale = larger
+				break
 			}
 		}
-		return strconv.FormatFloat(value/1e-9, 'g', 3, 64) + " ns"
-	case "B/s":
-		for _, scale := range []struct {
-			factor float64
-			suffix string
-		}{{1e9, "GB/s"}, {1e6, "MB/s"}, {1e3, "kB/s"}} {
-			if math.Abs(value) >= scale.factor {
-				return strconv.FormatFloat(value/scale.factor, 'f', 2, 64) + " " + scale.suffix
-			}
-		}
-		return strconv.FormatFloat(value, 'g', 3, 64) + " B/s"
+		value, unit = value/scale.factor, scale.unit
 	}
-	formatted := strconv.FormatFloat(value, 'g', 4, 64)
+	formatted := formatSignificant(value, digits)
 	if unit == "" {
 		return formatted
 	}
 	return formatted + " " + unit
+}
+
+// formatSignificant rounds value to a number of significant digits, but never
+// its whole part, and writes it without an exponent: 1234567.8 is 1,234,568.
+func formatSignificant(value float64, digits int) string {
+	size := math.Floor(math.Log10(math.Abs(value)))
+	if value == 0 || math.IsInf(value, 0) || math.IsNaN(value) || size < -12 || size > 15 {
+		return strconv.FormatFloat(value, 'g', digits, 64)
+	}
+	text := strconv.FormatFloat(value, 'f', max(digits-1-int(size), 0), 64)
+	whole, fraction, _ := strings.Cut(text, ".")
+	for i := len(whole) - 3; i > 0 && whole[i-1] != '-'; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
+	}
+	if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
+		return whole + "." + fraction
+	}
+	return whole
 }
 
 // alertRunCounts describes the run. Compared rows include those without

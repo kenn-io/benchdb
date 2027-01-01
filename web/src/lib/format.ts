@@ -71,6 +71,9 @@ export function formatMeasurement(value: number | null, unit: string | null, mis
   if (unit === "B") {
     return formatBytes(value);
   }
+  if (unit === "B/s") {
+    return `${formatBytes(value)}/s`;
+  }
   if (unit === "s" || unit === "ns") {
     return formatDuration(value, unit);
   }

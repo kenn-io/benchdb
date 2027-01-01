@@ -16,7 +16,7 @@ type MachineList struct {
 func (r *Reader) ListMachines(ctx context.Context, repository string) (*MachineList, error) {
 	var scope *string
 	if repository != "" {
-		scope = &repository
+		scope = repositoryFilter(&repository)
 	}
 	machines, err := r.store.SelectBenchmarkMachines(ctx, scope)
 	if err != nil {

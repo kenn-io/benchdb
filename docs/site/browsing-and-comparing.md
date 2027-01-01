@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:50:19Z"}
 ---
 # Browsing and comparing
 
@@ -37,7 +37,8 @@ run reason, the machines, the run ID, the latest batch, the result count, any
 benchmark errors, and when the last result arrived. With all projects shown, a
 Project column names each run's repository. A summary line above the table
 counts runs, results, machines, and errors. The search box finds runs by commit
-SHA or by any part of a commit URL.
+SHA or by any part of a commit URL. A GitHub address with a whole SHA in it, such
+as a commit inside a pull request, also works.
 
 Each pull-request run shows a verdict when its
 [CI report](ci-reporting.md) against the fork point finds something to act on,
@@ -102,6 +103,7 @@ window. Statuses always use the full history.
 
 The table shows each benchmark's last value, point count, machines, status, and
 last commit. Click a column header to sort. Sorting covers loaded rows only.
+By value, benchmarks of one kind stay together: first times, then other units.
 On narrow screens the table drops to two lines per benchmark, and a **Sort**
 menu replaces the column headers.
 
@@ -154,16 +156,19 @@ A result-based link works only for a default-branch result.
 
 The controls above the chart choose the machine, the date range, the width of
 the band drawn around the rolling mean, and the y-axis. The range defaults to
-the last 90 days. The band defaults to ±2σ and can be ±1σ, ±3σ, or ±5σ. It is
-drawn on the chart only and does not change any status. The URL keeps changed
-controls as `range`, `date`, `from`, `to`, `sigma`, and `y_axis`. A summary line
-counts results, commits, outliers, and steps, and gives the dates of the first
-and last result.
+the last 90 days, or to a longer one if the page was opened from an older
+result. The band defaults to ±2σ and can be ±1σ, ±3σ, or ±5σ. It is drawn on
+the chart only and does not change any status. The URL keeps changed controls
+as `range`, `date`, `from`, `to`, `sigma`, and `y_axis`. A summary line counts
+results, commits, outliers, and steps, and gives the dates of the first and
+last result in the range.
 
 When more than one series is in view, such as several machines or a context
-change, the chart draws one line per series. Drag across the chart to zoom,
-and use **Reset zoom** to return. Click a point to open its result. The page
-checks for new results every 30 seconds and reports how many arrived.
+change, the chart draws one line per series. The chart of a single series also
+draws every repetition. When a result has very many, it draws an even selection
+of up to 200, always with the lowest and the highest. Drag across the chart to
+zoom, and use **Reset zoom** to return. Click a point to open its result. The
+page checks for new results every 30 seconds and reports how many arrived.
 **Refresh** checks right away.
 
 Users who can write results can fix a series' baseline from the chart of a
@@ -177,16 +182,17 @@ later results. See [regression analysis](regression-analysis.md) for how it is
 scored. This is separate from **set baseline**, which picks one point to
 compare against.
 
-The results table lists each point's time, commit, machine, value, distance from
-the rolling mean, and flags. **Outliers** and **Steps** filter the table before
-it is cut to 200 rows, so an old flagged point is easy to find. **Show more**
-adds 200 rows.
+The results table lists each point's commit time, commit, machine, value,
+distance from the rolling mean, and flags. **Outliers** and **Steps** filter
+the table before it is cut to 200 rows, so an old flagged point is easy to
+find. **Show more** adds 200 rows.
 
-Click a table row to select that point. The selected-point panel shows the
-commit, value, result ID, distance from the rolling mean, and flags, with
-**Open result**, **set baseline**, and **set contender** buttons. Once you set a
-baseline and a contender from the same machine, series, and unit, **Compare**
-opens the compare page for them.
+Click a table row to select that point. With the keyboard, press Enter on its
+time; focus moves to the selected-point panel. The panel shows the commit,
+value, result ID, time of measurement, distance from the rolling mean, and
+flags, with **Open result**, **set baseline**, and **set contender** buttons.
+Once you set a baseline and a contender from the same machine, series, and
+unit, **Compare** opens the compare page for them.
 
 Trend pages give a point's distance from its rolling mean in standard
 deviations, with its direction in words, such as `4.12σ worse`. The direction
@@ -226,7 +232,8 @@ records.
 
 A result page at `/results/<result_id>` shows one result. The top section gives
 the single value summary, the unit's direction, and how the value compares with
-the previous point in its history. It also lists iteration counts and
+the previous point in its history. If the result is not part of the history, it
+says why: excluded, failed, or not on the default branch. It also lists iteration counts and
 aggregates, the raw data and times counts, and any error. A chart shows the
 result's series, followed by diagnostic artifacts and the commit, run, and
 machine details.
@@ -247,14 +254,16 @@ the same authenticated result APIs that automation uses.
 ## Run and batch pages
 
 The run page at `/runs/<run_id>` shows the run's CI report. The report compares
-the run with the default-branch run at its fork point. When the run has no
+the run with the default-branch run at its fork point, and a run of the default
+branch with the one at the commit before it. When the run has no
 commit metadata, the server infers the baseline from the run alone. The run's
 results are listed below the report in a collapsed section, with links to each
 result, batch, and trend.
 
 The batch page at `/batches/<batch_id>` lists the runs in one batch, with their
 reasons, commits, result counts, errors, and CI report links. Below that it
-lists the batch's results, with **Load more** for long batches.
+lists the batch's results, with **Load more** for long batches. The counts cover
+the loaded results; the line above the table then starts with "First".
 
 ## History CSV export
 
@@ -278,7 +287,8 @@ check a change by hand or to follow a link from a CI report row.
 Without result IDs in the URL, the page walks you through a choice:
 
 1. Choose a benchmark. The list follows the Benchmarks page order, regressions
-   first, and the search box matches names and tags.
+   first, and the search box matches names and tags. **Load more** adds the next
+   200. If the list has benchmarks of several projects, each one names its own.
 2. Choose a machine and history when the benchmark has more than one.
 3. Pick a baseline commit and a contender commit, then select **Compare**.
 

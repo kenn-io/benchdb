@@ -31,6 +31,7 @@ export interface SeriesPoint {
   resultTimestampMs: number;
   /** chartMs is the plotted instant: commit time, else result (run) time. */
   chartMs: number;
+  /** measurements are the repetitions to draw, a selection if there are many. */
   measurements: number[];
   svs: number;
   unit: string | null;
@@ -73,12 +74,27 @@ function toPointStats(zsRaw: ZScoreStats): PointStats {
   };
 }
 
-function sampleMeasurements(sample: HistorySample): number[] {
+/** A result can hold thousands of repetitions. The chart draws each one it gets,
+ * and beyond these numbers they only cover each other and slow the page down. */
+const MAX_REPETITIONS = 200;
+const MAX_SERIES_REPETITIONS = 20_000;
+const MIN_REPETITIONS = 20;
+
+/** pickRepetitions returns at most limit values, spread evenly over the sorted
+ * ones, so the lowest and the highest are always among them. */
+function pickRepetitions(values: number[], limit: number): number[] {
+  if (values.length <= limit) return values;
+  const sorted = [...values].sort((a, b) => a - b);
+  return Array.from({ length: limit }, (_, i) => sorted[Math.round((i * (sorted.length - 1)) / (limit - 1))]!);
+}
+
+function sampleMeasurements(sample: HistorySample, limit: number): number[] {
   const data = (sample as HistorySample & { data?: number[] | null }).data;
-  return Array.isArray(data) ? data.filter(Number.isFinite) : [];
+  return Array.isArray(data) ? pickRepetitions(data.filter(Number.isFinite), limit) : [];
 }
 
 export function toSeriesPoints(samples: HistorySample[]): SeriesPoint[] {
+  const limit = Math.min(MAX_REPETITIONS, Math.max(MIN_REPETITIONS, Math.floor(MAX_SERIES_REPETITIONS / samples.length)));
   return samples.map((s) => {
     const stats = toPointStats(s.zscorestats);
     stats.beginsChange ||= s.change_annotations["begins_distribution_change"] === true;
@@ -89,7 +105,7 @@ export function toSeriesPoints(samples: HistorySample[]): SeriesPoint[] {
       commitTimestampMs: toMs(s.commit_timestamp),
       resultTimestampMs: Date.parse(s.result_timestamp),
       chartMs: Date.parse(s.commit_timestamp ?? s.result_timestamp),
-      measurements: sampleMeasurements(s),
+      measurements: sampleMeasurements(s, limit),
       svs: s.single_value_summary,
       unit: s.unit,
       runTags: s.run_tags,
@@ -287,7 +303,8 @@ export interface TrendTooltip {
 
 const metadataDisplayLimit = 6;
 
-function metadataValue(value: unknown): string {
+/** metadataValue renders one value of run tags or info, which can be nested. */
+export function metadataValue(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === null || typeof value === "number" || typeof value === "boolean") {
     return String(value);

@@ -128,6 +128,7 @@ type Store interface {
 	GetCIReportCommit(ctx context.Context, repository, sha string) (CIReportCommitRow, error)
 	SelectLatestDefaultCommit(ctx context.Context, repository string) (CIReportCommitRow, error)
 	SelectCIReportBaselineAncestry(ctx context.Context, repository, sha string, limit int32) ([]CIReportCommitRow, error)
+	SelectCIReportDefaultBranchAncestryByTimestamp(ctx context.Context, repository string, beforeTimestamp time.Time, beforeSHA string, limit int32) ([]CIReportCommitRow, error)
 	CountCIReportRows(ctx context.Context, runs []CIReportRunKey) (int64, error)
 	SelectCIReportCandidateRows(ctx context.Context, runs []CIReportRunKey) ([]CIReportCandidateRow, error)
 	SelectCIReportRows(ctx context.Context, runs []CIReportRunKey, baselineRuns []CIReportRunKey) ([]CIReportResultRow, error)
@@ -752,6 +753,7 @@ type ResultListRow struct {
 	Data                  []*float64
 	Error                 []byte
 	HistoryFingerprint    string
+	CommitRepoUrl         string
 	CaseName              string
 	CaseTags              []byte
 	CommitSha             *string

@@ -4,6 +4,7 @@ import type { BenchmarkListItem } from "../api/benchdb";
 import {
   formatChange,
   formatDate,
+  formatDateTime,
   formatSVS,
   groupByRepository,
   mergeRows,
@@ -87,6 +88,12 @@ describe("formatting", () => {
   it("formatDate renders a local short date", () => {
     expect(formatDate("2024-01-07T12:00:00Z", "en-US")).toMatch(/Jan 7, 2024|Jan 8, 2024/);
   });
+  it("formatDateTime renders a local time, with the year unless it is this one", () => {
+    const local = new Date(2024, 10, 20, 21, 30);
+    expect(formatDateTime(local.getTime(), "en-US")).toMatch(/^Nov 20, 2024, 9:30\sPM$/);
+    local.setFullYear(new Date().getFullYear());
+    expect(formatDateTime(local.getTime(), "en-US")).toMatch(/^Nov 20, 9:30\sPM$/);
+  });
   it("tagsText sorts keys and omits requested ones", () => {
     expect(tagsText({ b: 2, a: "x", name: "n" }, ["name"])).toBe("a=x · b=2");
     expect(tagsText({})).toBe("");
@@ -122,6 +129,13 @@ describe("sortRows", () => {
   it("sorts by name asc and desc", () => {
     expect(sortRows(rows, { key: "name", dir: "asc" }).map((r) => r.name)).toEqual(["a", "b", "c"]);
     expect(sortRows(rows, { key: "name", dir: "desc" }).map((r) => r.name)).toEqual(["c", "b", "a"]);
+  });
+  it("sorts values of one kind together, and times by their length", () => {
+    const row = (benchmarkId: string, latestSVS: number | null, unit: string | null) => ({ ...rows[0]!, benchmarkId, latestSVS, unit });
+    const mixed = [row("2 s", 2, "s"), row("none", 1, null), row("5 B", 5, "B"), row("40 ns", 40, "ns"), row("failed", null, "s"), row("500 µs", 500_000, "ns"), row("3 B", 3, "B")];
+    const order = (dir: "asc" | "desc") => sortRows(mixed, { key: "svs", dir }).map((r) => r.benchmarkId);
+    expect(order("asc")).toEqual(["40 ns", "500 µs", "2 s", "3 B", "5 B", "none", "failed"]);
+    expect(order("desc")).toEqual(["2 s", "500 µs", "40 ns", "5 B", "3 B", "none", "failed"]);
   });
   it("sorts numbers and keeps a null SVS last in both directions", () => {
     expect(sortRows(rows, { key: "svs", dir: "asc" }).map((r) => r.benchmarkId)).toEqual(["f3", "f1", "f2"]);

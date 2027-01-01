@@ -246,6 +246,16 @@ describe("ResultPage", () => {
     expect(screen.queryByRole("link", { name: /explore full series/i })).toBeNull();
   });
 
+  it.each([
+    ["Excluded from history", { change_annotations: { exclude_from_history: true } }],
+    ["Failed", { error: { message: "out of memory" }, single_value_summary: null }],
+    ["Not in default-branch history", {}],
+  ])("says why a result has no place in the history: %s", async (headline, over) => {
+    mockPage({ ...detail, ...over } as ResultDetail, readOnlyCapabilities, [history[0]!]);
+    render(ResultPage, { props: { resultId: "r1" } });
+    expect(await screen.findByText(headline)).toBeInTheDocument();
+  });
+
   it("shows write actions when auth-disabled dev mode allows result writes", async () => {
     mockPage(detail, authDisabledCapabilities);
 

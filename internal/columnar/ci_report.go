@@ -90,6 +90,21 @@ SELECT `+ciCommitColumns+` FROM ancestry ORDER BY depth`, literal(repository), l
 	return collectRows(ctx, s.snapshot, `SELECT * FROM postgres_query('pg',`+literal(query)+`)`, nil, scanCICommit)
 }
 
+func (s *Store) SelectCIReportDefaultBranchAncestryByTimestamp(
+	ctx context.Context, repository string, beforeTimestamp time.Time, beforeSHA string, limit int32,
+) ([]storage.CIReportCommitRow, error) {
+	if s.snapshot == nil {
+		return s.Store.SelectCIReportDefaultBranchAncestryByTimestamp(ctx, repository, beforeTimestamp, beforeSHA, limit)
+	}
+	ts := beforeTimestamp.UTC().Format("2006-01-02 15:04:05.999999")
+	query := fmt.Sprintf(`SELECT `+ciCommitColumns+` FROM "commit" WHERE repository=%s
+AND "timestamp" IS NOT NULL AND sha=fork_point_sha
+AND ("timestamp",sha)<(TIMESTAMP %s,%s)
+ORDER BY "timestamp" DESC,sha DESC LIMIT %d`,
+		literal(repository), literal(ts), literal(beforeSHA), limit)
+	return collectRows(ctx, s.snapshot, `SELECT * FROM postgres_query('pg',`+literal(query)+`)`, nil, scanCICommit)
+}
+
 func ciRunKeys(runs []storage.CIReportRunKey) ([]string, []string) {
 	ids, commits := make([]string, len(runs)), make([]string, len(runs))
 	for i, run := range runs {

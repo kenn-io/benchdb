@@ -81,6 +81,14 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		HistoryFingerprint: "commitless-fingerprint", Timestamp: oldCommitAt, Unit: baseline.Unit, Data: []*float64{new(1.25)},
 	})
 	require.NoError(t, err)
+	oddTags, err := pg.GetOrCreateCase(ctx, "odd_tags", []byte(`{"path":"bench\\input.csv","query":"SELECT \"city\"","fill":"95% full","nodes":"100\\nodes"}`))
+	require.NoError(t, err)
+	_, err = pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: oddTags, ContextID: baseline.ContextID, InfoID: baseline.InfoID, HardwareID: baseline.HardwareID,
+		RunID: "odd-tags", RunTags: []byte(`{}`), CommitID: &oldCommitID, CommitRepoUrl: "https://example.test/old-repository",
+		HistoryFingerprint: "odd-tags-fingerprint", Timestamp: oldCommitAt, Unit: baseline.Unit, Data: []*float64{new(1.25)},
+	})
+	require.NoError(t, err)
 	verdicts := service.NewVerdicts(pg, 0)
 	for {
 		claimed, err := verdicts.Process(ctx)
@@ -195,6 +203,22 @@ func TestAnalyticalReadsMatchPostgresAcrossArchive(t *testing.T) {
 		}},
 		{"series-search", func(st storage.Store) (any, error) {
 			return st.SelectSeriesPage(ctx, storage.SeriesListParams{Q: new("ingest"), ActiveUntil: &asOf, PageSize: 100})
+		}},
+		{"series-search-odd-text", func(st storage.Store) (any, error) {
+			var found []string
+			for _, text := range []string{"odd_tags", "odd-tags", `bench\input`, `select "CITY"`, "95% full", "95!% full", `"`, `\n`, "\n"} {
+				for _, until := range []*time.Time{nil, &asOf} { // the catalog's list, and the one of a time window
+					page, err := st.SelectSeriesPage(ctx, storage.SeriesListParams{Q: &text, ActiveUntil: until, PageSize: 100})
+					if err != nil {
+						return nil, err
+					}
+					for _, row := range page {
+						found = append(found, text+": "+row.HistoryFingerprint)
+					}
+				}
+			}
+			assert.Len(t, found, 12, "six of the texts are in the name or a tag")
+			return found, nil
 		}},
 		{"series-fingerprint-display-filter", func(st storage.Store) (any, error) {
 			return st.SelectSeriesPage(ctx, storage.SeriesListParams{Fingerprint: &summary.Fingerprint, Hardware: new("missing-machine"), PageSize: 1})
