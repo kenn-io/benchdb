@@ -21,7 +21,8 @@ func TestIngesterCoalesceRetriesFollowerWhenLeaderCancels(t *testing.T) {
 
 		leaderErr := make(chan error, 1)
 		go func() {
-			leaderErr <- ing.coalesce(leaderCtx, "same-run", func() error {
+			leaderErr <- ing.coalesce(leaderCtx, "same-run", func(retrying bool) error {
+				assert.False(t, retrying, "initial leader must not be marked retrying")
 				attempts.Add(1)
 				<-leaderCtx.Done()
 				return leaderCtx.Err()
@@ -35,7 +36,8 @@ func TestIngesterCoalesceRetriesFollowerWhenLeaderCancels(t *testing.T) {
 			ch := make(chan error, 1)
 			followerErrs[idx] = ch
 			go func() {
-				ch <- ing.coalesce(t.Context(), "same-run", func() error {
+				ch <- ing.coalesce(t.Context(), "same-run", func(retrying bool) error {
+					assert.True(t, retrying, "promoted follower must be marked retrying so it bypasses HasRunCommitResult")
 					attempts.Add(1)
 					<-releaseRetry
 					return nil
@@ -71,7 +73,8 @@ func TestIngesterCoalesceRetriesFollowerWhenLeaderSwallowsCancelError(t *testing
 		var attempts atomic.Int32
 		leaderDone := make(chan error, 1)
 		go func() {
-			leaderDone <- ing.coalesce(leaderCtx, "swallowed-cancel", func() error {
+			leaderDone <- ing.coalesce(leaderCtx, "swallowed-cancel", func(retrying bool) error {
+				assert.False(t, retrying)
 				attempts.Add(1)
 				<-leaderCtx.Done()
 				return nil
@@ -81,7 +84,8 @@ func TestIngesterCoalesceRetriesFollowerWhenLeaderSwallowsCancelError(t *testing
 
 		followerDone := make(chan error, 1)
 		go func() {
-			followerDone <- ing.coalesce(t.Context(), "swallowed-cancel", func() error {
+			followerDone <- ing.coalesce(t.Context(), "swallowed-cancel", func(retrying bool) error {
+				assert.True(t, retrying)
 				attempts.Add(1)
 				return nil
 			})

@@ -867,6 +867,35 @@ func TestCIReportForkPointUsesTheMergedBase(t *testing.T) {
 		require.NotNil(t, report.Runs[0].BaselineError)
 		assert.Equal(t, service.CIReportBaselineErrorIncompleteAncestry, report.Runs[0].BaselineError.Code)
 	})
+
+	t.Run("timestamped unconfirmed merged base returns incomplete_ancestry instead of no_baseline_run", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		commits := provider(true)
+		ing := service.NewIngester(store, commits)
+		unconfirmedBase := sha('8')
+		// Commit has a timestamp (as LocalProvider records) but no fork point or parent.
+		_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+			Sha: unconfirmedBase, Repository: testRepo, Timestamp: new(t0.Add(130 * time.Hour)),
+		})
+		require.NoError(t, err)
+		ciSubmit(t, ing, ctx, "main-3", main3, 9.8)
+
+		req := machineReq(samples(15.05, 16.05, 17.05), "s")
+		req.RunID, req.BatchID, req.GitHub.Commit = "pr-run", "pr-batch", pr
+		req.RunTags = map[string]any{"measurement-mode": "merged-main", "base-sha": unconfirmedBase}
+		_, err = ing.Submit(ctx, req)
+		require.NoError(t, err)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: pr, Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		require.Len(t, report.Runs, 1)
+		assert.Nil(t, report.Runs[0].BaselineCommit)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorIncompleteAncestry, report.Runs[0].BaselineError.Code)
+	})
 }
 
 func TestCIReportWithoutForkPointOrMergedBaseNeedsAction(t *testing.T) {

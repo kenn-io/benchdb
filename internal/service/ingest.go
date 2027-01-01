@@ -385,8 +385,10 @@ type inflightLookup struct {
 // coalesce runs fn once per key across concurrent submissions so parallel
 // shards for one run do not fire duplicate GitHub lookups. If the leader's
 // context ends before the lookup completes, waiting followers whose own
-// context is still active retry instead of inheriting the cancellation.
-func (i *Ingester) coalesce(ctx context.Context, key string, fn func() error) error {
+// context is still active retry with retrying=true instead of inheriting the
+// cancellation.
+func (i *Ingester) coalesce(ctx context.Context, key string, fn func(retrying bool) error) error {
+	retrying := false
 	for {
 		i.mu.Lock()
 		if call, ok := i.inflight[key]; ok {
@@ -395,6 +397,7 @@ func (i *Ingester) coalesce(ctx context.Context, key string, fn func() error) er
 			case <-call.done:
 				if call.leaderCanceled {
 					if ctx.Err() == nil {
+						retrying = true
 						continue
 					}
 					return ctx.Err()
@@ -421,7 +424,7 @@ func (i *Ingester) coalesce(ctx context.Context, key string, fn func() error) er
 				i.mu.Unlock()
 				close(call.done)
 			}()
-			call.err = fn()
+			call.err = fn(retrying)
 		}()
 		return call.err
 	}
@@ -475,13 +478,19 @@ func (i *Ingester) resolveCommit(ctx, enrichCtx context.Context, req SubmitReque
 	if err == nil {
 		if !isDefaultBranchCommit(state) && (state.Timestamp != nil || state.ForkPointSha != nil) && req.GitHub.PRNumber == nil {
 			key := "recheck\x00" + repoURL + "\x00" + state.Sha + "\x00" + req.RunID
-			if err := i.coalesce(enrichCtx, key, func() error {
-				seen, seenErr := i.store.HasRunCommitResult(ctx, req.RunID, state.ID)
-				if seenErr != nil {
-					return fmt.Errorf("check run commit: %w", seenErr)
-				}
-				if seen {
-					return nil
+			if err := i.coalesce(enrichCtx, key, func(retrying bool) error {
+				if retrying {
+					if fresh, freshErr := i.store.GetCommitState(ctx, state.Sha, repoURL); freshErr == nil && isDefaultBranchCommit(fresh) {
+						return nil
+					}
+				} else {
+					seen, seenErr := i.store.HasRunCommitResult(ctx, req.RunID, state.ID)
+					if seenErr != nil {
+						return fmt.Errorf("check run commit: %w", seenErr)
+					}
+					if seen {
+						return nil
+					}
 				}
 				return i.recheckCommitForDefaultBranch(ctx, enrichCtx, req, repoURL, state)
 			}); err != nil {
@@ -597,8 +606,8 @@ func (i *Ingester) ensureMergedBaseCommit(
 		return nil
 	}
 	key := "base\x00" + repoURL + "\x00" + baseSHA + "\x00" + req.RunID
-	err := i.coalesce(enrichCtx, key, func() error {
-		if commitID != nil {
+	err := i.coalesce(enrichCtx, key, func(retrying bool) error {
+		if !retrying && commitID != nil {
 			seen, err := i.store.HasRunCommitResult(ctx, req.RunID, *commitID)
 			if err != nil {
 				return fmt.Errorf("check run commit for merged base: %w", err)
