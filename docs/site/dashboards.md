@@ -154,6 +154,7 @@ Each cell is the newest result for its row and column, and links to it.
 - **What the rows and columns leave open** gets a table of its own. With several
   benchmarks, the first section above has one table for each of them.
 - A click on a column's heading sorts by it: the best first, then the worst.
+  Times come before sizes and other units.
 
 ### Compare releases
 

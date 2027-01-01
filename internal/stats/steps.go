@@ -78,7 +78,7 @@ func Steps(values []float64) []Step {
 		older, newer := levels[i-1], levels[i]
 		before, after := older.last(logs, stepLevelWindow), newer.first(logs, stepLevelWindow)
 		jump := newer.first(logs, stepEdge) - older.last(logs, stepEdge)
-		if math.Abs(math.Expm1(after-before))*100 < MinStepPercent*(1-rounding) || jump/(after-before) < stepAbruptness {
+		if !AtLeastPercent(math.Expm1(after-before)*100, MinStepPercent) || jump/(after-before) < stepAbruptness {
 			continue
 		}
 		steps = append(steps, Step{

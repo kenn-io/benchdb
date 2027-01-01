@@ -263,7 +263,8 @@ func TestTableJudgesAChangeTheSameInEveryUnit(t *testing.T) {
 		"smaller":     {"s", [2]float64{1, 1.0299}, "unchanged"},
 		"faster":      {"s", [2]float64{0.1, 0.097}, "improved"},
 		"allocations": {"B", [2]float64{0, 64}, "regressed"},
-		"none":        {"B", [2]float64{0, 0}, "unchanged"},
+		"zero":        {"B", [2]float64{0, 0}, "unchanged"},
+		"terabyte":    {"B", [2]float64{1e12, 1.03e12 - 1}, "unchanged"},
 	}
 	for name, change := range changes {
 		for i, value := range change.values {
@@ -277,14 +278,14 @@ func TestTableJudgesAChangeTheSameInEveryUnit(t *testing.T) {
 		name, _, _ := strings.Cut(row.Label, " ")
 		before, after := row.Cells[0], row.Cells[1]
 		assert.Equal(t, changes[name].status, after.Status, name)
-		if name == "allocations" {
-			assert.Nil(t, after.ChangePercent, "a change from 0 has no percentage")
-			assert.Nil(t, after.FromBestPercent)
-			assert.True(t, before.Best)
-			assert.False(t, after.Best)
+		if before.Value != 0 {
+			assert.NotNil(t, after.ChangePercent, name)
 			continue
 		}
-		assert.NotNil(t, after.ChangePercent, name)
+		assert.Nil(t, after.ChangePercent, "0 has no percentage")
+		assert.Nil(t, after.FromBestPercent)
+		assert.True(t, before.Best)
+		assert.Equal(t, name == "zero", after.Best)
 	}
 }
 

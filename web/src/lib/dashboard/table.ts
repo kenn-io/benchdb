@@ -1,4 +1,5 @@
 import type { TableCell, TableRow } from "../api/benchdb";
+import { inBaseUnit, unitGroup } from "../format";
 import { changeStatus } from "./transform";
 
 /** Which column orders the rows, and whether its best value comes first. */
@@ -22,17 +23,20 @@ export function cellAt(row: TableRow, column: number): TableCell | undefined {
   return row.cells.find((cell) => cell.column === column);
 }
 
-/** sortRows orders rows by one column. Rows without a result there come last, either way. */
+/** sortRows orders rows by one column. Rows without a result there come last, either
+ * way. Units stay together, times first, because a time and a size have no order. */
 export function sortRows(rows: readonly TableRow[], { column, reversed }: TableSort): TableRow[] {
   if (column === null) return reversed ? [...rows].reverse() : [...rows];
   const rank = (row: TableRow) => {
     const cell = cellAt(row, column);
-    return cell === undefined ? null : cell.less_is_better ? cell.value : -cell.value;
+    if (cell === undefined) return null;
+    const value = inBaseUnit(cell.value, cell.unit);
+    return { unit: unitGroup(cell.unit), worse: cell.less_is_better ? value : -value };
   };
   return [...rows].sort((a, b) => {
     const [x, y] = [rank(a), rank(b)];
     if (x === null || y === null) return Number(x === null) - Number(y === null);
-    return reversed ? y - x : x - y;
+    return x.unit.localeCompare(y.unit) || (reversed ? y.worse - x.worse : x.worse - y.worse);
   });
 }
 

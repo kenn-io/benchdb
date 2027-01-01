@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/benchdb/internal/commit"
+	"go.kenn.io/benchdb/internal/stats"
 	"go.kenn.io/benchdb/internal/storage"
 )
 
@@ -36,13 +37,6 @@ const (
 	maxTableParts   = 50
 	maxTableRows    = 500
 	maxTableColumns = 50
-
-	// minChangePercent is the smallest change with a status, as for a lasting change.
-	minChangePercent = 3
-	// percentRounding is more than the error of a calculated percentage. Without
-	// it, a change of exactly 3 percent can have a status in nanoseconds and none
-	// in seconds, which have no exact float64.
-	percentRounding = 1e-9
 )
 
 // ErrTableTooLarge reports a table with too many rows, columns, or parts.
@@ -486,21 +480,18 @@ func compareCells(cells []TableCell, ordered bool) {
 
 // changePercent returns nil for a change from 0, which has no size in percent.
 func changePercent(before, after float64) *float64 {
-	switch before {
-	case after:
-		return new(0.0)
-	case 0:
+	if before == 0 {
 		return nil
-	default:
-		return new(clampInf((after - before) / math.Abs(before) * 100))
 	}
+	return new(clampInf((after - before) / math.Abs(before) * 100))
 }
 
-// changeStatus says what a change means. Every change from 0 counts.
+// changeStatus says what a change means. It counts from the same size on as a
+// lasting change, and every change from 0 counts.
 func changeStatus(before, after float64, lessIsBetter bool) string {
 	percent := changePercent(before, after)
 	switch {
-	case percent != nil && math.Abs(*percent) < minChangePercent-percentRounding:
+	case before == after || percent != nil && !stats.AtLeastPercent(*percent, stats.MinStepPercent):
 		return "unchanged"
 	case (after < before) == lessIsBetter:
 		return statusImproved

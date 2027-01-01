@@ -23,6 +23,15 @@ describe("sorting a table", () => {
     expect(labels(sortRows(rows, nextSort(second, 0)))).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("compares seconds with nanoseconds, and keeps times apart from sizes", () => {
+    const mixed = [
+      row("500 µs", cell(0, 500_000, { unit: "ns" })), row("5 B", cell(0, 5, { unit: "B" })), row("2 s", cell(0, 2)),
+      row("3 B", cell(0, 3, { unit: "B" })), row("40 ns", cell(0, 40, { unit: "ns" })), row("none"),
+    ];
+    expect(labels(sortRows(mixed, { column: 0, reversed: false }))).toEqual(["40 ns", "500 µs", "2 s", "3 B", "5 B", "none"]);
+    expect(labels(sortRows(mixed, { column: 0, reversed: true }))).toEqual(["2 s", "500 µs", "40 ns", "5 B", "3 B", "none"]);
+  });
+
   it("takes the highest value for the best where higher is better", () => {
     const rates = [row("slow", cell(0, 1, { less_is_better: false })), row("fast", cell(0, 5, { less_is_better: false }))];
     expect(labels(sortRows(rates, { column: 0, reversed: false }))).toEqual(["fast", "slow"]);
@@ -49,6 +58,8 @@ describe("the distance from the best", () => {
     for (const best of [0.1, 1]) {
       expect(behindBest(cell(0, 1, { from_best_percent: ((best * 1.03 - best) / best) * 100 }))).toBeCloseTo(3);
     }
+    // One byte less than 3% of a terabyte.
+    expect(behindBest(cell(0, 1, { from_best_percent: ((1.03e12 - 1 - 1e12) / 1e12) * 100 }))).toBeNull();
     expect(behindBest(cell(0, 1, { from_best_percent: 6 }))).toBe(6);
     expect(behindBest(cell(0, 1, { from_best_percent: -6, less_is_better: false }))).toBe(6);
   });

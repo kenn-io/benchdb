@@ -81,6 +81,16 @@ export function formatMeasurement(value: number | null, unit: string | null, mis
   return unit === null ? text : `${text} ${unit}`;
 }
 
+/** unitGroup is the same for units whose values compare. Times sort before any unit's name. */
+export function unitGroup(unit: string | null): string {
+  return unit === "s" || unit === "ns" ? "" : (unit ?? "none");
+}
+
+/** inBaseUnit makes the values of a unit group comparable: it turns nanoseconds into seconds. */
+export function inBaseUnit(value: number, unit: string | null): number {
+  return unit === "ns" ? value / 1e9 : value;
+}
+
 export function exactMeasurement(value: number, unit: string | null): string {
   const text = formatNumber(value, 20);
   return unit === null ? text : `${text} ${unit}`;
