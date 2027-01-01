@@ -106,6 +106,21 @@ func (p *GitHubProvider) Resolve(ctx context.Context, req Request) (*Info, error
 	return info, nil
 }
 
+// EnrichAndBackfill resolves commit metadata from GitHub and enqueues any
+// default-branch ancestry backfill, returning the enrichment error instead of
+// degrading to an unknown commit row. Callers use it when re-checking an
+// already-known off-branch commit or resolving a run's base-sha tag.
+func (p *GitHubProvider) EnrichAndBackfill(ctx context.Context, req Request) (*Info, error) {
+	info, job, err := p.Enrich(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if p.backfill != nil && job != nil {
+		p.backfill.Enqueue(*job)
+	}
+	return info, nil
+}
+
 // Enrich resolves commit metadata from GitHub and returns any default-branch
 // backfill job the caller may choose to enqueue. The job starts at the parent of
 // a default-branch commit, or at the fork point of any other commit, so that a

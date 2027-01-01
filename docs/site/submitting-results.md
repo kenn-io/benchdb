@@ -2,7 +2,7 @@
 type: Guide
 title: Submitting results
 description: Publish result JSON and diagnostic attachments with the BenchDB CLI.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-01T14:25:00Z"}
 ---
 # Submitting results
 
@@ -104,10 +104,10 @@ Only results for commits on the default branch enter a benchmark's history.
   called. A CI job that sends `github.branch` on every run, `main` included,
   gets no history for `main`. Leave both fields out for default-branch runs.
 
-The first result for a commit decides this for good. If you benchmark a commit on
-a branch and then fast-forward `main` to it, results for that commit never enter
-the history of `main`, and `benchdb admin repair-commits` does not change that.
-Squash and rebase merges create new commits, so they are not affected.
+If a commit is first benchmarked on a branch or in a merge queue and `main`
+later fast-forwards to that same commit, BenchDB promotes it to the default
+branch when a new run submits results for it (without `github.pr_number`) or
+when a newer default-branch commit backfills its ancestry.
 
 ## Values BenchDB cannot store
 

@@ -68,10 +68,19 @@ type Store interface {
 	GetOrCreateInfo(ctx context.Context, tags []byte) (string, error)
 	GetOrCreateHardware(ctx context.Context, p InsertHardwareParams) (string, error)
 	GetOrCreateCommit(ctx context.Context, p InsertCommitParams) (string, error)
+	// UpsertDefaultBranchCommit inserts a default-branch commit or promotes an
+	// existing off-branch or unknown commit row to the default branch.
+	UpsertDefaultBranchCommit(ctx context.Context, p InsertCommitParams) (string, error)
 	// GetCommitID returns the id of the commit row with the given sha and
 	// (normalized) repository URL. Missing row -> ErrNotFound. The ingester
 	// uses it to short-circuit GitHub enrichment for known commits.
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
+	// GetCommitState returns the id, sha, timestamp, and fork point of the
+	// commit row with the given sha and repository. Missing row -> ErrNotFound.
+	GetCommitState(ctx context.Context, sha, repository string) (CommitState, error)
+	// HasRunCommitResult reports whether runID already has an active result
+	// attached to commitID.
+	HasRunCommitResult(ctx context.Context, runID, commitID string) (bool, error)
 	// FullCommitSHA returns the full SHA of the repository's only stored commit
 	// that starts with prefix, in lowercase. None or several ->
 	// ErrNotFound.
@@ -166,6 +175,14 @@ type InsertHardwareParams struct {
 	GpuProductNames   []string
 	Info              []byte
 	OptionalInfo      []byte
+}
+
+// CommitState is the stored classification of a commit row.
+type CommitState struct {
+	ID           string
+	Sha          string
+	Timestamp    *time.Time
+	ForkPointSha *string
 }
 
 // InsertCommitParams is the columns for get-or-create of a commit row, keyed on

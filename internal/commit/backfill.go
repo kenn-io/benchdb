@@ -24,7 +24,7 @@ const backfillCheckDepth = 10_000
 // satisfies it.
 type BackfillStore interface {
 	FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error)
-	GetOrCreateCommit(ctx context.Context, p storage.InsertCommitParams) (string, error)
+	UpsertDefaultBranchCommit(ctx context.Context, p storage.InsertCommitParams) (string, error)
 }
 
 // Backfiller catches up default-branch ancestry asynchronously: one in-flight
@@ -182,7 +182,8 @@ func (b *Backfiller) firstMissing(job BackfillJob, sha string) (string, error) {
 }
 
 // insertOne parses and upserts one backfilled commit: on the default branch by
-// definition (fork_point_sha = own sha), conflict-do-nothing via get-or-create.
+// definition (fork_point_sha = own sha), promoting any earlier off-branch or
+// unknown row for that commit.
 func (b *Backfiller) insertOne(job BackfillJob, cj commitJSON) error {
 	parsed, err := parseCommit(cj)
 	if err != nil {
@@ -193,7 +194,7 @@ func (b *Backfiller) insertOne(job BackfillJob, cj commitJSON) error {
 	sha := cj.Sha
 	branch := job.DefaultBranch
 	ts := parsed.Timestamp
-	_, err = b.store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+	_, err = b.store.UpsertDefaultBranchCommit(ctx, storage.InsertCommitParams{
 		Sha:          sha,
 		Parent:       parsed.Parent,
 		Repository:   job.RepoURL,

@@ -674,26 +674,43 @@ func (r *CIReporter) selectBaselineRuns(
 			continue
 		}
 		// A merged-main run's recorded base is tried first, so it still finds
-		// a baseline when enrichment never recorded the fork point.
+		// a baseline when enrichment never recorded the fork point. When a
+		// valid base-sha is present and its ancestry is missing or has no
+		// baseline run, report that error instead of silently falling back to
+		// the fork point and charging changes on main to the pull request.
 		dependency := ciReportBaselineDependency{bounded: true}
 		if baseline == CIReportBaselineForkPoint && !knownDefaultBranchRun(run) {
-			merged, mergedFallbacks, ancestry, tagged, ok, err := r.mergedBaseRun(ctx, run, contendersByRun[run.RunID], derefString(run.CommitForkPointSha))
+			merged, mergedFallbacks, ancestry, baseSHA, ok, err := r.mergedBaseRun(ctx, run, contendersByRun[run.RunID], derefString(run.CommitForkPointSha))
 			if err != nil {
 				return nil, err
 			}
-			if tagged {
+			if baseSHA != "" {
 				// A recorded base not in BenchDB yet leaves the search
 				// unbounded; its arrival would change it.
 				dependency.examine(ancestry)
-			}
-			if ok {
-				runID := merged.runID
-				selection.baselineRunID = &runID
-				selection.baselineCommitID = merged.commitID
-				selection.fallbackBaselines = ciReportFallbackRunKeys(mergedFallbacks)
-				selection.commit = &merged.commit
-				selection.commitsSkipped = ciReportSkippedCommits(ancestry, merged.depth)
-				dependency.historyUntil = ciReportLatestCommitTime(merged, mergedFallbacks)
+				if ok {
+					runID := merged.runID
+					selection.baselineRunID = &runID
+					selection.baselineCommitID = merged.commitID
+					selection.fallbackBaselines = ciReportFallbackRunKeys(mergedFallbacks)
+					selection.commit = &merged.commit
+					selection.commitsSkipped = ciReportSkippedCommits(ancestry, merged.depth)
+					dependency.historyUntil = ciReportLatestCommitTime(merged, mergedFallbacks)
+					selection.dependency = dependency
+					selections[run.RunID] = selection
+					continue
+				}
+				if len(ancestry) == 0 {
+					selection.baselineError = &CIReportBaselineError{
+						Code:      CIReportBaselineErrorUnknownCandidate,
+						Message:   fmt.Sprintf("merged base commit %s is not in BenchDB yet", baseSHA),
+						RunID:     run.RunID,
+						Baseline:  baseline,
+						CommitSHA: run.CommitSha,
+					}
+				} else {
+					selection.baselineError = noBaselineRunError(run, baseline, ancestry)
+				}
 				selection.dependency = dependency
 				selections[run.RunID] = selection
 				continue
@@ -917,39 +934,32 @@ func isLocalDefaultBranchCommit(c storage.CIReportCommitRow) bool {
 		c.Message == ""
 }
 
-// mergedBaseRun finds the fork_point baseline for a run measured on merged
-// main: the default-branch measurement nearest at or before the commit named
-// by its base-sha tag. Comparing against the fork point would charge every
-// default-branch change between the fork point and that commit to the pull
-// request. It reports false when the run has no such tag, when the tag names
-// the fork point itself, or when no measurement is found, so the caller falls
-// back to the fork point.
-// mergedBaseRun searches from a merged-main run's recorded base. tagged
-// reports whether the run records a usable base, so the search ran, even when
-// the base is not in BenchDB yet.
+// mergedBaseRun searches from a merged-main run's recorded base. baseSHA is
+// non-empty when the run records a valid base-sha different from its fork
+// point, even when that commit is not in BenchDB yet.
 func (r *CIReporter) mergedBaseRun(
 	ctx context.Context,
 	run storage.CIReportRunRow,
 	contenderRows []storage.CIReportResultRow,
 	forkPointSHA string,
-) (candidate ciReportBaselineCandidate, fallbacks map[string]ciReportBaselineCandidate, ancestry []storage.CIReportCommitRow, tagged, ok bool, err error) {
+) (candidate ciReportBaselineCandidate, fallbacks map[string]ciReportBaselineCandidate, ancestry []storage.CIReportCommitRow, baseSHA string, ok bool, err error) {
 	tags, err := jsonObject(run.RunTags)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, nil, false, false, fmt.Errorf("decode run tags for %s: %w", run.RunID, err)
+		return ciReportBaselineCandidate{}, nil, nil, "", false, fmt.Errorf("decode run tags for %s: %w", run.RunID, err)
 	}
 	base, _ := tags[mergedBaseTag].(string)
 	if !fullSHA.MatchString(base) || base == forkPointSHA {
-		return ciReportBaselineCandidate{}, nil, nil, false, false, nil
+		return ciReportBaselineCandidate{}, nil, nil, "", false, nil
 	}
 	ancestry, err = r.store.SelectCIReportBaselineAncestry(ctx, commit.NormalizeRepoURL(run.CommitRepoURL), base, CIReportBaselineAncestorLimit)
 	if err != nil {
-		return ciReportBaselineCandidate{}, nil, nil, true, false, fmt.Errorf("select ci report merged base ancestry: %w", err)
+		return ciReportBaselineCandidate{}, nil, nil, base, false, fmt.Errorf("select ci report merged base ancestry: %w", err)
 	}
 	if len(ancestry) == 0 {
-		return ciReportBaselineCandidate{}, nil, nil, true, false, nil
+		return ciReportBaselineCandidate{}, nil, nil, base, false, nil
 	}
 	candidate, fallbacks, ok, err = r.findBaselineRun(ctx, run, contenderRows, ancestry)
-	return candidate, fallbacks, ancestry, true, ok, err
+	return candidate, fallbacks, ancestry, base, ok, err
 }
 
 func (r *CIReporter) resolveBaselineCandidate(

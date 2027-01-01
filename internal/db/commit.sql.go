@@ -91,6 +91,36 @@ func (q *Queries) GetCommitByShaRepo(ctx context.Context, arg GetCommitByShaRepo
 	return id, err
 }
 
+const getCommitStateByShaRepo = `-- name: GetCommitStateByShaRepo :one
+SELECT id, sha, timestamp, fork_point_sha
+FROM commit
+WHERE sha = $1 AND repository = $2
+`
+
+type GetCommitStateByShaRepoParams struct {
+	Sha        string
+	Repository string
+}
+
+type GetCommitStateByShaRepoRow struct {
+	ID           string
+	Sha          string
+	Timestamp    *time.Time
+	ForkPointSha *string
+}
+
+func (q *Queries) GetCommitStateByShaRepo(ctx context.Context, arg GetCommitStateByShaRepoParams) (GetCommitStateByShaRepoRow, error) {
+	row := q.db.QueryRow(ctx, getCommitStateByShaRepo, arg.Sha, arg.Repository)
+	var i GetCommitStateByShaRepoRow
+	err := row.Scan(
+		&i.ID,
+		&i.Sha,
+		&i.Timestamp,
+		&i.ForkPointSha,
+	)
+	return i, err
+}
+
 const getFirstMissingAncestor = `-- name: GetFirstMissingAncestor :one
 WITH RECURSIVE chain AS (
   SELECT $2::text AS sha, 1::integer AS depth
@@ -100,12 +130,16 @@ WITH RECURSIVE chain AS (
   SELECT c.parent, chain.depth + 1
   FROM chain
   JOIN commit c ON c.repository = $1::text AND c.sha = chain.sha
-  WHERE c.parent <> '' AND chain.depth < $3::integer
+  WHERE c.sha = c.fork_point_sha AND c.timestamp IS NOT NULL
+    AND c.parent <> '' AND chain.depth < $3::integer
 )
 SELECT chain.sha FROM chain
 WHERE NOT EXISTS (
   SELECT 1 FROM commit c
-  WHERE c.repository = $1::text AND c.sha = chain.sha
+  WHERE c.repository = $1::text
+    AND c.sha = chain.sha
+    AND c.sha = c.fork_point_sha
+    AND c.timestamp IS NOT NULL
 )
 LIMIT 1
 `
@@ -116,14 +150,34 @@ type GetFirstMissingAncestorParams struct {
 	DepthLimit int32
 }
 
-// Follows parents from a commit and returns the first one that is not stored,
-// which may be the commit itself. No row means that the chain reaches a commit
-// without a parent, or that depth_limit commits in a row are stored.
+// Follows default-branch parents from a commit and returns the first one that
+// is not stored as a default-branch commit, which may be the commit itself. No
+// row means that the chain reaches a default-branch commit without a parent,
+// or that depth_limit default-branch commits in a row are stored.
 func (q *Queries) GetFirstMissingAncestor(ctx context.Context, arg GetFirstMissingAncestorParams) (string, error) {
 	row := q.db.QueryRow(ctx, getFirstMissingAncestor, arg.Repository, arg.Sha, arg.DepthLimit)
 	var sha string
 	err := row.Scan(&sha)
 	return sha, err
+}
+
+const hasRunCommitResult = `-- name: HasRunCommitResult :one
+SELECT EXISTS (
+  SELECT 1 FROM benchmark_result
+  WHERE run_id = $1 AND commit_id = $2
+)::boolean
+`
+
+type HasRunCommitResultParams struct {
+	RunID    string
+	CommitID *string
+}
+
+func (q *Queries) HasRunCommitResult(ctx context.Context, arg HasRunCommitResultParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRunCommitResult, arg.RunID, arg.CommitID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const insertCommit = `-- name: InsertCommit :one
@@ -352,4 +406,57 @@ func (q *Queries) UpdateUnknownCommit(ctx context.Context, arg UpdateUnknownComm
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertDefaultBranchCommit = `-- name: UpsertDefaultBranchCommit :one
+INSERT INTO commit (
+  id, sha, parent, repository, message, author_name,
+  author_login, author_avatar, timestamp, branch, fork_point_sha
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (sha, repository) DO UPDATE
+SET parent = COALESCE(NULLIF(commit.parent, ''), EXCLUDED.parent),
+    message = CASE WHEN commit.timestamp IS NULL OR commit.message = '' THEN EXCLUDED.message ELSE commit.message END,
+    author_name = CASE WHEN commit.timestamp IS NULL OR commit.author_name = '' THEN EXCLUDED.author_name ELSE commit.author_name END,
+    author_login = COALESCE(commit.author_login, EXCLUDED.author_login),
+    author_avatar = COALESCE(commit.author_avatar, EXCLUDED.author_avatar),
+    timestamp = COALESCE(commit.timestamp, EXCLUDED.timestamp),
+    branch = EXCLUDED.branch,
+    fork_point_sha = EXCLUDED.fork_point_sha
+WHERE commit.sha IS DISTINCT FROM commit.fork_point_sha
+   OR commit.timestamp IS NULL
+RETURNING id
+`
+
+type UpsertDefaultBranchCommitParams struct {
+	ID           string
+	Sha          string
+	Parent       *string
+	Repository   string
+	Message      string
+	AuthorName   string
+	AuthorLogin  *string
+	AuthorAvatar *string
+	Timestamp    *time.Time
+	Branch       *string
+	ForkPointSha *string
+}
+
+func (q *Queries) UpsertDefaultBranchCommit(ctx context.Context, arg UpsertDefaultBranchCommitParams) (string, error) {
+	row := q.db.QueryRow(ctx, upsertDefaultBranchCommit,
+		arg.ID,
+		arg.Sha,
+		arg.Parent,
+		arg.Repository,
+		arg.Message,
+		arg.AuthorName,
+		arg.AuthorLogin,
+		arg.AuthorAvatar,
+		arg.Timestamp,
+		arg.Branch,
+		arg.ForkPointSha,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }

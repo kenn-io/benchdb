@@ -740,7 +740,6 @@ func TestCIReportForkPointUsesTheMergedBase(t *testing.T) {
 		{"merged base", main4, true, main4, service.CIReportStatusSuccess, service.CIReportRowStatusStable},
 		{"merged base without a fork point", main4, false, main4, service.CIReportStatusSuccess, service.CIReportRowStatusStable},
 		{"no merged base", nil, true, main3, service.CIReportStatusFailure, service.CIReportRowStatusRegressed},
-		{"unknown merged base", sha('9'), true, main3, service.CIReportStatusFailure, service.CIReportRowStatusRegressed},
 		{"malformed merged base", "main", true, main3, service.CIReportStatusFailure, service.CIReportRowStatusRegressed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -773,6 +772,71 @@ func TestCIReportForkPointUsesTheMergedBase(t *testing.T) {
 			assert.Equal(t, tt.comparisonIs, report.Runs[0].Comparisons[0].Status)
 		})
 	}
+
+	// #278: When base-sha is valid but not yet in BenchDB, or its ancestry
+	// stops at a missing parent before reaching any benchmarked commit, the
+	// report must return action_required instead of silently falling back to
+	// the fork point and blaming the PR for a slowdown on main.
+	t.Run("unknown merged base needs action instead of blaming fork point", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		commits := provider(true)
+		ing := service.NewIngester(store, commits)
+		seedEarlierHistory(commits, t0, func(sha string, _ time.Time, value float64) {
+			ciSubmit(t, ing, ctx, "history-"+sha, sha, value)
+		}, 10, 10.2, 9.8, 10, 10.2, 9.8, 10)
+		ciSubmit(t, ing, ctx, "main-1", main1, 10)
+		ciSubmit(t, ing, ctx, "main-2", main2, 10.2)
+		ciSubmit(t, ing, ctx, "main-3", main3, 9.8)
+		ciSubmit(t, ing, ctx, "main-4", main4, 15)
+		unknownBase := sha('9')
+		req := machineReq(samples(15.05, 16.05, 17.05), "s")
+		req.RunID, req.BatchID, req.GitHub.Commit = "pr-run", "pr-batch", pr
+		req.RunTags = map[string]any{"measurement-mode": "merged-main", "base-sha": unknownBase}
+		_, err := ing.Submit(ctx, req)
+		require.NoError(t, err)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: pr, Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		require.Len(t, report.Runs, 1)
+		assert.Nil(t, report.Runs[0].BaselineCommit)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorUnknownCandidate, report.Runs[0].BaselineError.Code)
+		assert.Contains(t, report.Runs[0].BaselineError.Message, unknownBase)
+	})
+
+	t.Run("incomplete merged base ancestry needs action", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		commits := provider(true)
+		ing := service.NewIngester(store, commits)
+		ciSubmit(t, ing, ctx, "main-3", main3, 9.8)
+		ciSubmit(t, ing, ctx, "main-4", main4, 15)
+		gapParent := sha('8')
+		unbenchmarkedBase := sha('9')
+		_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+			Sha: unbenchmarkedBase, Repository: testRepo, Parent: &gapParent,
+			Timestamp: new(t0.Add(120 * time.Hour)), ForkPointSha: &unbenchmarkedBase,
+		})
+		require.NoError(t, err)
+		req := machineReq(samples(15.05, 16.05, 17.05), "s")
+		req.RunID, req.BatchID, req.GitHub.Commit = "pr-run", "pr-batch", pr
+		req.RunTags = map[string]any{"measurement-mode": "merged-main", "base-sha": unbenchmarkedBase}
+		_, err = ing.Submit(ctx, req)
+		require.NoError(t, err)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: pr, Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		require.Len(t, report.Runs, 1)
+		assert.Nil(t, report.Runs[0].BaselineCommit)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorIncompleteAncestry, report.Runs[0].BaselineError.Code)
+		assert.Contains(t, report.Runs[0].BaselineError.Message, gapParent)
+	})
 }
 
 func TestCIReportWithoutForkPointOrMergedBaseNeedsAction(t *testing.T) {

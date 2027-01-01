@@ -939,6 +939,26 @@ func (s *Store) GetOrCreateCommit(ctx context.Context, p storage.InsertCommitPar
 	)
 }
 
+// UpsertDefaultBranchCommit inserts a default-branch commit or promotes an
+// existing off-branch or unknown commit row to the default branch. An already
+// recorded default-branch commit is left untouched without firing triggers.
+func (s *Store) UpsertDefaultBranchCommit(ctx context.Context, p storage.InsertCommitParams) (string, error) {
+	newID, err := genID()
+	if err != nil {
+		return "", err
+	}
+	dbp := toInsertCommitParams(p)
+	dbp.ID = newID
+	id, err := s.q.UpsertDefaultBranchCommit(ctx, UpsertDefaultBranchCommitParams(dbp))
+	if err == nil {
+		return id, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.q.GetCommitByShaRepo(ctx, GetCommitByShaRepoParams{Sha: dbp.Sha, Repository: dbp.Repository})
+	}
+	return "", valueTooLong(err)
+}
+
 // GetCommitID returns the id of the commit with (sha, repository), or
 // storage.ErrNotFound when no such row exists.
 func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string, error) {
@@ -947,6 +967,30 @@ func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string
 		return "", storage.ErrNotFound
 	}
 	return id, err
+}
+
+// GetCommitState returns the id and default-branch classification of the commit
+// with (sha, repository), or storage.ErrNotFound when no such row exists.
+func (s *Store) GetCommitState(ctx context.Context, sha, repository string) (storage.CommitState, error) {
+	row, err := s.q.GetCommitStateByShaRepo(ctx, GetCommitStateByShaRepoParams{Sha: sha, Repository: repository})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.CommitState{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.CommitState{}, err
+	}
+	return storage.CommitState{
+		ID:           row.ID,
+		Sha:          row.Sha,
+		Timestamp:    row.Timestamp,
+		ForkPointSha: row.ForkPointSha,
+	}, nil
+}
+
+// HasRunCommitResult reports whether runID already has an active result for
+// commitID.
+func (s *Store) HasRunCommitResult(ctx context.Context, runID, commitID string) (bool, error) {
+	return s.q.HasRunCommitResult(ctx, HasRunCommitResultParams{RunID: runID, CommitID: &commitID})
 }
 
 // FullCommitSHA returns the full SHA of the only stored commit that starts with

@@ -1,6 +1,36 @@
 -- name: GetCommitByShaRepo :one
 SELECT id FROM commit WHERE sha = $1 AND repository = $2;
 
+-- name: GetCommitStateByShaRepo :one
+SELECT id, sha, timestamp, fork_point_sha
+FROM commit
+WHERE sha = $1 AND repository = $2;
+
+-- name: HasRunCommitResult :one
+SELECT EXISTS (
+  SELECT 1 FROM benchmark_result
+  WHERE run_id = $1 AND commit_id = $2
+)::boolean;
+
+-- name: UpsertDefaultBranchCommit :one
+INSERT INTO commit (
+  id, sha, parent, repository, message, author_name,
+  author_login, author_avatar, timestamp, branch, fork_point_sha
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (sha, repository) DO UPDATE
+SET parent = COALESCE(NULLIF(commit.parent, ''), EXCLUDED.parent),
+    message = CASE WHEN commit.timestamp IS NULL OR commit.message = '' THEN EXCLUDED.message ELSE commit.message END,
+    author_name = CASE WHEN commit.timestamp IS NULL OR commit.author_name = '' THEN EXCLUDED.author_name ELSE commit.author_name END,
+    author_login = COALESCE(commit.author_login, EXCLUDED.author_login),
+    author_avatar = COALESCE(commit.author_avatar, EXCLUDED.author_avatar),
+    timestamp = COALESCE(commit.timestamp, EXCLUDED.timestamp),
+    branch = EXCLUDED.branch,
+    fork_point_sha = EXCLUDED.fork_point_sha
+WHERE commit.sha IS DISTINCT FROM commit.fork_point_sha
+   OR commit.timestamp IS NULL
+RETURNING id;
+
 -- name: SelectFullCommitSHAs :many
 -- The range lets the unique index serve the lookup; "g" sorts after every
 -- hexadecimal digit. Two rows are enough to tell that the prefix is ambiguous.
@@ -21,9 +51,10 @@ ON CONFLICT (sha, repository) DO NOTHING
 RETURNING id;
 
 -- name: GetFirstMissingAncestor :one
--- Follows parents from a commit and returns the first one that is not stored,
--- which may be the commit itself. No row means that the chain reaches a commit
--- without a parent, or that depth_limit commits in a row are stored.
+-- Follows default-branch parents from a commit and returns the first one that
+-- is not stored as a default-branch commit, which may be the commit itself. No
+-- row means that the chain reaches a default-branch commit without a parent,
+-- or that depth_limit default-branch commits in a row are stored.
 WITH RECURSIVE chain AS (
   SELECT sqlc.arg('sha')::text AS sha, 1::integer AS depth
 
@@ -32,12 +63,16 @@ WITH RECURSIVE chain AS (
   SELECT c.parent, chain.depth + 1
   FROM chain
   JOIN commit c ON c.repository = sqlc.arg('repository')::text AND c.sha = chain.sha
-  WHERE c.parent <> '' AND chain.depth < sqlc.arg('depth_limit')::integer
+  WHERE c.sha = c.fork_point_sha AND c.timestamp IS NOT NULL
+    AND c.parent <> '' AND chain.depth < sqlc.arg('depth_limit')::integer
 )
 SELECT chain.sha FROM chain
 WHERE NOT EXISTS (
   SELECT 1 FROM commit c
-  WHERE c.repository = sqlc.arg('repository')::text AND c.sha = chain.sha
+  WHERE c.repository = sqlc.arg('repository')::text
+    AND c.sha = chain.sha
+    AND c.sha = c.fork_point_sha
+    AND c.timestamp IS NOT NULL
 )
 LIMIT 1;
 

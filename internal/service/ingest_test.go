@@ -3,8 +3,10 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -839,4 +841,181 @@ func TestDistributionChangeMustBeBoolean(t *testing.T) {
 	for _, value := range []any{true, false, nil} {
 		require.NoError(t, ing.UpdateChangeAnnotations(ctx, res.ID, map[string]any{"begins_distribution_change": value}))
 	}
+}
+
+// TestMergeQueueCommitJoinsMainWhenPromoted covers #275: a commit first
+// benchmarked in a merge queue (off-branch) joins main's history when main
+// fast-forwards to that same commit and a new run submits for it, without
+// hammering GitHub on subsequent results of the same run.
+func TestMergeQueueCommitJoinsMainWhenPromoted(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+
+	baseSHA := strings.Repeat("1", 40)
+	candSHA := strings.Repeat("2", 40)
+	var onMain atomic.Bool
+
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+	srv.HandleJSON("/repos/org/repo/commits/"+baseSHA, []byte(
+		`{"sha":"`+baseSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-01T00:00:00Z"},"committer":{"date":"2026-01-01T00:00:00Z"},"message":"base"},"author":null,"parents":[]}`,
+	))
+	srv.HandleJSON("/repos/org/repo/commits/"+candSHA, []byte(
+		`{"sha":"`+candSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-02T00:00:00Z"},"committer":{"date":"2026-01-02T00:00:00Z"},"message":"merge queue"},"author":null,"parents":[{"sha":"`+baseSHA+`"}]}`,
+	))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+baseSHA,
+		[]byte(`{"merge_base_commit":{"sha":"`+baseSHA+`"}}`))
+	srv.Mux.HandleFunc("/repos/org/repo/compare/org:main..."+candSHA, func(w http.ResponseWriter, _ *http.Request) {
+		forkPoint := baseSHA
+		if onMain.Load() {
+			forkPoint = candSHA
+		}
+		_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"` + forkPoint + `"}}`))
+	})
+
+	client := commit.NewGitHubClient("", srv.URL)
+	provider := commit.NewGitHubProvider(client, 5*time.Second, nil)
+	ing := service.NewIngester(store, provider)
+
+	// Base commit lands on main.
+	baseRes := ciSubmit(t, ing, ctx, "main-base", baseSHA, 10)
+	// Merge queue benchmarks candSHA before main moves to it (two results in one run).
+	mqReq1 := machineReq(samples(14, 14.1, 14.2), "s")
+	mqReq1.RunID, mqReq1.GitHub.Commit = "mq-run", candSHA
+	mqRes1, err := ing.Submit(ctx, mqReq1)
+	require.NoError(t, err)
+	afterFirstMQ := len(srv.Requests())
+
+	mqReq2 := machineReq(samples(14, 14.1, 14.2), "s")
+	mqReq2.RunID, mqReq2.GitHub.Commit = "mq-run", candSHA
+	mqReq2.Tags = map[string]any{"name": "bench-2", "source": "test"}
+	_, err = ing.Submit(ctx, mqReq2)
+	require.NoError(t, err)
+	assert.Len(t, srv.Requests(), afterFirstMQ, "second result in the same off-branch run must not re-query GitHub")
+
+	history, err := store.SelectHistoryForFingerprint(ctx, baseRes.HistoryFingerprint)
+	require.NoError(t, err)
+	assert.Len(t, history, 1, "merge-queue commit stays out of main history while off-branch")
+
+	// Main fast-forwards to candSHA, and post-merge CI submits a new run for it.
+	onMain.Store(true)
+	mainReq1 := machineReq(samples(14.1, 14.2, 14.3), "s")
+	mainReq1.RunID, mainReq1.GitHub.Commit = "main-run", candSHA
+	_, err = ing.Submit(ctx, mainReq1)
+	require.NoError(t, err)
+	afterPromote := len(srv.Requests())
+
+	mainReq2 := machineReq(samples(14.1, 14.2, 14.3), "s")
+	mainReq2.RunID, mainReq2.GitHub.Commit = "main-run", candSHA
+	mainReq2.Tags = map[string]any{"name": "bench-2", "source": "test"}
+	_, err = ing.Submit(ctx, mainReq2)
+	require.NoError(t, err)
+	assert.Len(t, srv.Requests(), afterPromote, "once promoted to main, later results must not call GitHub")
+
+	history, err = store.SelectHistoryForFingerprint(ctx, mqRes1.HistoryFingerprint)
+	require.NoError(t, err)
+	var shas []string
+	for _, h := range history {
+		shas = append(shas, h.CommitSha)
+	}
+	assert.Contains(t, shas, candSHA, "promoted commit joins main history")
+}
+
+// TestSubmitEnrichesAndBackfillsMergedBaseSHA covers #278 end-to-end: when a
+// pull request measured on merged main cites a base-sha that just landed on
+// main and has no benchmark yet, BenchDB fetches base-sha and backfills the
+// missing main commits behind it so the CI report compares against the nearest
+// benchmarked commit on main instead of blaming the PR for a slowdown on main.
+func TestSubmitEnrichesAndBackfillsMergedBaseSHA(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+
+	shaN := func(n int) string { return fmt.Sprintf("%040x", n) }
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// Main has commits 1..20: commits 1..15 are fast (10s), 16..18 slowed down
+	// (14s), 19 and 20 just landed without benchmarks yet. PR forked from 12,
+	// merged onto 20, and runs at 14s (no slower than main).
+	const (
+		forkN   = 12
+		lastRun = 18
+		baseN   = 20
+		prN     = 99
+	)
+	commitJSON := func(n, parent int, ts time.Time) map[string]any {
+		parents := []any{}
+		if parent > 0 {
+			parents = append(parents, map[string]any{"sha": shaN(parent)})
+		}
+		return map[string]any{
+			"sha": shaN(n),
+			"commit": map[string]any{
+				"author":    map[string]any{"name": "Dev", "date": ts.Format(time.RFC3339)},
+				"committer": map[string]any{"date": ts.Format(time.RFC3339)},
+				"message":   fmt.Sprintf("c%d", n),
+			},
+			"author":  nil,
+			"parents": parents,
+		}
+	}
+
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+	for n := 1; n <= baseN; n++ {
+		raw, err := json.Marshal(commitJSON(n, n-1, t0.Add(time.Duration(n)*24*time.Hour)))
+		require.NoError(t, err)
+		srv.HandleJSON("/repos/org/repo/commits/"+shaN(n), raw)
+		srv.HandleJSON("/repos/org/repo/compare/org:main..."+shaN(n),
+			[]byte(`{"merge_base_commit":{"sha":"`+shaN(n)+`"}}`))
+	}
+	prRaw, err := json.Marshal(commitJSON(prN, forkN, t0.Add(21*24*time.Hour)))
+	require.NoError(t, err)
+	srv.HandleJSON("/repos/org/repo/commits/"+shaN(prN), prRaw)
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+shaN(prN),
+		[]byte(`{"merge_base_commit":{"sha":"`+shaN(forkN)+`"}}`))
+	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, r *http.Request) {
+		startSHA := r.URL.Query().Get("sha")
+		var start int
+		_, err := fmt.Sscanf(startSHA, "%x", &start)
+		assert.NoError(t, err)
+		list := make([]map[string]any, 0, start)
+		for n := start; n >= 1; n-- {
+			list = append(list, commitJSON(n, n-1, t0.Add(time.Duration(n)*24*time.Hour)))
+		}
+		assert.NoError(t, json.NewEncoder(w).Encode(list))
+	})
+
+	client := commit.NewGitHubClient("", srv.URL)
+	backfiller := commit.NewBackfiller(client, store)
+	provider := commit.NewGitHubProvider(client, 5*time.Second, backfiller)
+	ing := service.NewIngester(store, provider)
+
+	for n := 1; n <= lastRun; n++ {
+		val := 10.0 + float64(n%3)*0.1
+		if n >= 16 {
+			val = 14.0 + float64(n%3)*0.1
+		}
+		ciSubmit(t, ing, ctx, fmt.Sprintf("main-%d", n), shaN(n), val)
+	}
+
+	req := machineReq(samples(14.1, 14.2, 14.3), "s")
+	req.RunID, req.BatchID, req.GitHub.Commit = "pr-merged", "pr-batch", shaN(prN)
+	req.RunTags = map[string]any{"measurement-mode": "merged-main", "base-sha": shaN(baseN)}
+	_, err = ing.Submit(ctx, req)
+	require.NoError(t, err)
+
+	shutdownCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	require.False(t, backfiller.Shutdown(shutdownCtx))
+
+	report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+		Repository: testRepo, CommitSHA: shaN(prN), Baseline: service.CIReportBaselineForkPoint,
+	})
+	require.NoError(t, err)
+	require.Len(t, report.Runs, 1)
+	require.NotNil(t, report.Runs[0].BaselineCommit)
+	assert.Equal(t, shaN(lastRun), report.Runs[0].BaselineCommit.Sha, "report must compare against commit 18, not fork point 12")
+	assert.Equal(t, service.CIReportStatusSuccess, report.Status)
+	require.Len(t, report.Runs[0].Comparisons, 1)
+	assert.Equal(t, service.CIReportRowStatusStable, report.Runs[0].Comparisons[0].Status)
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -184,8 +185,11 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	}
 
 	repoURL := commit.NormalizeRepoURL(req.GitHub.Repository)
-	commitID, err := i.resolveCommit(ctx, req)
+	commitID, commitSHA, err := i.resolveCommit(ctx, req)
 	if err != nil {
+		return nil, err
+	}
+	if err := i.ensureMergedBaseCommit(ctx, req, repoURL, commitID, commitSHA); err != nil {
 		return nil, err
 	}
 
@@ -350,33 +354,74 @@ func buildInsertParams(req SubmitRequest, rs resolved, refs insertRefs, submissi
 	return ins, nil
 }
 
-// resolveCommit returns the commit row id for the request, or nil for a
-// request with no sha (NULL commit_id, excluded from history). A (sha,
-// repository) pair already in the database is reused with no provider call —
-// known rows as-is, and previously-unknown rows stay unknown until the repair
-// job (legacy parity, benchmark_result.py:1049-1056). Only on a miss does the
-// provider run (and possibly hit GitHub), with the get-or-create absorbing
-// insert races.
-func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*string, error) {
+// commitEnricher is implemented by providers that can look up real commit
+// metadata and enqueue default-branch backfill without degrading failures to an
+// unknown commit row (such as *commit.GitHubProvider).
+type commitEnricher interface {
+	EnrichAndBackfill(ctx context.Context, req commit.Request) (*commit.Info, error)
+}
+
+func isDefaultBranchCommit(c storage.CommitState) bool {
+	return c.Timestamp != nil && c.ForkPointSha != nil && *c.ForkPointSha == c.Sha
+}
+
+func insertCommitParamsFromInfo(info *commit.Info, sha string) storage.InsertCommitParams {
+	return storage.InsertCommitParams{
+		Sha:          sha,
+		Parent:       info.Parent,
+		Repository:   info.Repository,
+		Message:      info.Message,
+		AuthorName:   info.AuthorName,
+		AuthorLogin:  info.AuthorLogin,
+		AuthorAvatar: info.AuthorAvatar,
+		Timestamp:    info.Timestamp,
+		Branch:       info.Branch,
+		ForkPointSha: info.ForkPointSha,
+	}
+}
+
+// resolveCommit returns the commit row id and stored SHA for the request, or
+// (nil, "", nil) for a request with no sha (NULL commit_id, excluded from
+// history). Known default-branch commits and previously-unknown rows are reused
+// with no provider call (unknown rows wait for the repair job). Known
+// off-branch commits are re-checked once per new run when no PR number is set,
+// so a commit benchmarked in a merge queue or before a fast-forward merge joins
+// the default branch once it lands there.
+func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*string, string, error) {
 	if req.GitHub.Commit == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	repoURL := commit.NormalizeRepoURL(req.GitHub.Repository)
 	// A commit stored exactly as sent comes first. Otherwise, one run could be
 	// split between it and the full SHA when that becomes known later.
-	id, err := i.store.GetCommitID(ctx, req.GitHub.Commit, repoURL)
+	state, err := i.store.GetCommitState(ctx, req.GitHub.Commit, repoURL)
 	if errors.Is(err, storage.ErrNotFound) {
 		var sha string
 		if sha, err = fullCommitSHA(ctx, i.store, repoURL, req.GitHub.Commit); err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		id, err = i.store.GetCommitID(ctx, sha, repoURL)
+		if sha != req.GitHub.Commit {
+			state, err = i.store.GetCommitState(ctx, sha, repoURL)
+		} else {
+			err = storage.ErrNotFound
+		}
 	}
 	if err == nil {
-		return &id, nil
+		if !isDefaultBranchCommit(state) && (state.Timestamp != nil || state.ForkPointSha != nil) && req.GitHub.PRNumber == nil {
+			seen, seenErr := i.store.HasRunCommitResult(ctx, req.RunID, state.ID)
+			if seenErr != nil {
+				return nil, "", fmt.Errorf("check run commit: %w", seenErr)
+			}
+			if !seen {
+				if err := i.recheckCommitForDefaultBranch(ctx, req, repoURL, state); err != nil {
+					return nil, "", err
+				}
+			}
+		}
+		return &state.ID, state.Sha, nil
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
-		return nil, fmt.Errorf("look up commit: %w", err)
+		return nil, "", fmt.Errorf("look up commit: %w", err)
 	}
 
 	var branch string
@@ -391,33 +436,127 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		PRNumber:        req.GitHub.PRNumber,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("resolve commit: %w", err)
+		return nil, "", fmt.Errorf("resolve commit: %w", err)
 	}
 	if info == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	// The lookup can take seconds and fail. Another submission may have stored
 	// the full SHA by then.
 	sha, err := fullCommitSHA(ctx, i.store, info.Repository, info.Sha)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	created, err := i.store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
-		Sha:          sha,
-		Parent:       info.Parent,
-		Repository:   info.Repository,
-		Message:      info.Message,
-		AuthorName:   info.AuthorName,
-		AuthorLogin:  info.AuthorLogin,
-		AuthorAvatar: info.AuthorAvatar,
-		Timestamp:    info.Timestamp,
-		Branch:       info.Branch,
-		ForkPointSha: info.ForkPointSha,
+	params := insertCommitParamsFromInfo(info, sha)
+	var created string
+	if info.ForkPointSha != nil && *info.ForkPointSha == info.Sha && sha == info.Sha {
+		created, err = i.store.UpsertDefaultBranchCommit(ctx, params)
+	} else {
+		created, err = i.store.GetOrCreateCommit(ctx, params)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("get-or-create commit: %w", err)
+	}
+	return &created, sha, nil
+}
+
+// recheckCommitForDefaultBranch asks the commit provider whether an already
+// stored off-branch commit is now on the default branch, promoting the row if
+// so. Provider failures are logged and leave the stored metadata intact.
+func (i *Ingester) recheckCommitForDefaultBranch(
+	ctx context.Context, req SubmitRequest, repoURL string, state storage.CommitState,
+) error {
+	creq := commit.Request{
+		Commit:          state.Sha,
+		Repository:      req.GitHub.Repository,
+		ResultTimestamp: req.Timestamp,
+		Branch:          derefString(req.GitHub.Branch),
+		PRNumber:        req.GitHub.PRNumber,
+	}
+	var (
+		info *commit.Info
+		err  error
+	)
+	if enricher, ok := i.commits.(commitEnricher); ok {
+		info, err = enricher.EnrichAndBackfill(ctx, creq)
+		if err != nil {
+			slog.Warn("github default-branch recheck failed; keeping stored commit",
+				"repository", repoURL, "sha", state.Sha, "error", err)
+			return nil
+		}
+	} else {
+		info, err = i.commits.Resolve(ctx, creq)
+		if err != nil {
+			return fmt.Errorf("recheck commit: %w", err)
+		}
+	}
+	if info == nil || info.ForkPointSha == nil || *info.ForkPointSha != info.Sha {
+		return nil
+	}
+	if _, err := i.store.UpsertDefaultBranchCommit(ctx, insertCommitParamsFromInfo(info, state.Sha)); err != nil {
+		return fmt.Errorf("promote commit to default branch: %w", err)
+	}
+	return nil
+}
+
+// ensureMergedBaseCommit enriches and backfills a valid run_tags.base-sha
+// commit when it is not yet recorded on the default branch, so a merged-main
+// pull request report can walk from base-sha to the nearest benchmarked
+// default-branch ancestor. Enrichment failures are logged and do not fail the
+// result submission.
+func (i *Ingester) ensureMergedBaseCommit(
+	ctx context.Context, req SubmitRequest, repoURL string, commitID *string, commitSHA string,
+) error {
+	if len(req.RunTags) == 0 {
+		return nil
+	}
+	baseSHA, _ := req.RunTags[mergedBaseTag].(string)
+	if !fullSHA.MatchString(baseSHA) || baseSHA == commitSHA {
+		return nil
+	}
+	state, err := i.store.GetCommitState(ctx, baseSHA, repoURL)
+	if err == nil && isDefaultBranchCommit(state) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("look up merged base commit: %w", err)
+	}
+	enricher, ok := i.commits.(commitEnricher)
+	if !ok {
+		return nil
+	}
+	if commitID != nil {
+		seen, err := i.store.HasRunCommitResult(ctx, req.RunID, *commitID)
+		if err != nil {
+			return fmt.Errorf("check run commit for merged base: %w", err)
+		}
+		if seen {
+			return nil
+		}
+	}
+	info, err := enricher.EnrichAndBackfill(ctx, commit.Request{
+		Commit:     baseSHA,
+		Repository: req.GitHub.Repository,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("get-or-create commit: %w", err)
+		slog.Warn("github merged base lookup failed",
+			"repository", repoURL, "base_sha", baseSHA, "error", err)
+		return nil
 	}
-	return &created, nil
+	if info == nil {
+		return nil
+	}
+	params := insertCommitParamsFromInfo(info, info.Sha)
+	if info.ForkPointSha != nil && *info.ForkPointSha == info.Sha {
+		_, err = i.store.UpsertDefaultBranchCommit(ctx, params)
+	} else {
+		_, err = i.store.GetOrCreateCommit(ctx, params)
+	}
+	if err != nil {
+		slog.Warn("store merged base commit failed",
+			"repository", repoURL, "base_sha", baseSHA, "error", err)
+	}
+	return nil
 }
 
 // fullCommitSHA returns the full lowercase SHA when sha is another spelling of
