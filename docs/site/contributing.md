@@ -2,7 +2,7 @@
 type: Guide
 title: Contributing
 description: Develop and contribute changes using the fork workflow and local checks.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-30T16:50:44Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T16:54:35Z"}
 ---
 # Contributing
 
@@ -57,8 +57,7 @@ requests to `kenn-io/benchdb`, not to the original Conbench repository.
 | Go | Server, CLI, Go tests | `go` line in `go.mod` |
 | Bun | Dashboard install, build, and tests | Pinned in `.github/workflows/ci.yml` |
 | Docker | Dev database, Postgres-backed tests, screenshots, `make e2e` | Not pinned |
-| golangci-lint | `make go-lint` and `make go-lint-ci` | Built by the `Makefile`; nothing to install |
-| sqlc | `make sqlc` and `make sqlc-check` | Pinned in `.github/workflows/ci.yml` |
+| [mise](https://mise.jdx.dev) | Installs the linters and code generators the first time a `make` target needs them, including golangci-lint and sqlc | `min_version` in `mise.toml` |
 | uv | Docs checks and the docs build | Pinned in `.github/workflows/ci.yml` |
 | prek | Git hooks from `prek.toml` | `minimum_prek_version` in `prek.toml` |
 
@@ -267,7 +266,7 @@ You may revise your own new migration until it merges.
 ## Documentation
 
 Public docs are the Markdown files under `docs/site/`. Zensical builds them,
-at the version pinned in `requirements-docs.txt`.
+at the version in `uv.lock`.
 
 ```bash
 make docs-link-check

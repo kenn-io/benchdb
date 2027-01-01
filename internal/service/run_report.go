@@ -101,7 +101,7 @@ func (r *RunReports) Get(ctx context.Context, runID string, evaluation int) (*CI
 		return nil, err
 	}
 	var report CIReport
-	if err := json.Unmarshal(saved.Report, &report); err != nil {
+	if err := json.Unmarshal(saved.Report, &report, json.WithUnmarshalers(exactJSONNumberUnmarshaler())); err != nil {
 		return nil, err
 	}
 	return &report, nil
@@ -171,7 +171,7 @@ func (r *RunReports) encodeEvaluation(runID string, report *CIReport, evaluation
 func (r *RunReports) Reevaluate(ctx context.Context, runID string) (*RunReportSummary, error) {
 	saved, err := r.store.ReevaluateRunReport(ctx, runID, func(ctx context.Context, transaction storage.Store, original storage.RunReport, evaluation int) (storage.RunReport, error) {
 		var report CIReport
-		if err := json.Unmarshal(original.Report, &report); err != nil {
+		if err := json.Unmarshal(original.Report, &report, json.WithUnmarshalers(exactJSONNumberUnmarshaler())); err != nil {
 			return storage.RunReport{}, err
 		}
 		if report.BaselineRunID == nil || *report.BaselineRunID == "" {

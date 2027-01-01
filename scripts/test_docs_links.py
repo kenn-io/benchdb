@@ -1,12 +1,9 @@
 import tempfile
 import unittest
-from types import SimpleNamespace
-from unittest import mock
 from pathlib import Path
 
 from scripts.docs_links import (
     DocsLinkError,
-    load_toml,
     validate_docs_links,
     validate_documented_bun_scripts,
     validate_documented_make_targets,
@@ -212,19 +209,6 @@ class DocsLinksTest(unittest.TestCase):
 
         with self.assertRaisesRegex(DocsLinkError, r"docs page missing from zensical nav: unlisted\.md"):
             validate_zensical_nav(config)
-
-    def test_load_toml_falls_back_to_tomli(self) -> None:
-        fake_tomli = SimpleNamespace(loads=lambda text: {"loaded": text})
-
-        def import_module(name: str):
-            if name == "tomllib":
-                raise ModuleNotFoundError(name)
-            if name == "tomli":
-                return fake_tomli
-            raise AssertionError(f"unexpected import: {name}")
-
-        with mock.patch("scripts.docs_links.importlib.import_module", side_effect=import_module):
-            self.assertEqual(load_toml("payload"), {"loaded": "payload"})
 
     def test_rejects_documented_missing_make_target(self) -> None:
         docs = self.make_docs()

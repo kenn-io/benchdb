@@ -132,6 +132,28 @@ SELECT
 FROM ancestry
 ORDER BY depth;
 
+-- name: SelectCIReportDefaultBranchAncestryByTimestamp :many
+-- Returns up to ancestor_limit default-branch commits strictly ordered before
+-- (before_timestamp, before_sha) using commit_repository_timestamp_index.
+-- Used when evaluating commits recorded without GitHub credentials (where
+-- commit.parent is empty) so parent and latest_default baselines follow
+-- timestamp order without synthesizing Git parents.
+SELECT
+  id AS commit_id,
+  sha AS commit_sha,
+  repository,
+  parent,
+  fork_point_sha,
+  "timestamp",
+  message
+FROM commit
+WHERE repository = sqlc.arg('repository')::text
+  AND "timestamp" IS NOT NULL
+  AND sha = fork_point_sha
+  AND ("timestamp", sha) < (sqlc.arg('before_timestamp'), sqlc.arg('before_sha')::text)
+ORDER BY "timestamp" DESC, sha DESC
+LIMIT sqlc.arg('ancestor_limit')::integer;
+
 -- name: CountCIReportRows :one
 WITH selected_runs AS (
   SELECT runs.run_id, commits.commit_id
