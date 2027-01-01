@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/benchdb/internal/storage"
 )
 
-const latestMigrationVersion = 31
+const latestMigrationVersion = 32
 
 func TestMigrateAddsSavedReportsToExistingDatabase(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
@@ -547,6 +547,37 @@ func TestMigrateRescoresStoredVerdictsAtALimit(t *testing.T) {
 	var saved string
 	require.NoError(t, pool.QueryRow(ctx, `SELECT report::text FROM ci_run_report WHERE run_id = 'old-run'`).Scan(&saved))
 	assert.JSONEq(t, report, saved, "a saved report keeps its verdict")
+}
+
+func TestMigrateRescoresStoredRunVerdictsForMergedBase(t *testing.T) {
+	pool, ctx := dbtest.NewEmptyPool(t)
+	applyBaselineSchema(t, ctx, pool)
+	for version := 2; version <= 31; version++ {
+		files, err := filepath.Glob(fmt.Sprintf("migrations/%06d_*.up.sql", version))
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+		migration, err := os.ReadFile(files[0])
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	createMigrationLedger(t, ctx, pool, 31, false)
+	_, err := pool.Exec(ctx, `INSERT INTO run_verdict (
+			run_id, repository, last_result_at, last_result_id, default_branch, needs_attention, computed_at)
+		VALUES ('pr-run', 'https://example.com/org/repo', now(), 'result-1', false, false, now())`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `DELETE FROM verdict_queue`)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Migrate(ctx, pool))
+
+	assertCurrentMigration(t, ctx, pool)
+	rows, err := pool.Query(ctx, `SELECT kind || ':' || key FROM verdict_queue ORDER BY 1`)
+	require.NoError(t, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"run:pr-run"}, keys,
+		"stored run verdicts are re-queued after merged-base baseline changes")
 }
 
 func TestMigrateRescoresStoredBenchmarksWhenStatusesHonorTolerance(t *testing.T) {
