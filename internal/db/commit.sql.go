@@ -205,6 +205,34 @@ func (q *Queries) SelectFullCommitSHAs(ctx context.Context, arg SelectFullCommit
 	return items, nil
 }
 
+const selectPreviousDefaultCommitSHA = `-- name: SelectPreviousDefaultCommitSHA :one
+SELECT sha
+FROM commit
+WHERE repository = $1
+  AND "timestamp" IS NOT NULL
+  AND "timestamp" <= $2
+  AND sha = fork_point_sha
+  AND sha <> $3
+ORDER BY "timestamp" DESC, sha DESC
+LIMIT 1
+`
+
+type SelectPreviousDefaultCommitSHAParams struct {
+	Repository      string
+	BeforeTimestamp *time.Time
+	Sha             string
+}
+
+// Returns the newest default-branch commit at or before before_timestamp
+// (excluding sha itself), used when ingesting without GitHub credentials so
+// parent and latest_default baselines can follow submission history.
+func (q *Queries) SelectPreviousDefaultCommitSHA(ctx context.Context, arg SelectPreviousDefaultCommitSHAParams) (string, error) {
+	row := q.db.QueryRow(ctx, selectPreviousDefaultCommitSHA, arg.Repository, arg.BeforeTimestamp, arg.Sha)
+	var sha string
+	err := row.Scan(&sha)
+	return sha, err
+}
+
 const selectRepositories = `-- name: SelectRepositories :many
 WITH RECURSIVE listed AS (
   (SELECT m.repository FROM run_membership m WHERE m.repository <> '' ORDER BY m.repository LIMIT 1)

@@ -81,7 +81,9 @@ func TestSyncAlertRulesRejectsAnInvalidListBeforeChangingAnything(t *testing.T) 
 	require.NoError(t, err)
 
 	for name, rules := range map[string][]service.AlertRuleSpec{
-		"bad baseline": {{Name: "new", Repository: "https://github.com/example/cli", Baseline: "nightly"}},
+		"bad baseline":      {{Name: "new", Repository: "https://github.com/example/cli", Baseline: "nightly"}},
+		"slash repository":  {{Name: "new", Repository: "/"}},
+		"slashes only repo": {{Name: "new", Repository: " /// "}},
 		"duplicate name": {
 			{Name: "new", Repository: "https://github.com/example/cli"},
 			{Name: "new", Repository: "https://github.com/example/app"},

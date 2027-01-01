@@ -962,6 +962,21 @@ func (s *Store) FullCommitSHA(ctx context.Context, prefix, repository string) (s
 	return found[0], nil
 }
 
+// PreviousDefaultCommitSHA returns the newest default-branch commit SHA in
+// repository at or before beforeTimestamp, excluding sha itself, or
+// storage.ErrNotFound when none exists.
+func (s *Store) PreviousDefaultCommitSHA(ctx context.Context, repository, sha string, beforeTimestamp time.Time) (string, error) {
+	prev, err := s.q.SelectPreviousDefaultCommitSHA(ctx, SelectPreviousDefaultCommitSHAParams{
+		Repository:      repository,
+		Sha:             sha,
+		BeforeTimestamp: &beforeTimestamp,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", storage.ErrNotFound
+	}
+	return prev, err
+}
+
 // SelectUnknownCommitRepairCandidates returns commit rows that still need Git
 // metadata repair. Repository and cursor values are matched exactly as supplied.
 func (s *Store) SelectUnknownCommitRepairCandidates(

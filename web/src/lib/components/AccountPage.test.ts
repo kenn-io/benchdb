@@ -305,4 +305,35 @@ describe("AccountPage", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /sign in/i })).toBeInTheDocument());
     expect(POST).toHaveBeenCalledWith("/api/auth/logout", undefined, undefined);
   });
+
+  it("sends zero thresholds to the API and displays its validation error", async () => {
+    mockSignedIn();
+    POST.mockResolvedValueOnce({
+      status: 422,
+      data: { detail: "threshold must be greater than zero" },
+    });
+
+    render(AccountPage);
+    await waitFor(() => expect(screen.getByText("Arrow nightly")).toBeInTheDocument());
+
+    await fireEvent.input(screen.getByLabelText(/rule name/i), { target: { value: "Zero threshold" } });
+    await fireEvent.input(screen.getByLabelText(/repository/i), {
+      target: { value: "https://github.com/apache/arrow" },
+    });
+    await fireEvent.input(screen.getByLabelText(/^pairwise threshold/i), { target: { value: "0" } });
+    await fireEvent.input(screen.getByLabelText(/z-score threshold/i), { target: { value: "0" } });
+    await fireEvent.submit(screen.getByTestId("alert-create-form"));
+
+    await waitFor(() => expect(screen.getByText("threshold must be greater than zero")).toBeInTheDocument());
+    expect(POST).toHaveBeenCalledWith(
+      "/api/alert-rules",
+      expect.objectContaining({
+        name: "Zero threshold",
+        threshold: 0,
+        threshold_z: 0,
+      }),
+      undefined,
+    );
+    expect(screen.queryByText("Zero threshold")).toBeNull();
+  });
 });

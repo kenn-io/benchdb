@@ -854,7 +854,14 @@ func TestAlertEvaluatorRetriesARunUntilItsCommitMetadataArrives(t *testing.T) {
 			summary, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
 			require.NoError(t, err)
 			assert.Equal(t, 1, summary.Pending)
+			assert.Zero(t, summary.Evaluated, "pending runs must not count as evaluated")
 			assert.Empty(t, summary.Events)
+
+			// A second pass before repair leaves the run pending and still unscored.
+			summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, summary.Pending)
+			assert.Zero(t, summary.Evaluated, "retried pending runs must not count as evaluated")
 
 			// A commit repair fills in the metadata; the report now finds the
 			// regression.
@@ -862,6 +869,7 @@ func TestAlertEvaluatorRetriesARunUntilItsCommitMetadataArrives(t *testing.T) {
 			summary, err = evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
 
 			require.NoError(t, err)
+			assert.Equal(t, 1, summary.Evaluated)
 			assert.Equal(t, 1, summary.Opened, "the repaired run is scored, not lost")
 			require.Len(t, summary.Events, 1)
 			assert.Equal(t, "run-1", *summary.Events[0].RunID)
@@ -1536,6 +1544,66 @@ func TestAlertEvaluatorCountsASeriesMeasuredTwiceInARunOnce(t *testing.T) {
 				assert.Zero(t, summaries[2].Resolved)
 				assert.Equal(t, 1, summaries[2].Unchanged)
 			})
+		})
+	}
+}
+
+// TestAlertEvaluatorOpensRulesWithoutGitHubCredentials covers #309: a server
+// using LocalProvider (no GitHub credentials) chains default-branch commits by
+// timestamp so both parent and latest_default alert rules open on a sustained
+// slowdown on main.
+func TestAlertEvaluatorOpensRulesWithoutGitHubCredentials(t *testing.T) {
+	for _, baseline := range []service.CIReportBaseline{
+		service.CIReportBaselineParent,
+		service.CIReportBaselineLatestDefault,
+	} {
+		t.Run(string(baseline), func(t *testing.T) {
+			ing, store, pool, ctx := newIngester(t)
+			t0 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+			day := 0
+			submitMain := func(sha string, value float64) *service.Result {
+				t.Helper()
+				req := machineReq(samples(value, value+0.2, value+0.4), "s")
+				req.RunID, req.BatchID, req.GitHub.Commit = "run-"+sha, "batch-"+sha, sha
+				req.Timestamp = t0.Add(time.Duration(day) * 24 * time.Hour)
+				day++
+				res, err := ing.Submit(ctx, req)
+				require.NoError(t, err)
+				return res
+			}
+			for i, value := range []float64{10, 10.4, 9.6, 10.2, 9.8, 10, 10.4, 9.6, 10.2, 9.8, 10, 10.1, 9.9, 10} {
+				res := submitMain(fmt.Sprintf("steady-%02d", i), value)
+				finalizeAlertRun(t, ctx, store, res.RunID, res.ID)
+			}
+			_, err := store.CreateAlertRule(ctx, storage.InsertAlertRuleParams{
+				UserID: dbtest.SeedUser(t, ctx, pool), Name: "main-" + string(baseline), Repository: testRepo,
+				Baseline: string(baseline), Threshold: 5, ThresholdZ: 2,
+				Enabled: true, CreatedAt: fixedAlertNow(), ConfirmRuns: service.AlertConfirmRunsDefault,
+			})
+			require.NoError(t, err)
+			evaluator := service.NewAlertEvaluator(store, service.NewCIReporter(store, "https://benchdb.example"), fixedAlertNow)
+
+			// First pass starts the rule at the newest existing steady run.
+			start, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, start.Evaluated)
+			assert.Equal(t, 1, start.Unchanged)
+
+			slow1 := submitMain("slow-1", 20)
+			finalizeAlertRun(t, ctx, store, slow1.RunID, slow1.ID)
+			s1, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, s1.Evaluated)
+			assert.Equal(t, 1, s1.Unconfirmed)
+
+			slow2 := submitMain("slow-2", 20)
+			finalizeAlertRun(t, ctx, store, slow2.RunID, slow2.ID)
+			s2, err := evaluator.Evaluate(ctx, service.AlertEvaluationOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, s2.Evaluated)
+			assert.Equal(t, 1, s2.Opened, "sustained slowdown must open alert rule without GitHub credentials")
+			require.Len(t, s2.Events, 1)
+			assert.Equal(t, storage.AlertEventKindOpened, s2.Events[0].Kind)
 		})
 	}
 }

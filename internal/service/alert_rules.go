@@ -55,7 +55,7 @@ func NormalizeAlertRule(in AlertRuleSpec) (AlertRuleConfig, error) {
 	if name == "" {
 		return AlertRuleConfig{}, &ValidationError{Message: "name is required"}
 	}
-	repository := strings.TrimSpace(in.Repository)
+	repository := strings.TrimSpace(commit.NormalizeRepoURL(strings.TrimSpace(in.Repository)))
 	if repository == "" {
 		return AlertRuleConfig{}, &ValidationError{Message: "repository is required"}
 	}
@@ -94,7 +94,7 @@ func NormalizeAlertRule(in AlertRuleSpec) (AlertRuleConfig, error) {
 		}
 	}
 	return AlertRuleConfig{
-		Name: name, Repository: commit.NormalizeRepoURL(repository), Baseline: baseline,
+		Name: name, Repository: repository, Baseline: baseline,
 		Threshold: threshold, ThresholdZ: thresholdZ, ConfirmRuns: confirmRuns, RunReason: runReason,
 		Enabled: enabled,
 	}, nil

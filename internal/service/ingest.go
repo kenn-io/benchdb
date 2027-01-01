@@ -392,6 +392,18 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 	if err != nil {
 		return nil, err
 	}
+	// Without GitHub credentials, LocalProvider leaves Parent empty. Chain
+	// default-branch commits by timestamp order so parent and latest_default
+	// baselines and alert rules work without GitHub API access.
+	if isLocalCommitProvider(i.commits) && info.Parent == nil && info.Timestamp != nil &&
+		info.ForkPointSha != nil && *info.ForkPointSha == info.Sha {
+		prev, prevErr := i.store.PreviousDefaultCommitSHA(ctx, info.Repository, sha, *info.Timestamp)
+		if prevErr == nil && prev != "" {
+			info.Parent = &prev
+		} else if prevErr != nil && !errors.Is(prevErr, storage.ErrNotFound) {
+			return nil, fmt.Errorf("look up previous default commit: %w", prevErr)
+		}
+	}
 	created, err := i.store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
 		Sha:          sha,
 		Parent:       info.Parent,
@@ -408,6 +420,15 @@ func (i *Ingester) resolveCommit(ctx context.Context, req SubmitRequest) (*strin
 		return nil, fmt.Errorf("get-or-create commit: %w", err)
 	}
 	return &created, nil
+}
+
+func isLocalCommitProvider(p commit.Provider) bool {
+	switch p.(type) {
+	case commit.LocalProvider, *commit.LocalProvider:
+		return true
+	default:
+		return false
+	}
 }
 
 // fullCommitSHA returns the full lowercase SHA when sha is another spelling of
