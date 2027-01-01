@@ -383,6 +383,7 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 	points := make([]stats.SeriesPoint, 0, len(rows))
 	singleUnit := true
 	var firstUnit *string
+	var carried *segmentAnnotations
 	for _, row := range rows {
 		runTags, err := jsonObject(row.RunTags)
 		if err != nil {
@@ -407,14 +408,19 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		}
 		svs, svsType, err := historySVS(row.Unit, row.Data)
 		if err != nil {
-			// Skip pre-existing rows whose stored samples cannot produce a
-			// finite summary so one corrupt row does not break the series.
+			// Preserve any segment boundary marked on an unusable row so an
+			// earlier fixed baseline does not bleed across it.
+			ann, annErr := decodeSegmentAnnotations(row.ChangeAnnotations)
+			if annErr == nil {
+				carried = mergeCarriedBoundary(carried, ann)
+			}
 			continue
 		}
 		point, err := seriesPointFromRow(row, svs)
 		if err != nil {
 			return nil, err
 		}
+		applyCarriedBoundary(&point, &carried)
 		if len(samples) == 0 {
 			firstUnit = row.Unit
 		} else if !sameUnitPtr(firstUnit, row.Unit) {
@@ -557,6 +563,50 @@ func safeJSONTimePtr(t *time.Time) *time.Time {
 	}
 	clamped := safeJSONTime(*t)
 	return &clamped
+}
+
+// restoreSavedCommitTimestamp returns saved unless it was clamped to RFC 3339
+// bounds when saving the report and live holds the original out-of-range time.
+func restoreSavedCommitTimestamp(saved, live *time.Time) *time.Time {
+	if saved != nil && live != nil {
+		u := live.UTC()
+		if (saved.Equal(maxJSONTime) && u.After(maxJSONTime)) ||
+			(saved.Equal(minJSONTime) && u.Before(minJSONTime)) {
+			return live
+		}
+	}
+	return saved
+}
+
+func mergeCarriedBoundary(existing *segmentAnnotations, next segmentAnnotations) *segmentAnnotations {
+	if !next.begins && next.override == nil {
+		return existing
+	}
+	if existing == nil {
+		cp := next
+		return &cp
+	}
+	merged := *existing
+	if next.begins {
+		merged.begins = true
+		merged.override = nil
+	}
+	if next.override != nil {
+		merged.override = next.override
+	}
+	return &merged
+}
+
+func applyCarriedBoundary(point *stats.SeriesPoint, carried **segmentAnnotations) {
+	if *carried == nil {
+		return
+	}
+	c := *carried
+	*carried = nil
+	if !point.BeginsDistributionChange && point.BaselineOverride == nil {
+		point.BeginsDistributionChange = c.begins
+		point.BaselineOverride = c.override
+	}
 }
 
 // finiteFloatPtr drops NaN and infinite values read from pre-existing rows so

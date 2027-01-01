@@ -46,9 +46,10 @@ func (r *CIReporter) reevaluate(ctx context.Context, report *CIReport, resultIDs
 		}
 		contender := byID[comp.Contender.ResultID]
 		baseline := byID[comp.Baseline.ResultID]
-		// Keep the original history cutoff even if commit metadata is enriched.
-		contender.CommitTimestamp = comp.Contender.CommitTimestamp
-		baseline.CommitTimestamp = comp.Baseline.CommitTimestamp
+		// Keep the original history cutoff even if commit metadata is enriched,
+		// unless the saved timestamp was clamped to RFC 3339 bounds for JSON.
+		contender.CommitTimestamp = restoreSavedCommitTimestamp(comp.Contender.CommitTimestamp, contender.CommitTimestamp)
+		baseline.CommitTimestamp = restoreSavedCommitTimestamp(comp.Baseline.CommitTimestamp, baseline.CommitTimestamp)
 		pending = append(pending, ciReportPendingComparison{index: i, row: contender, baselineRow: baseline})
 		comp.Analysis, comp.Reason, comp.HistoryPoints = nil, nil, nil
 		comp.HistoryRequired = 0

@@ -131,7 +131,7 @@ func baselineOverrideFromHistory(rows []storage.HistoryRow, startID, throughID s
 		}
 		svs, _, err := historySVS(row.Unit, row.Data)
 		if err != nil {
-			return BaselineOverride{}, err
+			return BaselineOverride{}, &ValidationError{Message: "the selected results have no finite average"}
 		}
 		sum += svs
 		count++

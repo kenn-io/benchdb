@@ -269,18 +269,24 @@ func (r *Reader) lookbackAnalysis(ctx context.Context, in lookbackInput) (*Lookb
 		return nil, nil
 	}
 	points := make([]stats.SeriesPoint, 0, len(rows))
+	var carried *segmentAnnotations
 	for _, row := range rows {
 		if !sameUnitPtr(row.Unit, &in.unit) { // mixed-unit window: no distribution across scales
 			return nil, nil
 		}
 		svs, _, err := historySVS(row.Unit, row.Data)
 		if err != nil {
+			ann, annErr := decodeSegmentAnnotations(row.ChangeAnnotations)
+			if annErr == nil {
+				carried = mergeCarriedBoundary(carried, ann)
+			}
 			continue
 		}
 		point, err := seriesPointFromRow(row, svs)
 		if err != nil {
 			return nil, err
 		}
+		applyCarriedBoundary(&point, &carried)
 		points = append(points, point)
 	}
 	if len(points) < minHistoryPoints {
