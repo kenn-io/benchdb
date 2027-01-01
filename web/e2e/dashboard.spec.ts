@@ -36,7 +36,7 @@ test("a dashboard shows a suite, one commit in every chart, and a second machine
 test("a dashboard compares releases in a table that sorts and leads to the results", async ({ page }) => {
   await page.goto(`${baseURL}/dashboards/releases`);
   const queries = page.getByRole("region", { name: "Each query", exact: true }).first();
-  await expect(queries.getByRole("columnheader")).toHaveText([/Benchmark/, /1\.8/, /1\.9/, /1\.10/, /2\.0/]);
+  await expect(queries.getByRole("columnheader")).toHaveText(["Version", /Benchmark/, /1\.8/, /1\.9/, /1\.10/, /2\.0/]);
   await expect(queries.getByRole("rowheader").first()).toHaveText("q01");
   await queries.getByRole("button", { name: "2.0" }).click();
   await expect(queries.getByRole("rowheader").first()).toHaveText("q04");

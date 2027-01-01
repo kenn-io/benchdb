@@ -35,6 +35,7 @@ describe("sorting a table", () => {
     expect([first, second].map((sort) => orderOf(rows, sort, 0))).toEqual(["ascending", "descending"]);
     expect([first, second].map((sort) => orderOf([rate(1), rate(5)], sort, 0))).toEqual(["descending", "ascending"]);
     expect(orderOf([...rows, rate(1)], first, 0)).toBe("other");
+    expect(orderOf([...rows, row("size", cell(0, 1, { unit: "B" }))], first, 0)).toBe("other");
     expect(orderOf(rows, first, 1)).toBeUndefined();
     expect(orderOf(rows, DEFAULT_SORT, null)).toBeUndefined();
     expect(orderOf(rows, nextSort(DEFAULT_SORT, null), null)).toBe("descending");

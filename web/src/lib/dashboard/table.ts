@@ -39,14 +39,14 @@ export function sortRows(rows: readonly TableRow[], { column, reversed }: TableS
   });
 }
 
-/** orderOf is how a sorted column runs from top to bottom: "other" if lower values
- * are better in some of its rows and higher ones in others. */
+/** orderOf is how a sorted column runs from top to bottom: "other" if its rows have
+ * different units, or lower values are better in some of them and higher ones in others. */
 export function orderOf(rows: readonly TableRow[], sort: TableSort, column: number | null): "ascending" | "descending" | "other" | undefined {
   if (sort.column !== column || (column === null && !sort.reversed)) return undefined;
   if (column === null) return "descending";
-  const lowerIsBetter = new Set(rows.flatMap((row) => cellAt(row, column)?.less_is_better ?? []));
-  if (lowerIsBetter.size > 1) return "other";
-  return lowerIsBetter.has(false) === sort.reversed ? "ascending" : "descending";
+  const cells = rows.flatMap((row) => cellAt(row, column) ?? []);
+  if (new Set(cells.map((cell) => `${cell.less_is_better} ${cell.unit}`)).size > 1) return "other";
+  return (cells[0]?.less_is_better === false) === sort.reversed ? "ascending" : "descending";
 }
 
 /** isOrdered reports whether a property goes from old to new. */
