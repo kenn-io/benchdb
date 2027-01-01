@@ -129,6 +129,7 @@ lasting changes. This lists the changes since `v1.1.0` on one machine:
 ```bash
 since=$(benchdb releases --repository "$REPOSITORY" |
   jq -r 'first(.releases[] | select(.version == "v1.1.0").committed_at) // error("no release v1.1.0")') &&
+[ -n "$since" ] &&
 benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' |
   jq --arg since "$since" '.commits as $commits | .series[]
     | {name, steps: [.steps[] | select($commits[.previous_commit].timestamp >= $since)
