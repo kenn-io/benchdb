@@ -1,6 +1,7 @@
 <script lang="ts">
   import { shellQuote } from "../shell";
   import { appURL } from "../base-path";
+  import { copyPlainText } from "../clipboard";
   import {
     DateRangePicker,
     localDateStr,
@@ -9,7 +10,7 @@
     type RangeSelection,
     type SelectDropdownOption,
   } from "@kenn-io/kit-ui";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   import { createBenchDBClient } from "../api/client";
   import { formatMeasurement } from "../format";
@@ -33,7 +34,7 @@
     type TrendQuery,
     type TrendSigma,
   } from "../router";
-  import { formatDate, tagsText } from "../browse/transform";
+  import { formatDate, formatDateTime, tagsText } from "../browse/transform";
   import DetailTable from "./DetailTable.svelte";
   import EnvironmentDetails from "./EnvironmentDetails.svelte";
   import FleetSeriesChart from "./FleetSeriesChart.svelte";
@@ -80,7 +81,8 @@
   let selectedResultId = $state<string | null>(null);
   let rowLimit = $state(TREND_TABLE_INITIAL_ROWS);
   let trendFilter = $state<TrendFilter>("all");
-  let exportCopied = $state(false);
+  let exportCopy = $state<"copied" | "copying failed" | null>(null);
+  let selectedPanel = $state<HTMLElement>();
   let machineFilter = $state("all");
   let refreshing = $state(false);
   let refreshError = $state(false);
@@ -199,12 +201,21 @@
     return earliest === undefined ? null : localDateStr(new Date(earliest));
   });
   let latestDate = $derived(localDateStr(rangeAnchor));
-  let fleetCoverageText = $derived(
-    fleetPoints.length === 0
-      ? "no results"
-      : `${formatDate(new Date(fleetPoints[0]!.chartMs).toISOString())} – ${formatDate(new Date(fleetPoints[fleetPoints.length - 1]!.chartMs).toISOString())}`,
+  let currentResultId = $derived(source.kind === "result" ? source.resultId : null);
+  // The page starts with 90 days, or with more if the result it was opened from is older.
+  let startDays = $derived.by(() => {
+    const linked = fleetPoints.filter((point) => point.resultId === currentResultId);
+    if (linked.length === 0) return 90;
+    const anchor = windowAnchorDate(fleetPoints, new Date());
+    return [90, 365].find((days) => windowPoints(linked, { mode: "relative", days }, anchor).length > 0) ?? 0;
+  });
+  let range = $derived<RangeSelection>(query.range ?? { mode: "relative", days: startDays });
+  let visible = $derived(windowPoints(all, range, rangeAnchor));
+  let visibleDates = $derived(
+    visible.length === 0
+      ? null
+      : `${formatDate(new Date(visible[0]!.chartMs).toISOString())} – ${formatDate(new Date(visible[visible.length - 1]!.chartMs).toISOString())}`,
   );
-  let visible = $derived(windowPoints(all, query.range, rangeAnchor));
   let visibleCommitCount = $derived(new Set(visible.map((point) => point.commitHash)).size);
   let visibleTracks = $derived(
     tracks
@@ -214,7 +225,7 @@
         segments: track.segments
           .map((segment) => ({
             ...segment,
-            points: windowPoints(segment.points, query.range, rangeAnchor),
+            points: windowPoints(segment.points, range, rangeAnchor),
           }))
           .filter((segment) => segment.points.length > 0),
       }))
@@ -223,7 +234,6 @@
   let visibleSegmentCount = $derived(
     visibleTracks.reduce((count, track) => count + track.segments.length, 0),
   );
-  let currentResultId = $derived(source.kind === "result" ? source.resultId : null);
   let outlierCount = $derived(visible.filter((p) => p.stats.isOutlier).length);
   let stepCount = $derived(visible.filter((p) => p.stats.isStep || p.stats.beginsChange).length);
   let rows = $derived(filteredTableRows(visibleTracks, trendFilter));
@@ -297,17 +307,17 @@
   // they re-window the selectable row set. Live refreshes do not: the selected
   // result id is remapped to its new position when historical points arrive.
   $effect(() => {
-    void query.range;
+    void range;
     void trendFilter;
     void machineFilter;
     selectedResultId = null;
     rowLimit = TREND_TABLE_INITIAL_ROWS;
-    exportCopied = false;
+    exportCopy = null;
   });
 
   $effect(() => {
     void exportCommand;
-    exportCopied = false;
+    exportCopy = null;
   });
 
   function basePath(): string {
@@ -328,8 +338,12 @@
     selectedResultId = visible[index]?.resultId ?? null;
   }
 
-  function selectRow(row: TableRow) {
+  async function selectRow(row: TableRow, keyboard: boolean) {
     selectedResultId = row.resultId;
+    if (!keyboard) return;
+    // The panel is above the table, many tab stops away.
+    await tick();
+    selectedPanel?.focus();
   }
 
   function openResult(resultId: string) {
@@ -381,17 +395,9 @@
 
   async function copyExportCommand() {
     const command = exportCommand;
-    if (command === null || navigator.clipboard === undefined) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      if (exportCommand === command) {
-        exportCopied = true;
-      }
-    } catch {
-      if (exportCommand === command) {
-        exportCopied = false;
-      }
-    }
+    if (command === null) return;
+    const copied = await copyPlainText(command).catch(() => false);
+    if (exportCommand === command) exportCopy = copied ? "copied" : "copying failed";
   }
 
   function orientation(lessIsBetter: boolean | null): string | null {
@@ -481,7 +487,7 @@
         <div class="filter-label range-control">
           <span>Range</span>
           <DateRangePicker
-            selection={query.range}
+            selection={range}
             onSelect={setRange}
             {earliestDate}
             maxDate={latestDate}
@@ -510,10 +516,12 @@
       <p class="summary-line context-summary" aria-label="Trend summary">
         <span class="summary-item">{visible.length} machine {visible.length === 1 ? "result" : "results"}</span>
         <span class="summary-item">{visibleCommitCount} {visibleCommitCount === 1 ? "commit" : "commits"}</span>
-        <span
-          class="summary-item"
-          title="The x-axis uses commit time. Backfilled results appear at the commit's date."
-        >{fleetCoverageText}</span>
+        {#if visibleDates !== null}
+          <span
+            class="summary-item"
+            title="The x-axis uses commit time. Backfilled results appear at the commit's date."
+          >{visibleDates}</span>
+        {/if}
         {#if outlierCount > 0}
           <span class="summary-item">{outlierCount} {outlierCount === 1 ? "outlier" : "outliers"}</span>
         {/if}
@@ -595,7 +603,7 @@
         <!-- @const pins the narrowed point: TS narrowing on the nullable $derived
              does not survive into the onclick closure. -->
         {@const sel = selected}
-        <section class="selected-panel panel" aria-label="Selected point">
+        <section class="selected-panel panel" aria-label="Selected point" tabindex="-1" bind:this={selectedPanel}>
           <div>
             <span class="eyebrow">selected point</span>
             <strong>{sel.commitHash}</strong>
@@ -605,6 +613,10 @@
             <div>
               <dt>result</dt>
               <dd>{sel.resultId}</dd>
+            </div>
+            <div>
+              <dt>measured</dt>
+              <dd>{formatDateTime(sel.resultTimestampMs)}</dd>
             </div>
             <div>
               <dt>vs. rolling mean</dt>
@@ -690,7 +702,7 @@
             <div class="export-content">
               <code>{exportCommand}</code>
               <button type="button" class="button-pill" onclick={copyExportCommand}>Copy export command</button>
-              {#if exportCopied}<span class="copied">copied</span>{/if}
+              {#if exportCopy !== null}<span class="copied" class:failed={exportCopy !== "copied"} role="status">{exportCopy}</span>{/if}
             </div>
           </details>
         {/if}
@@ -789,7 +801,7 @@
   }
   .point-meta {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.6rem;
     margin: 0;
   }
@@ -814,6 +826,7 @@
     border-radius: 4px;
   }
   .copied { color: var(--c-success); font-size: 0.78rem; }
+  .copied.failed { color: var(--c-error); }
   .compare-bar {
     display: flex;
     gap: 8px;

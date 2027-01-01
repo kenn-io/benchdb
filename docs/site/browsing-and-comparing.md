@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-11-11T15:29:08Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:33:55Z"}
 ---
 # Browsing and comparing
 
@@ -154,16 +154,19 @@ A result-based link works only for a default-branch result.
 
 The controls above the chart choose the machine, the date range, the width of
 the band drawn around the rolling mean, and the y-axis. The range defaults to
-the last 90 days. The band defaults to ±2σ and can be ±1σ, ±3σ, or ±5σ. It is
-drawn on the chart only and does not change any status. The URL keeps changed
-controls as `range`, `date`, `from`, `to`, `sigma`, and `y_axis`. A summary line
-counts results, commits, outliers, and steps, and gives the dates of the first
-and last result.
+the last 90 days, or to a longer one if the page was opened from an older
+result. The band defaults to ±2σ and can be ±1σ, ±3σ, or ±5σ. It is drawn on
+the chart only and does not change any status. The URL keeps changed controls
+as `range`, `date`, `from`, `to`, `sigma`, and `y_axis`. A summary line counts
+results, commits, outliers, and steps, and gives the dates of the first and
+last result in the range.
 
 When more than one series is in view, such as several machines or a context
-change, the chart draws one line per series. Drag across the chart to zoom,
-and use **Reset zoom** to return. Click a point to open its result. The page
-checks for new results every 30 seconds and reports how many arrived.
+change, the chart draws one line per series. The chart of a single series also
+draws every repetition. When a result has very many, it draws an even selection
+of up to 200, always with the lowest and the highest. Drag across the chart to
+zoom, and use **Reset zoom** to return. Click a point to open its result. The
+page checks for new results every 30 seconds and reports how many arrived.
 **Refresh** checks right away.
 
 Users who can write results can fix a series' baseline from the chart of a
@@ -177,16 +180,17 @@ later results. See [regression analysis](regression-analysis.md) for how it is
 scored. This is separate from **set baseline**, which picks one point to
 compare against.
 
-The results table lists each point's time, commit, machine, value, distance from
-the rolling mean, and flags. **Outliers** and **Steps** filter the table before
-it is cut to 200 rows, so an old flagged point is easy to find. **Show more**
-adds 200 rows.
+The results table lists each point's commit time, commit, machine, value,
+distance from the rolling mean, and flags. **Outliers** and **Steps** filter
+the table before it is cut to 200 rows, so an old flagged point is easy to
+find. **Show more** adds 200 rows.
 
-Click a table row to select that point. The selected-point panel shows the
-commit, value, result ID, distance from the rolling mean, and flags, with
-**Open result**, **set baseline**, and **set contender** buttons. Once you set a
-baseline and a contender from the same machine, series, and unit, **Compare**
-opens the compare page for them.
+Click a table row to select that point. With the keyboard, press Enter on its
+time; focus moves to the selected-point panel. The panel shows the commit,
+value, result ID, time of measurement, distance from the rolling mean, and
+flags, with **Open result**, **set baseline**, and **set contender** buttons.
+Once you set a baseline and a contender from the same machine, series, and
+unit, **Compare** opens the compare page for them.
 
 Trend pages give a point's distance from its rolling mean in standard
 deviations, with its direction in words, such as `4.12σ worse`. The direction
