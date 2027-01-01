@@ -459,7 +459,7 @@ func (i *Ingester) resolveCommit(ctx, enrichCtx context.Context, req SubmitReque
 	if err == nil {
 		if !isDefaultBranchCommit(state) && (state.Timestamp != nil || state.ForkPointSha != nil) && req.GitHub.PRNumber == nil {
 			key := "recheck\x00" + repoURL + "\x00" + state.Sha + "\x00" + req.RunID
-			if err := i.coalesce(ctx, key, func() error {
+			if err := i.coalesce(enrichCtx, key, func() error {
 				seen, seenErr := i.store.HasRunCommitResult(ctx, req.RunID, state.ID)
 				if seenErr != nil {
 					return fmt.Errorf("check run commit: %w", seenErr)
@@ -469,7 +469,12 @@ func (i *Ingester) resolveCommit(ctx, enrichCtx context.Context, req SubmitReque
 				}
 				return i.recheckCommitForDefaultBranch(ctx, enrichCtx, req, repoURL, state)
 			}); err != nil {
-				return nil, "", err
+				if ctx.Err() == nil && enrichCtx.Err() != nil {
+					slog.Warn("github default-branch recheck budget exceeded; keeping stored commit",
+						"repository", repoURL, "sha", state.Sha, "error", err)
+				} else {
+					return nil, "", err
+				}
 			}
 		}
 		return &state.ID, state.Sha, nil
@@ -558,8 +563,9 @@ func (i *Ingester) recheckCommitForDefaultBranch(
 
 // ensureMergedBaseCommit enriches and backfills a valid run_tags.base-sha
 // commit when it is not yet recorded on the default branch, or retries
-// backfill when an already-stored base-sha has missing ancestors. Enrichment
-// failures are logged and do not fail the result submission.
+// backfill once per run when an already-stored base-sha has missing ancestors.
+// Enrichment failures and budget overruns are logged and do not fail the
+// result submission.
 func (i *Ingester) ensureMergedBaseCommit(
 	ctx, enrichCtx context.Context, req SubmitRequest, repoURL string, commitID *string, commitSHA string,
 ) error {
@@ -574,21 +580,8 @@ func (i *Ingester) ensureMergedBaseCommit(
 	if !ok {
 		return nil
 	}
-	state, err := i.store.GetCommitState(ctx, baseSHA, repoURL)
-	if err == nil && isDefaultBranchCommit(state) {
-		if state.Parent != nil && *state.Parent != "" && state.Branch != nil && *state.Branch != "" {
-			missing, missErr := i.store.FirstMissingAncestor(ctx, repoURL, *state.Parent, CIReportBaselineAncestorLimit)
-			if missErr == nil && missing != "" {
-				enricher.EnqueueBackfill(repoURL, *state.Branch, *state.Parent)
-			}
-		}
-		return nil
-	}
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("look up merged base commit: %w", err)
-	}
 	key := "base\x00" + repoURL + "\x00" + baseSHA + "\x00" + req.RunID
-	return i.coalesce(ctx, key, func() error {
+	err := i.coalesce(enrichCtx, key, func() error {
 		if commitID != nil {
 			seen, err := i.store.HasRunCommitResult(ctx, req.RunID, *commitID)
 			if err != nil {
@@ -598,9 +591,30 @@ func (i *Ingester) ensureMergedBaseCommit(
 				return nil
 			}
 		}
-		// Re-check commit state in case an earlier coalesced caller stored it.
-		if cur, err := i.store.GetCommitState(ctx, baseSHA, repoURL); err == nil && isDefaultBranchCommit(cur) {
+		state, err := i.store.GetCommitState(ctx, baseSHA, repoURL)
+		if err == nil && isDefaultBranchCommit(state) {
+			if state.Parent == nil || *state.Parent == "" {
+				return nil
+			}
+			missing, missErr := i.store.FirstMissingAncestor(ctx, repoURL, *state.Parent, CIReportBaselineAncestorLimit)
+			if missErr != nil || missing == "" {
+				return nil
+			}
+			if state.Branch != nil && *state.Branch != "" {
+				enricher.EnqueueBackfill(repoURL, *state.Branch, *state.Parent)
+				return nil
+			}
+			if _, enrichErr := enricher.EnrichAndBackfill(enrichCtx, commit.Request{
+				Commit:     baseSHA,
+				Repository: req.GitHub.Repository,
+			}); enrichErr != nil {
+				slog.Warn("github merged base backfill recovery failed",
+					"repository", repoURL, "base_sha", baseSHA, "error", enrichErr)
+			}
 			return nil
+		}
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("look up merged base commit: %w", err)
 		}
 		info, err := enricher.EnrichAndBackfill(enrichCtx, commit.Request{
 			Commit:     baseSHA,
@@ -626,6 +640,12 @@ func (i *Ingester) ensureMergedBaseCommit(
 		}
 		return nil
 	})
+	if err != nil && ctx.Err() == nil && enrichCtx.Err() != nil {
+		slog.Warn("github merged base lookup budget exceeded",
+			"repository", repoURL, "base_sha", baseSHA, "error", err)
+		return nil
+	}
+	return err
 }
 
 // fullCommitSHA returns the full lowercase SHA when sha is another spelling of

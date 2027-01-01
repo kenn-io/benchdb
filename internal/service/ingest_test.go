@@ -1030,6 +1030,7 @@ func TestRecheckSkipsMismatchedShortSHAAndRetriesBackfillForStoredBase(t *testin
 
 	fullSHA := strings.Repeat("a", 40)
 	shortSHA := fullSHA[:9]
+	earlierSHA := strings.Repeat("0", 40)
 	baseParent := strings.Repeat("b", 40)
 	baseSHA := strings.Repeat("c", 40)
 	prSHA := strings.Repeat("d", 40)
@@ -1041,20 +1042,37 @@ func TestRecheckSkipsMismatchedShortSHAAndRetriesBackfillForStoredBase(t *testin
 	))
 	srv.HandleJSON("/repos/org/repo/compare/org:main..."+fullSHA,
 		[]byte(`{"merge_base_commit":{"sha":"`+fullSHA+`"}}`))
+	srv.HandleJSON("/repos/org/repo/commits/"+baseSHA, []byte(
+		`{"sha":"`+baseSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-02T00:00:00Z"},"committer":{"date":"2026-01-02T00:00:00Z"},"message":"base"},"author":null,"parents":[{"sha":"`+baseParent+`"}]}`,
+	))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+baseSHA,
+		[]byte(`{"merge_base_commit":{"sha":"`+baseSHA+`"}}`))
 	srv.HandleJSON("/repos/org/repo/commits/"+prSHA, []byte(
-		`{"sha":"`+prSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-03T00:00:00Z"},"committer":{"date":"2026-01-03T00:00:00Z"},"message":"pr"},"author":null,"parents":[{"sha":"`+baseParent+`"}]}`,
+		`{"sha":"`+prSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-03T00:00:00Z"},"committer":{"date":"2026-01-03T00:00:00Z"},"message":"pr"},"author":null,"parents":[{"sha":"`+earlierSHA+`"}]}`,
 	))
 	srv.HandleJSON("/repos/org/repo/compare/org:main..."+prSHA,
-		[]byte(`{"merge_base_commit":{"sha":"`+baseParent+`"}}`))
-	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"sha":"` + baseParent + `","commit":{"author":{"name":"Dev","date":"2026-01-01T00:00:00Z"},"committer":{"date":"2026-01-01T00:00:00Z"},"message":"parent"},"author":null,"parents":[]}]`))
+		[]byte(`{"merge_base_commit":{"sha":"`+earlierSHA+`"}}`))
+	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("sha") == baseParent {
+			_, _ = w.Write([]byte(`[{"sha":"` + baseParent + `","commit":{"author":{"name":"Dev","date":"2026-01-01T00:00:00Z"},"committer":{"date":"2026-01-01T00:00:00Z"},"message":"parent"},"author":null,"parents":[{"sha":"` + earlierSHA + `"}]}]`))
+			return
+		}
+		http.NotFound(w, r)
 	})
 
-	// 1. Pre-seed an off-branch commit stored under its short SHA.
+	// Seed earlierSHA as the stored root so the PR's own fork point never
+	// triggers backfill of baseParent.
 	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: earlierSHA, Repository: testRepo, Branch: new("org:main"),
+		Timestamp: new(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)), ForkPointSha: &earlierSHA,
+	})
+	require.NoError(t, err)
+
+	// 1. Pre-seed an off-branch commit stored under its short SHA.
+	_, err = store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
 		Sha: shortSHA, Repository: testRepo,
 		Timestamp:    new(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)),
-		ForkPointSha: new(baseParent),
+		ForkPointSha: new(earlierSHA),
 	})
 	require.NoError(t, err)
 
@@ -1071,11 +1089,12 @@ func TestRecheckSkipsMismatchedShortSHAAndRetriesBackfillForStoredBase(t *testin
 	state, err := store.GetCommitState(ctx, shortSHA, testRepo)
 	require.NoError(t, err)
 	require.NotNil(t, state.ForkPointSha)
-	assert.Equal(t, baseParent, *state.ForkPointSha, "short SHA row must not be overwritten with mismatched full fork_point_sha")
+	assert.Equal(t, earlierSHA, *state.ForkPointSha, "short SHA row must not be overwritten with mismatched full fork_point_sha")
 
-	// 2. Pre-seed baseSHA on main whose parent baseParent is missing (prior backfill failed).
+	// 2. Pre-seed baseSHA on main with NULL branch whose parent baseParent is
+	// missing (prior backfill failed). Only stored-base recovery can backfill baseParent.
 	_, err = store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
-		Sha: baseSHA, Repository: testRepo, Parent: &baseParent, Branch: new("org:main"),
+		Sha: baseSHA, Repository: testRepo, Parent: &baseParent,
 		Timestamp: new(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)), ForkPointSha: &baseSHA,
 	})
 	require.NoError(t, err)

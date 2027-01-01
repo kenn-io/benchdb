@@ -948,7 +948,7 @@ func (r *CIReporter) mergedBaseRun(
 		return ciReportBaselineCandidate{}, nil, nil, "", false, fmt.Errorf("decode run tags for %s: %w", run.RunID, err)
 	}
 	base, _ := tags[mergedBaseTag].(string)
-	if !fullSHA.MatchString(base) || base == forkPointSHA {
+	if !fullSHA.MatchString(base) {
 		return ciReportBaselineCandidate{}, nil, nil, "", false, nil
 	}
 	ancestry, err = r.store.SelectCIReportBaselineAncestry(ctx, commit.NormalizeRepoURL(run.CommitRepoURL), base, CIReportBaselineAncestorLimit)
