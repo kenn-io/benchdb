@@ -486,3 +486,85 @@ func TestPutBaselineOverride(t *testing.T) {
 		map[string]any{"through_result_id": ids[0]})
 	assert.Equal(t, http.StatusUnprocessableEntity, resp.Code, "body = %s", resp.Body.String())
 }
+
+// TestSubmitPreservesLargeNumericTags covers #355: JSON integer tags above
+// 2^53 (about 9 quadrillion) must keep their exact digits instead of rounding
+// through float64 and merging distinct benchmarks into one history.
+func TestSubmitPreservesLargeNumericTags(t *testing.T) {
+	pool, _ := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	reader := service.NewReader(store)
+	_, tapi := humatest.New(t)
+	api.NewHandler(service.NewIngester(store, commit.LocalProvider{}), reader, auth.New(testToken, false, store, nil)).Register(tapi)
+	api.NewReadHandler(reader).Register(tapi)
+
+	submitRaw := func(seedJSON, ctxIDJSON, runID, subKey string) *http.Response {
+		t.Helper()
+		extra := ""
+		if subKey != "" {
+			extra = `"submission_key": "` + subKey + `",`
+		}
+		raw := `{` + extra + `
+			"tags": {"name": "seeded-bench", "seed": ` + seedJSON + `, "whole": 2.0, "frac": 1.5, "neg": -9007199254740993},
+			"context": {"compiler": "gcc", "id": ` + ctxIDJSON + `},
+			"machine_info": {"name": "m1"},
+			"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+			"run_id": "` + runID + `",
+			"timestamp": "2024-01-02T03:04:05Z",
+			"stats": {"data": [1, 2, 3], "unit": "s"}
+		}`
+		return tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(raw)).Result()
+	}
+	submitOK := func(seedJSON, ctxIDJSON, runID, subKey string) (id, fp string) {
+		t.Helper()
+		extra := ""
+		if subKey != "" {
+			extra = `"submission_key": "` + subKey + `",`
+		}
+		raw := `{` + extra + `
+			"tags": {"name": "seeded-bench", "seed": ` + seedJSON + `, "whole": 2.0, "frac": 1.5, "neg": -9007199254740993},
+			"context": {"compiler": "gcc", "id": ` + ctxIDJSON + `},
+			"machine_info": {"name": "m1"},
+			"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+			"run_id": "` + runID + `",
+			"timestamp": "2024-01-02T03:04:05Z",
+			"stats": {"data": [1, 2, 3], "unit": "s"}
+		}`
+		resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(raw))
+		require.Equal(t, http.StatusCreated, resp.Code, "body = %s", resp.Body.String())
+		var out struct {
+			ID                 string `json:"id"`
+			HistoryFingerprint string `json:"history_fingerprint"`
+		}
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
+		return out.ID, out.HistoryFingerprint
+	}
+
+	id1, fp1 := submitOK("1700000000000000000", "1700000000000000000", "run-seed-0", "sub-seed")
+	id2, fp2 := submitOK("1700000000000000001", "1700000000000000000", "run-seed-1", "")
+	_, fp3 := submitOK("1700000000000000000", "1700000000000000001", "run-seed-2", "")
+	assert.NotEqual(t, fp1, fp2, "adjacent integer tags above 2^53 must stay separate benchmarks")
+	assert.NotEqual(t, fp1, fp3, "adjacent integer context values above 2^53 must stay separate series")
+
+	// Reusing submission_key with an adjacent large integer must conflict (409), not replay.
+	conflictResp := submitRaw("1700000000000000001", "1700000000000000000", "run-seed-0", "sub-seed")
+	_ = conflictResp.Body.Close()
+	assert.Equal(t, http.StatusConflict, conflictResp.StatusCode)
+
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{id1, "1700000000000000000"},
+		{id2, "1700000000000000001"},
+	} {
+		resp := tapi.Get("/api/benchmark-results/" + tc.id)
+		require.Equal(t, http.StatusOK, resp.Code, "body = %s", resp.Body.String())
+		var detail service.ResultDetail
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &detail))
+		assert.Equal(t, tc.want, detail.Tags["seed"])
+		assert.Equal(t, "2", detail.Tags["whole"])
+		assert.Equal(t, "1.5", detail.Tags["frac"])
+		assert.Equal(t, "-9007199254740993", detail.Tags["neg"])
+	}
+}

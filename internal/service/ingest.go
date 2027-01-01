@@ -809,11 +809,41 @@ func stringifyTagValue(key string, v any) (string, bool, error) {
 		return formatNumber(float64(x)), false, nil
 	case float64:
 		return formatNumber(x), false, nil
+	case jsontext.Value:
+		return formatJSONNumber(string(x)), false, nil
 	default:
 		return "", false, &ValidationError{
 			Message: fmt.Sprintf("tags: bad value type for key `%s`, JSON object and array is not allowed", key),
 		}
 	}
+}
+
+// formatJSONNumber renders a raw JSON number token as a tag string without
+// losing precision on integers above float64's exact 53-bit range (e.g. 64-bit
+// seeds or IDs). Fractional and scientific values keep the same formatting as
+// formatNumber.
+func formatJSONNumber(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !strings.ContainsAny(s, ".eE") {
+		if s == "-0" {
+			return "0"
+		}
+		return s
+	}
+	// A plain decimal with only trailing fractional zeros (e.g. 1700000000000000001.0)
+	// is an exact integer; strip the fractional zeros without routing through float64.
+	if !strings.ContainsAny(s, "eE") {
+		if whole, frac, ok := strings.Cut(s, "."); ok && strings.Trim(frac, "0") == "" {
+			if whole == "-0" {
+				return "0"
+			}
+			return whole
+		}
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
+		return formatNumber(f)
+	}
+	return s
 }
 
 // formatNumber renders a JSON number as a tag string. Whole values format as
