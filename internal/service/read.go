@@ -380,14 +380,22 @@ func (r *Reader) History(ctx context.Context, fingerprint string) (*HistorySerie
 }
 
 func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
+	singleUnit := true
+	if len(rows) > 0 {
+		firstUnit := rows[0].Unit
+		for _, row := range rows[1:] {
+			if !sameUnitPtr(firstUnit, row.Unit) {
+				singleUnit = false
+				break
+			}
+		}
+	}
 	kept, err := buildHistoryPoints(rows)
 	if err != nil {
 		return nil, err
 	}
 	samples := make([]HistorySample, 0, len(kept))
 	points := make([]stats.SeriesPoint, 0, len(kept))
-	singleUnit := true
-	var firstUnit *string
 	for _, item := range kept {
 		row := rows[item.rowIndex]
 		runTags, err := jsonObject(row.RunTags)
@@ -410,11 +418,6 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		}
 		if changeAnnotations == nil {
 			changeAnnotations = map[string]any{}
-		}
-		if len(samples) == 0 {
-			firstUnit = row.Unit
-		} else if !sameUnitPtr(firstUnit, row.Unit) {
-			singleUnit = false
 		}
 		points = append(points, item.point)
 		samples = append(samples, HistorySample{
@@ -622,11 +625,12 @@ func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
 		}
 
 		var (
-			groupBegins        bool
-			groupFirstOverride *float64
-			droppedBegins      bool
-			droppedOverride    bool
-			surviving          []int
+			groupBegins              bool
+			groupFirstOverride       *float64
+			firstOverrideFromDropped bool
+			anySurvivingBegins       bool
+			droppedBegins            bool
+			surviving                []int
 		)
 		for _, idx := range order[start:end] {
 			p := parsed[idx]
@@ -634,14 +638,14 @@ func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
 				groupBegins = true
 				if p.keptIdx < 0 {
 					droppedBegins = true
+				} else {
+					anySurvivingBegins = true
 				}
 			}
 			if p.ann.override != nil {
 				if groupFirstOverride == nil {
 					groupFirstOverride = p.ann.override
-				}
-				if p.keptIdx < 0 {
-					droppedOverride = true
+					firstOverrideFromDropped = p.keptIdx < 0
 				}
 			}
 			if p.keptIdx >= 0 {
@@ -649,6 +653,11 @@ func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
 			}
 		}
 
+		// Attach a promoted or carried boundary to the first survivor of the
+		// commit timestamp only. RollingStatsForSeries assigns every row at
+		// that commit rank to the same segment, and increments segment_id once
+		// per boundary flag, so duplicating a flag across tied survivors would
+		// advance segment_id multiple times.
 		switch {
 		case len(surviving) == 0:
 			if groupBegins || groupFirstOverride != nil {
@@ -659,19 +668,17 @@ func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
 			}
 		case groupBegins || groupFirstOverride != nil:
 			carried = nil
-			for _, kIdx := range surviving {
-				if droppedBegins {
-					kept[kIdx].point.BeginsDistributionChange = true
-				}
-				if droppedOverride && groupFirstOverride != nil {
-					kept[kIdx].point.BaselineOverride = groupFirstOverride
-				}
+			first := &kept[surviving[0]].point
+			if droppedBegins && !anySurvivingBegins {
+				first.BeginsDistributionChange = true
+			}
+			if firstOverrideFromDropped && groupFirstOverride != nil {
+				first.BaselineOverride = groupFirstOverride
 			}
 		case carried != nil:
-			for _, kIdx := range surviving {
-				kept[kIdx].point.BeginsDistributionChange = carried.begins
-				kept[kIdx].point.BaselineOverride = carried.override
-			}
+			first := &kept[surviving[0]].point
+			first.BeginsDistributionChange = carried.begins
+			first.BaselineOverride = carried.override
 			carried = nil
 		}
 

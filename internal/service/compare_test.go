@@ -230,15 +230,45 @@ func TestHistoryDropsOnlyNonFiniteAndPreservesTiedTimestampAnnotations(t *testin
 
 	// When every row at a commit timestamp is non-finite, its boundary carries
 	// forward to the next surviving commit timestamp (unless that timestamp
-	// opens its own segment).
+	// opens its own segment), advancing segment_id only once even with multiple
+	// tied survivors.
 	carried, err := historySamples([]storage.HistoryRow{
 		row("d0", 0, []float64{10}, `{"baseline_override":{"value":10}}`),
 		row("d1-only-inf", 1, []float64{math.Inf(1)}, `{"begins_distribution_change":true}`),
-		row("d2", 2, []float64{30}, ""),
+		row("d2-a", 2, []float64{30}, ""),
+		row("d2-b", 2, []float64{32}, ""),
 	})
 	require.NoError(t, err)
-	require.Len(t, carried, 2)
+	require.Len(t, carried, 3)
 	assert.Equal(t, 1, carried[0].ZScoreStats.SegmentID)
 	assert.Equal(t, 2, carried[1].ZScoreStats.SegmentID)
+	assert.Equal(t, 2, carried[2].ZScoreStats.SegmentID, "tied survivors must advance segment_id once, not twice")
 	assert.False(t, carried[1].ZScoreStats.FixedBaseline)
+	assert.False(t, carried[2].ZScoreStats.FixedBaseline)
+
+	// A dropped row in another unit still marks the history as mixed-unit so
+	// rolling stats (and any override on the dropped row) do not cross scales.
+	otherUnit := "B/s"
+	mixedRow := row("d0-other-unit", 0, []float64{math.Inf(1)}, `{"baseline_override":{"value":999}}`)
+	mixedRow.Unit = &otherUnit
+	mixed, err := historySamples([]storage.HistoryRow{
+		mixedRow,
+		row("d1", 1, []float64{10}, ""),
+	})
+	require.NoError(t, err)
+	require.Len(t, mixed, 1)
+	assert.Nil(t, mixed[0].ZScoreStats, "mixed units across original rows must suppress rolling stats")
+
+	// Series scoring ignores an older non-finite member when enough finite
+	// history remains to score the latest result.
+	seriesRows := []storage.HistoryRow{
+		row("old-inf", 0, []float64{math.Inf(1)}, ""),
+	}
+	for d := 1; d <= 10; d++ {
+		seriesRows = append(seriesRows, row("h", d, []float64{1.0 + float64(d%2)*0.01}, ""))
+	}
+	seriesRows = append(seriesRows, row("latest", 11, []float64{2.0}, ""))
+	lessIsBetter := true
+	verdict := scoreLatest(seriesRows, &unit, &lessIsBetter)
+	assert.Equal(t, statusRegressed, verdict.status, "an old non-finite row must not suppress regression scoring")
 }

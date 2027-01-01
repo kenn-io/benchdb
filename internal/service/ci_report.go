@@ -1329,7 +1329,13 @@ func (r *CIReporter) analyzeComparison(
 	countedHistory := func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		rows, err := history(ctx, fingerprint, baseline)
 		if err == nil {
-			comp.HistoryPoints = new(len(rows))
+			usable := 0
+			for _, row := range rows {
+				if _, _, svsErr := historySVS(row.Unit, row.Data); !errors.Is(svsErr, errNonFiniteHistorySVS) {
+					usable++
+				}
+			}
+			comp.HistoryPoints = new(usable)
 			comp.HistoryRequired = minHistoryPoints
 		}
 		return rows, err
