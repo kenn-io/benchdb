@@ -158,7 +158,7 @@
                               {cell.change_percent === null ? "from 0" : percent(cell.change_percent)}{#if cell.status !== "unchanged"}<span class="sr-only">{` ${cell.status}`}</span>{/if}
                             </span>
                           {/if}
-                          {#if times !== null}<span class="change">{formatNumber(times, 2)}× best</span>{/if}
+                          {#if times !== null}<span class="change">{formatNumber(times, 3)}× best</span>{/if}
                           {#if behind !== null}<span class="behind">{percent(behind).slice(1)} behind best</span>{/if}
                         </span>
                       </td>

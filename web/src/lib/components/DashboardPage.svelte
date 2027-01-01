@@ -72,6 +72,7 @@
 
   const machines = $derived((view.machines.length > 0 ? view.machines : offered.slice(0, 1)).slice(0, MAX_MACHINES));
   const hasCharts = $derived(dashboard?.sections.some((section) => section.table === undefined) ?? false);
+  const hasTables = $derived(dashboard?.sections.some((section) => section.table !== undefined) ?? false);
   const usesMachine = $derived(dashboard?.sections.some((section) => !comparesMachines(section)) ?? false);
   const commits = $derived(view.commits ?? dashboard?.commits ?? DEFAULT_COMMITS);
 
@@ -122,7 +123,7 @@
   const labels = $derived(dashboard?.machine_labels ?? {});
   // The definition gives each machine that it lists its own name. The address can add another machine.
   const labelOf = $derived((machine: string) =>
-    labels[machine] ?? (Object.values(labels).includes(machine) ? `${machine} (unlisted)` : machine));
+    labels[machine] ?? (Object.values(labels).includes(machine) ? `${machine} (unlisted)` : machine || "Unnamed machine"));
   const machineOptions = $derived<SelectDropdownOption[]>(
     [...new Set([...offered, ...machines])].map((name) => ({ value: name, label: labelOf(name) })),
   );
@@ -132,7 +133,8 @@
   ]);
   const commitOptions = $derived<SelectDropdownOption[]>(
     [...new Set([...DASHBOARD_COMMITS, commits])].sort((a, b) => a - b)
-      .map((count) => ({ value: String(count), label: `Newest ${count.toLocaleString()} commits` })),
+      // A table has its own number of commits.
+      .map((count) => ({ value: String(count), label: `${hasTables ? "Charts: newest" : "Newest"} ${count.toLocaleString()} commits` })),
   );
   let sections = $state<HTMLElement>();
 </script>

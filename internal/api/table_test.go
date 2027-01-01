@@ -59,17 +59,17 @@ func TestTableComparesVersionsOnEachMachine(t *testing.T) {
 	}
 	seed(1, "0.9.0", "large", "total", 10, nil)
 	middle := seed(2, "0.10.0", "large", "total", 8, nil)
-	seed(3, "0.11.0", "large", "total", 8.1, nil)
+	seed(3, "0.9.1", "large", "total", 8.1, nil)
 	seed(1, "0.9.0", "small", "total", 40, nil)
 	// small has no 0.10.0, so its change counts from the version before that.
-	seed(3, "0.11.0", "small", "total", 50, nil)
-	seed(3, "0.11.0", "new", "total", 5, nil)
+	seed(3, "0.9.1", "small", "total", 50, nil)
+	seed(3, "0.9.1", "new", "total", 5, nil)
 	// This machine got another compiler, so its two results do not compare.
 	seed(1, "0.9.0", "rebuilt", "total", 9, nil)
-	seed(3, "0.11.0", "rebuilt", "total", 3, func(o *seedOpts) { o.context = map[string]any{"compiler": "new"} })
+	seed(3, "0.9.1", "rebuilt", "total", 3, func(o *seedOpts) { o.context = map[string]any{"compiler": "new"} })
 	// Neither a newer result without a version nor another benchmark gets in.
 	seedResult(t, tapi, seedOpts{name: "total", sha: "nightly", ts: day(9), data: []float64{1}, machine: "large", runID: "nightly"})
-	seed(3, "0.11.0", "large", "startup", 1, nil)
+	seed(3, "0.9.1", "large", "startup", 1, nil)
 
 	table := getTable(t, tapi, url.Values{
 		"name": {"total"}, "rows": {"machine"}, "columns": {"run_tags.version"}, "hardware": {"small", "large", "new", "rebuilt"},
@@ -78,7 +78,7 @@ func TestTableComparesVersionsOnEachMachine(t *testing.T) {
 	part := table.Parts[0]
 	assert.Contains(t, part.Benchmark, "total")
 	assert.Empty(t, part.Machine)
-	assert.Equal(t, []string{"0.9.0", "0.10.0", "0.11.0"}, labels(part.Columns...), "in the order of their commits")
+	assert.Equal(t, []string{"0.9.0", "0.10.0", "0.9.1"}, labels(part.Columns...), "in the order of their commits: 0.9.1 came after 0.10.0")
 	assert.Equal(t, []string{"small", "large", "new", "rebuilt"}, rowLabels(part), "in the order of the request")
 	require.NotNil(t, part.Columns[1].Commit)
 	assert.Equal(t, "release"+shaN(2), table.Commits[*part.Columns[1].Commit].Sha)

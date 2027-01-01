@@ -473,7 +473,10 @@ func setupOf(entry tableEntry, columns string) string {
 
 // compareCells fills in what each cell of a row says about the others.
 func compareCells(cells []TableCell, ordered bool) {
-	newest := slices.MinFunc(cells, func(a, b TableCell) int { return cmp.Compare(a.age, b.age) })
+	newest := cells[len(cells)-1]
+	if !ordered {
+		newest = slices.MinFunc(cells, func(a, b TableCell) int { return cmp.Compare(a.age, b.age) })
+	}
 	var comparable []*TableCell
 	for i := range cells {
 		cell := &cells[i]

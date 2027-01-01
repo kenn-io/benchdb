@@ -104,13 +104,15 @@ it("says how many times the best each machine takes, and names each table", asyn
     repository, rows: "tags.format", columns: "machine", older_commits: true, commits,
     parts: ["suite-read", "suite-write"].map((benchmark) => ({
       benchmark, columns: [{ label: "bench-01", commit: null }, { label: "bench-02", commit: null }],
-      rows: [{ label: "parquet", commit: null, cells: [cell(0, 9, { from_best_percent: 200 }), cell(1, 3, { best: true, from_best_percent: 0 })] }],
+      rows: [{ label: "parquet", commit: null, cells: [cell(0, 9, { from_best_percent: 200 }), cell(1, 3, { best: true, from_best_percent: 0 })] },
+        { label: "csv", commit: null, cells: [cell(0, 1.04, { from_best_percent: 4 }), cell(1, 1, { best: true, from_best_percent: 0 })] }],
     })),
   } satisfies Table;
   show();
   expect(await screen.findByRole("heading", { name: "read" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "write" })).toBeInTheDocument();
   expect(screen.getAllByText("3× best")).toHaveLength(2);
+  expect(screen.getAllByText("1.04× best")).toHaveLength(2);
   expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ commits: 20 }) }));
   expect(screen.getByText("Results from before the newest 2 commits are left out")).toBeInTheDocument();
 });
@@ -149,9 +151,9 @@ it("shows why a table failed, and tries again", async () => {
 it("asks for every machine when the dashboard lists none", async () => {
   delete definition.machines;
   delete definition.machine_labels;
-  // New machines are in the table before they are in this list.
+  const everyMachine = Array.from({ length: 30 }, (_, i) => `bench-${i}`);
   GET.mockImplementation(async (path: string) =>
-    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: [] } : definition });
+    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: everyMachine } : definition });
   show();
   await screen.findByRole("table");
   expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ hardware: [] }) }));
@@ -160,11 +162,14 @@ it("asks for every machine when the dashboard lists none", async () => {
 it("shows a comparison of machines beside a section that has no machine yet", async () => {
   delete definition.machines;
   definition.sections!.push({ title: "History", benchmarks: ["suite-total"] });
+  answer.data = { ...byVersion, parts: [{ ...byVersion.parts[0]!, rows: [{ ...byVersion.parts[0]!.rows[0]!, label: "" }] }] };
   GET.mockImplementation(async (path: string) =>
     path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: [] } : definition });
   show();
   expect(await screen.findByRole("table")).toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "History" })).getByText("No results")).toBeInTheDocument();
+  expect(rowNames()).toEqual(["Unnamed machine"]);
+  expect(screen.getByText("Charts: newest 500 commits")).toBeInTheDocument();
 });
 
 it("opens a table of one machine with one that has results for it", async () => {
