@@ -92,7 +92,7 @@ func (q *Queries) GetCommitByShaRepo(ctx context.Context, arg GetCommitByShaRepo
 }
 
 const getCommitStateByShaRepo = `-- name: GetCommitStateByShaRepo :one
-SELECT id, sha, timestamp, fork_point_sha
+SELECT id, sha, parent, branch, timestamp, fork_point_sha
 FROM commit
 WHERE sha = $1 AND repository = $2
 `
@@ -105,6 +105,8 @@ type GetCommitStateByShaRepoParams struct {
 type GetCommitStateByShaRepoRow struct {
 	ID           string
 	Sha          string
+	Parent       *string
+	Branch       *string
 	Timestamp    *time.Time
 	ForkPointSha *string
 }
@@ -115,6 +117,8 @@ func (q *Queries) GetCommitStateByShaRepo(ctx context.Context, arg GetCommitStat
 	err := row.Scan(
 		&i.ID,
 		&i.Sha,
+		&i.Parent,
+		&i.Branch,
 		&i.Timestamp,
 		&i.ForkPointSha,
 	)
@@ -163,7 +167,7 @@ func (q *Queries) GetFirstMissingAncestor(ctx context.Context, arg GetFirstMissi
 
 const hasRunCommitResult = `-- name: HasRunCommitResult :one
 SELECT EXISTS (
-  SELECT 1 FROM benchmark_result
+  SELECT 1 FROM benchmark_result_local
   WHERE run_id = $1 AND commit_id = $2
 )::boolean
 `

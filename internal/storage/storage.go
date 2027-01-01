@@ -81,6 +81,9 @@ type Store interface {
 	// HasRunCommitResult reports whether runID already has an active result
 	// attached to commitID.
 	HasRunCommitResult(ctx context.Context, runID, commitID string) (bool, error)
+	// FirstMissingAncestor follows default-branch parents from sha and returns
+	// the first commit not stored as a default-branch commit, or "" when complete.
+	FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error)
 	// FullCommitSHA returns the full SHA of the repository's only stored commit
 	// that starts with prefix, in lowercase. None or several ->
 	// ErrNotFound.
@@ -181,6 +184,8 @@ type InsertHardwareParams struct {
 type CommitState struct {
 	ID           string
 	Sha          string
+	Parent       *string
+	Branch       *string
 	Timestamp    *time.Time
 	ForkPointSha *string
 }

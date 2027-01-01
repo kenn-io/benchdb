@@ -1019,3 +1019,79 @@ func TestSubmitEnrichesAndBackfillsMergedBaseSHA(t *testing.T) {
 	require.Len(t, report.Runs[0].Comparisons, 1)
 	assert.Equal(t, service.CIReportRowStatusStable, report.Runs[0].Comparisons[0].Status)
 }
+
+// TestRecheckSkipsMismatchedShortSHAAndRetriesBackfillForStoredBase verifies:
+//  1. Rechecking a stored short SHA does not write a mismatched full fork_point_sha.
+//  2. An already-stored default-branch base-sha with missing ancestors triggers
+//     recovery backfill when cited by a subsequent PR run.
+func TestRecheckSkipsMismatchedShortSHAAndRetriesBackfillForStoredBase(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+
+	fullSHA := strings.Repeat("a", 40)
+	shortSHA := fullSHA[:9]
+	baseParent := strings.Repeat("b", 40)
+	baseSHA := strings.Repeat("c", 40)
+	prSHA := strings.Repeat("d", 40)
+
+	srv := githubtest.NewServer(t)
+	srv.HandleJSON("/repos/org/repo", []byte(`{"fork":false,"owner":{"login":"org"},"default_branch":"main"}`))
+	srv.HandleJSON("/repos/org/repo/commits/"+shortSHA, []byte(
+		`{"sha":"`+fullSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-02T00:00:00Z"},"committer":{"date":"2026-01-02T00:00:00Z"},"message":"short"},"author":null,"parents":[]}`,
+	))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+fullSHA,
+		[]byte(`{"merge_base_commit":{"sha":"`+fullSHA+`"}}`))
+	srv.HandleJSON("/repos/org/repo/commits/"+prSHA, []byte(
+		`{"sha":"`+prSHA+`","commit":{"author":{"name":"Dev","date":"2026-01-03T00:00:00Z"},"committer":{"date":"2026-01-03T00:00:00Z"},"message":"pr"},"author":null,"parents":[{"sha":"`+baseParent+`"}]}`,
+	))
+	srv.HandleJSON("/repos/org/repo/compare/org:main..."+prSHA,
+		[]byte(`{"merge_base_commit":{"sha":"`+baseParent+`"}}`))
+	srv.Mux.HandleFunc("/repos/org/repo/commits", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"sha":"` + baseParent + `","commit":{"author":{"name":"Dev","date":"2026-01-01T00:00:00Z"},"committer":{"date":"2026-01-01T00:00:00Z"},"message":"parent"},"author":null,"parents":[]}]`))
+	})
+
+	// 1. Pre-seed an off-branch commit stored under its short SHA.
+	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: shortSHA, Repository: testRepo,
+		Timestamp:    new(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)),
+		ForkPointSha: new(baseParent),
+	})
+	require.NoError(t, err)
+
+	client := commit.NewGitHubClient("", srv.URL)
+	backfiller := commit.NewBackfiller(client, store)
+	provider := commit.NewGitHubProvider(client, 5*time.Second, backfiller)
+	ing := service.NewIngester(store, provider)
+
+	req := machineReq(samples(1, 2, 3), "s")
+	req.RunID, req.GitHub.Commit = "short-recheck", shortSHA
+	_, err = ing.Submit(ctx, req)
+	require.NoError(t, err)
+
+	state, err := store.GetCommitState(ctx, shortSHA, testRepo)
+	require.NoError(t, err)
+	require.NotNil(t, state.ForkPointSha)
+	assert.Equal(t, baseParent, *state.ForkPointSha, "short SHA row must not be overwritten with mismatched full fork_point_sha")
+
+	// 2. Pre-seed baseSHA on main whose parent baseParent is missing (prior backfill failed).
+	_, err = store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: baseSHA, Repository: testRepo, Parent: &baseParent, Branch: new("org:main"),
+		Timestamp: new(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)), ForkPointSha: &baseSHA,
+	})
+	require.NoError(t, err)
+
+	prReq := machineReq(samples(1, 2, 3), "s")
+	prReq.RunID, prReq.GitHub.Commit = "pr-recover-backfill", prSHA
+	prReq.RunTags = map[string]any{"base-sha": baseSHA}
+	_, err = ing.Submit(ctx, prReq)
+	require.NoError(t, err)
+
+	shutdownCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	require.False(t, backfiller.Shutdown(shutdownCtx))
+
+	recovered, err := store.GetCommitState(ctx, baseParent, testRepo)
+	require.NoError(t, err, "missing ancestor of already-stored base-sha must be backfilled")
+	require.NotNil(t, recovered.ForkPointSha)
+	assert.Equal(t, baseParent, *recovered.ForkPointSha)
+}

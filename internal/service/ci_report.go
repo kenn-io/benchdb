@@ -958,7 +958,21 @@ func (r *CIReporter) mergedBaseRun(
 	if len(ancestry) == 0 {
 		return ciReportBaselineCandidate{}, nil, nil, base, false, nil
 	}
-	candidate, fallbacks, ok, err = r.findBaselineRun(ctx, run, contenderRows, ancestry)
+	// Only commits with confirmed default-branch metadata qualify as merged-base
+	// baselines. Stopping before an unenriched commit ensures a measured unknown
+	// commit produces incomplete_ancestry instead of skipped.
+	confirmed := make([]storage.CIReportCommitRow, 0, len(ancestry))
+	for _, c := range ancestry {
+		if c.Timestamp == nil || c.ForkPointSha == nil || *c.ForkPointSha != c.CommitSha {
+			ancestry = ancestry[:len(confirmed)+1]
+			break
+		}
+		confirmed = append(confirmed, c)
+	}
+	if len(confirmed) == 0 {
+		return ciReportBaselineCandidate{}, nil, ancestry, base, false, nil
+	}
+	candidate, fallbacks, ok, err = r.findBaselineRun(ctx, run, contenderRows, confirmed)
 	return candidate, fallbacks, ancestry, base, ok, err
 }
 

@@ -837,6 +837,36 @@ func TestCIReportForkPointUsesTheMergedBase(t *testing.T) {
 		assert.Equal(t, service.CIReportBaselineErrorIncompleteAncestry, report.Runs[0].BaselineError.Code)
 		assert.Contains(t, report.Runs[0].BaselineError.Message, gapParent)
 	})
+
+	t.Run("unenriched merged base with results returns incomplete_ancestry instead of skipped", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		commits := provider(true)
+		ing := service.NewIngester(store, commits)
+		unknownBase := sha('7')
+		// Base commit exists only as an unenriched unknown row, yet has results.
+		_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+			Sha: unknownBase, Repository: testRepo,
+		})
+		require.NoError(t, err)
+		ciSubmit(t, ing, ctx, "base-unknown-run", unknownBase, 15)
+		ciSubmit(t, ing, ctx, "main-3", main3, 9.8)
+
+		req := machineReq(samples(15.05, 16.05, 17.05), "s")
+		req.RunID, req.BatchID, req.GitHub.Commit = "pr-run", "pr-batch", pr
+		req.RunTags = map[string]any{"measurement-mode": "merged-main", "base-sha": unknownBase}
+		_, err = ing.Submit(ctx, req)
+		require.NoError(t, err)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo, CommitSHA: pr, Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		require.Len(t, report.Runs, 1)
+		assert.Nil(t, report.Runs[0].BaselineCommit)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorIncompleteAncestry, report.Runs[0].BaselineError.Code)
+	})
 }
 
 func TestCIReportWithoutForkPointOrMergedBaseNeedsAction(t *testing.T) {

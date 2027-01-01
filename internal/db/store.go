@@ -982,6 +982,8 @@ func (s *Store) GetCommitState(ctx context.Context, sha, repository string) (sto
 	return storage.CommitState{
 		ID:           row.ID,
 		Sha:          row.Sha,
+		Parent:       row.Parent,
+		Branch:       row.Branch,
 		Timestamp:    row.Timestamp,
 		ForkPointSha: row.ForkPointSha,
 	}, nil

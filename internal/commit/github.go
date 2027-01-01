@@ -106,6 +106,27 @@ func (p *GitHubProvider) Resolve(ctx context.Context, req Request) (*Info, error
 	return info, nil
 }
 
+// Budget returns the configured per-request GitHub lookup timeout.
+func (p *GitHubProvider) Budget() time.Duration { return p.budget }
+
+// EnqueueBackfill schedules a default-branch ancestry backfill starting at
+// fromSHA when the provider has a backfiller and repoURL is a GitHub repo.
+func (p *GitHubProvider) EnqueueBackfill(repoURL, defaultBranch, fromSHA string) {
+	if p.backfill == nil || fromSHA == "" || defaultBranch == "" {
+		return
+	}
+	spec, ok := repoSpec(repoURL)
+	if !ok {
+		return
+	}
+	p.backfill.Enqueue(BackfillJob{
+		RepoURL:       repoURL,
+		Spec:          spec,
+		DefaultBranch: defaultBranch,
+		From:          fromSHA,
+	})
+}
+
 // EnrichAndBackfill resolves commit metadata from GitHub and enqueues any
 // default-branch ancestry backfill, returning the enrichment error instead of
 // degrading to an unknown commit row. Callers use it when re-checking an

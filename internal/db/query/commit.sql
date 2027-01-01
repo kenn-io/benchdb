@@ -2,13 +2,13 @@
 SELECT id FROM commit WHERE sha = $1 AND repository = $2;
 
 -- name: GetCommitStateByShaRepo :one
-SELECT id, sha, timestamp, fork_point_sha
+SELECT id, sha, parent, branch, timestamp, fork_point_sha
 FROM commit
 WHERE sha = $1 AND repository = $2;
 
 -- name: HasRunCommitResult :one
 SELECT EXISTS (
-  SELECT 1 FROM benchmark_result
+  SELECT 1 FROM benchmark_result_local
   WHERE run_id = $1 AND commit_id = $2
 )::boolean;
 
