@@ -2,7 +2,7 @@
 type: Guide
 title: Agent and automation guide
 description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
-generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:49Z"}
+generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
 ---
 # Agent and automation guide
 

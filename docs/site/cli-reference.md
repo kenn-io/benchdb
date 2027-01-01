@@ -2,7 +2,7 @@
 type: Reference
 title: CLI reference
 description: Find BenchDB CLI commands, flags, defaults, and environment variables.
-generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:49Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
 ---
 # CLI reference
 

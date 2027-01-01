@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
 ---
 # Dashboards
 

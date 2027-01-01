@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"go.kenn.io/benchdb/internal/commit"
@@ -525,16 +527,39 @@ func historySVS(unit *string, data []float64) (float64, string, error) {
 	return v, svsType, nil
 }
 
-// jsonObject decodes a jsonb column into a map, returning nil for a NULL column.
+// jsonObject decodes a jsonb column into a map, returning nil for a NULL
+// column. Numbers that float64 can represent without losing digits decode to
+// float64; larger integers and higher-precision decimals stay jsontext.Value so
+// HTTP responses emit their exact stored digits.
 func jsonObject(b []byte) (map[string]any, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
 	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	if err := json.Unmarshal(b, &m, json.WithUnmarshalers(exactJSONNumberUnmarshaler())); err != nil {
 		return nil, fmt.Errorf("decode json object: %w", err)
 	}
 	return m, nil
+}
+
+func exactJSONNumberUnmarshaler() *json.Unmarshalers {
+	return json.UnmarshalFromFunc(func(dec *jsontext.Decoder, dst *any) error {
+		if dec.PeekKind() != '0' {
+			return errors.ErrUnsupported
+		}
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		s := string(raw)
+		if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) &&
+			canonicalJSONNumber(s) == formatNumber(f) {
+			*dst = f
+			return nil
+		}
+		*dst = raw.Clone()
+		return nil
+	})
 }
 
 func derefString(s *string) string {

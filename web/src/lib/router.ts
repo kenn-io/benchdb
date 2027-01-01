@@ -174,13 +174,14 @@ export type TrendSigma = 1 | 2 | 3 | 5;
 export type TrendYAxis = "zero" | "observed";
 
 export interface TrendQuery {
-  range: RangeSelection;
+  /** Null leaves the range to the page. */
+  range: RangeSelection | null;
   sigma: TrendSigma;
   yAxis: TrendYAxis;
 }
 
 export const DEFAULT_TREND_QUERY: TrendQuery = {
-  range: { mode: "relative", days: 90 },
+  range: null,
   sigma: 2,
   yAxis: "zero",
 };
@@ -189,7 +190,7 @@ const TREND_SIGMAS: readonly TrendSigma[] = [1, 2, 3, 5];
 const TREND_CALENDAR_UNITS = ["day", "week", "month"] as const;
 
 /** parseTrendQuery is total: absent params and unknown values fall back to the
- * defaults (90-day range, 2 sigma band). */
+ * defaults (the page's own range, 2 sigma band). */
 export function parseTrendQuery(search: string): TrendQuery {
   const params = new URLSearchParams(search);
   const sigma = Number(params.get("sigma"));
@@ -205,10 +206,10 @@ export function parseTrendQuery(search: string): TrendQuery {
 export function formatTrendQuery(query: TrendQuery): string {
   const params = new URLSearchParams();
   const { range } = query;
-  if (range.mode === "relative") {
-    if (range.days !== 90) {
-      params.set("range", relativeRangeParam(range.days));
-    }
+  if (range === null) {
+    // The page chooses.
+  } else if (range.mode === "relative") {
+    params.set("range", relativeRangeParam(range.days));
   } else if (range.mode === "calendar") {
     params.set("range", range.unit);
     params.set("date", range.anchor);
@@ -223,9 +224,9 @@ export function formatTrendQuery(query: TrendQuery): string {
   return s === "" ? "" : `?${s}`;
 }
 
-function parseTrendRange(params: URLSearchParams): RangeSelection {
+function parseTrendRange(params: URLSearchParams): RangeSelection | null {
   const value = params.get("range");
-  if (value === null) return DEFAULT_TREND_QUERY.range;
+  if (value === null) return null;
   if (value === "all") return { mode: "relative", days: 0 };
   if (value === "1y") return { mode: "relative", days: 365 };
 
@@ -235,7 +236,7 @@ function parseTrendRange(params: URLSearchParams): RangeSelection {
     if (Number.isSafeInteger(days) && days > 0) {
       return { mode: "relative", days };
     }
-    return DEFAULT_TREND_QUERY.range;
+    return null;
   }
 
   if (TREND_CALENDAR_UNITS.includes(value as (typeof TREND_CALENDAR_UNITS)[number])) {
@@ -247,7 +248,7 @@ function parseTrendRange(params: URLSearchParams): RangeSelection {
         anchor,
       };
     }
-    return DEFAULT_TREND_QUERY.range;
+    return null;
   }
 
   if (value === "custom") {
@@ -257,7 +258,7 @@ function parseTrendRange(params: URLSearchParams): RangeSelection {
       return { mode: "custom", from, to };
     }
   }
-  return DEFAULT_TREND_QUERY.range;
+  return null;
 }
 
 function relativeRangeParam(days: number): string {

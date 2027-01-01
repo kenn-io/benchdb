@@ -3,8 +3,10 @@ package api_test
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -485,4 +487,212 @@ func TestPutBaselineOverride(t *testing.T) {
 	resp = tapi.Put("/api/benchmark-results/"+ids[1]+"/baseline-override", "Authorization: Bearer "+testToken,
 		map[string]any{"through_result_id": ids[0]})
 	assert.Equal(t, http.StatusUnprocessableEntity, resp.Code, "body = %s", resp.Body.String())
+}
+
+// TestSubmitPreservesLargeNumericTags covers #355: JSON integer tags above
+// 2^53 (about 9 quadrillion) must keep their exact digits instead of rounding
+// through float64 and merging distinct benchmarks into one history.
+func TestSubmitPreservesLargeNumericTags(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	reader := service.NewReader(store)
+	_, tapi := humatest.New(t)
+	api.NewHandler(service.NewIngester(store, commit.LocalProvider{}), reader, auth.New(testToken, false, store, nil)).Register(tapi)
+	api.NewReadHandler(reader).Register(tapi)
+
+	submitRaw := func(seedJSON, ctxIDJSON, runID, subKey string) *http.Response {
+		t.Helper()
+		extra := ""
+		if subKey != "" {
+			extra = `"submission_key": "` + subKey + `",`
+		}
+		raw := `{` + extra + `
+			"tags": {"name": "seeded-bench", "seed": ` + seedJSON + `, "whole": 2.0, "frac": 1.5, "neg": -9007199254740993},
+			"context": {"compiler": "gcc", "id": ` + ctxIDJSON + `},
+			"machine_info": {"name": "m1"},
+			"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+			"run_id": "` + runID + `",
+			"timestamp": "2024-01-02T03:04:05Z",
+			"stats": {"data": [1, 2, 3], "unit": "s"}
+		}`
+		return tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(raw)).Result()
+	}
+	submitOK := func(seedJSON, ctxIDJSON, runID, subKey string) (id, fp string) {
+		t.Helper()
+		extra := ""
+		if subKey != "" {
+			extra = `"submission_key": "` + subKey + `",`
+		}
+		raw := `{` + extra + `
+			"tags": {"name": "seeded-bench", "seed": ` + seedJSON + `, "whole": 2.0, "frac": 1.5, "neg": -9007199254740993},
+			"context": {"compiler": "gcc", "id": ` + ctxIDJSON + `},
+			"machine_info": {"name": "m1"},
+			"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+			"run_id": "` + runID + `",
+			"timestamp": "2024-01-02T03:04:05Z",
+			"stats": {"data": [1, 2, 3], "unit": "s"}
+		}`
+		resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(raw))
+		require.Equal(t, http.StatusCreated, resp.Code, "body = %s", resp.Body.String())
+		var out struct {
+			ID                 string `json:"id"`
+			HistoryFingerprint string `json:"history_fingerprint"`
+		}
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
+		return out.ID, out.HistoryFingerprint
+	}
+
+	id1, fp1 := submitOK("1700000000000000000", "1700000000000000000", "run-seed-0", "sub-seed")
+	id2, fp2 := submitOK("1700000000000000001", "1700000000000000000", "run-seed-1", "")
+	_, fp3 := submitOK("1700000000000000000", "1700000000000000001", "run-seed-2", "")
+	assert.NotEqual(t, fp1, fp2, "adjacent integer tags above 2^53 must stay separate benchmarks")
+	assert.NotEqual(t, fp1, fp3, "adjacent integer context values above 2^53 must stay separate series")
+
+	// Reusing submission_key with an adjacent large integer must conflict (409), not replay.
+	conflictResp := submitRaw("1700000000000000001", "1700000000000000000", "run-seed-0", "sub-seed")
+	_ = conflictResp.Body.Close()
+	assert.Equal(t, http.StatusConflict, conflictResp.StatusCode)
+
+	// Reusing submission_key with equivalent numeric spelling (2 vs 2.0) replays cleanly.
+	replayRaw := `{
+		"submission_key": "sub-seed",
+		"tags": {"name": "seeded-bench", "seed": 1700000000000000000e0, "whole": 2, "frac": 1.50, "neg": -9007199254740993},
+		"context": {"compiler": "gcc", "id": 1700000000000000000.0},
+		"machine_info": {"name": "m1"},
+		"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+		"run_id": "run-seed-0",
+		"timestamp": "2024-01-02T03:04:05Z",
+		"stats": {"data": [1, 2, 3], "unit": "s"}
+	}`
+	replayResp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(replayRaw))
+	require.Equal(t, http.StatusCreated, replayResp.Code, "equivalent numeric spelling must replay: %s", replayResp.Body.String())
+	var replayed struct{ ID string }
+	require.NoError(t, json.Unmarshal(replayResp.Body.Bytes(), &replayed))
+	assert.Equal(t, id1, replayed.ID)
+
+	// Scientific notation, high-precision decimals, and subnormal exponents keep exact digits.
+	_, fpSci0 := submitOK("1700000000000000000e0", "1700000000000000000", "run-sci-0", "")
+	_, fpSci1 := submitOK("1700000000000000001e0", "1700000000000000000", "run-sci-1", "")
+	assert.Equal(t, fp1, fpSci0, "1700000000000000000e0 must match 1700000000000000000")
+	assert.Equal(t, fp2, fpSci1, "1700000000000000001e0 must match 1700000000000000001")
+	assert.NotEqual(t, fpSci0, fpSci1)
+
+	_, fpPrec1 := submitOK("1", "1", "run-prec-1", "")
+	_, fpPrec2 := submitOK("1.000000000000000001", "1", "run-prec-2", "")
+	assert.NotEqual(t, fpPrec1, fpPrec2, "high-precision decimal must not collapse to 1")
+
+	_, fpZero := submitOK("0", "1", "run-zero", "")
+	_, fpTiny := submitOK("1e-500", "1", "run-tiny", "")
+	assert.NotEqual(t, fpZero, fpTiny, "tiny positive exponent must not collapse to 0")
+
+	// Extreme exponents and PostgreSQL scale limits return 4xx, never 500.
+	for _, tc := range []struct {
+		name   string
+		ctxVal string
+	}{
+		{"negative_exponent_underflow", "1e-99999"},
+		{"fractional_scale_overflow", "1.2e-16383"},
+		{"trailing_zero_scale_overflow", "1.0e-16383"},
+		{"zero_scale_overflow", "0e-99999"},
+	} {
+		badResp := submitRaw("1", tc.ctxVal, "run-bad-"+tc.name, "")
+		_ = badResp.Body.Close()
+		assert.Equal(t, http.StatusUnprocessableEntity, badResp.StatusCode, "%s (%s) must return 422", tc.name, tc.ctxVal)
+	}
+	overflowResp := submitRaw("1", "1e200000", "run-extreme-high", "")
+	_ = overflowResp.Body.Close()
+	assert.True(t, overflowResp.StatusCode == http.StatusBadRequest || overflowResp.StatusCode == http.StatusUnprocessableEntity,
+		"extreme positive exponent must return 400 or 422, got %d", overflowResp.StatusCode)
+
+	// Numbers that float64 represents losslessly keep their legacy tag string
+	// so existing benchmark histories do not split.
+	idLegacyFloat, _ := submitOK("1000000.5", "1", "run-legacy-float", "")
+	respLegacyFloat := tapi.Get("/api/benchmark-results/" + idLegacyFloat)
+	require.Equal(t, http.StatusOK, respLegacyFloat.Code, "body = %s", respLegacyFloat.Body.String())
+	var legacyDetail service.ResultDetail
+	require.NoError(t, json.Unmarshal(respLegacyFloat.Body.Bytes(), &legacyDetail))
+	assert.Equal(t, "1.0000005e+06", legacyDetail.Tags["seed"])
+
+	// Legacy submission_key hashes computed via float64 JSON decoding still
+	// replay cleanly for unaffected payloads (including small scientific floats
+	// and negative zero in stats.data).
+	legacyPayload := `{
+		"submission_key": "sub-legacy-float-compat",
+		"tags": {"name": "legacy-hash-bench", "scale": 1000000.5, "small": 0.00001},
+		"context": {"compiler": "gcc", "eps": 1e-7},
+		"machine_info": {"name": "m1"},
+		"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+		"run_id": "run-legacy-hash",
+		"timestamp": "2024-01-02T03:04:05Z",
+		"stats": {"data": [-0.0, 0.00001, 1e-7], "unit": "s"}
+	}`
+	legacyFirst := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(legacyPayload))
+	require.Equal(t, http.StatusCreated, legacyFirst.Code, "body = %s", legacyFirst.Body.String())
+	var legacyFirstOut struct{ ID string }
+	require.NoError(t, json.Unmarshal(legacyFirst.Body.Bytes(), &legacyFirstOut))
+	// Verify the stored hash matches the pre-change float64 canonicalization.
+	var storedHash string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT submission_payload_sha256 FROM benchmark_result WHERE id = $1`, legacyFirstOut.ID).Scan(&storedHash))
+	var legacyReq service.SubmitRequest
+	require.NoError(t, json.Unmarshal([]byte(legacyPayload), &legacyReq))
+	// Re-decode via pre-change encoding/json/v2 float64 semantics and hash.
+	legacyMarshaled, err := jsonv2.Marshal(legacyReq)
+	require.NoError(t, err)
+	var floatObj map[string]any
+	require.NoError(t, jsonv2.Unmarshal(legacyMarshaled, &floatObj))
+	delete(floatObj, "submission_key")
+	legacyCanon, err := jsonv2.Marshal(floatObj, jsonv2.Deterministic(true))
+	require.NoError(t, err)
+	expectedLegacySum := sha256.Sum256(legacyCanon)
+	assert.Equal(t, hex.EncodeToString(expectedLegacySum[:]), storedHash,
+		"submission payload hash must stay compatible with existing float64-hashed keys")
+
+	for _, tc := range []struct {
+		id      string
+		wantTag string
+		wantCtx string
+	}{
+		{id1, "1700000000000000000", "1700000000000000000"},
+		{id2, "1700000000000000001", "1700000000000000000"},
+	} {
+		resp := tapi.Get("/api/benchmark-results/" + tc.id)
+		require.Equal(t, http.StatusOK, resp.Code, "body = %s", resp.Body.String())
+		var detail service.ResultDetail
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &detail))
+		assert.Equal(t, tc.wantTag, detail.Tags["seed"])
+		assert.Equal(t, "2", detail.Tags["whole"])
+		assert.Equal(t, "1.5", detail.Tags["frac"])
+		assert.Equal(t, "-9007199254740993", detail.Tags["neg"])
+	}
+
+	// MinInt64 tag exponent with a submission key must not overflow or return 500.
+	minExpID, _ := submitOK("1e-9223372036854775808", "1", "run-min-int64-exp", "sub-min-int64-exp")
+	assert.NotEmpty(t, minExpID)
+
+	// GET preserves exact large integer digits in context too, including in
+	// saved CI run reports.
+	id3, _ := submitOK("1700000000000000000", "1700000000000000001", "run-ctx-exact", "")
+	resp3 := tapi.Get("/api/benchmark-results/" + id3)
+	require.Equal(t, http.StatusOK, resp3.Code, "body = %s", resp3.Body.String())
+	compact := strings.ReplaceAll(strings.ReplaceAll(resp3.Body.String(), " ", ""), "\n", "")
+	assert.Contains(t, compact, `"id":1700000000000000001`, "context read must preserve exact digits")
+
+	runReports := service.NewRunReports(store, "")
+	_, err = runReports.Finalize(ctx, "run-ctx-exact", []string{id3}, service.CIReportBaselineExplicitRun, "run-seed-0")
+	require.NoError(t, err)
+	savedReport, err := runReports.Get(ctx, "run-ctx-exact", 1)
+	require.NoError(t, err)
+	savedReportJSON, err := jsonv2.Marshal(savedReport)
+	require.NoError(t, err)
+	assert.Contains(t, string(savedReportJSON), `"id":1700000000000000001`,
+		"saved CI report must preserve exact context digits")
+	_, err = runReports.Reevaluate(ctx, "run-ctx-exact")
+	require.NoError(t, err)
+	reevalReport, err := runReports.Get(ctx, "run-ctx-exact", 2)
+	require.NoError(t, err)
+	reevalReportJSON, err := jsonv2.Marshal(reevalReport)
+	require.NoError(t, err)
+	assert.Contains(t, string(reevalReportJSON), `"id":1700000000000000001`,
+		"reevaluated CI report must preserve exact context digits")
 }

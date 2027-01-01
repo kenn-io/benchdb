@@ -121,8 +121,8 @@ describe("DashboardPage", () => {
     const marks = async () => [...(await chart()).querySelectorAll(".release title")].map((title) => title.textContent);
     await screen.findByRole("button", { name: "Releases" });
     expect(await marks()).toEqual([
-      "v1.1 · ffffffff, not measured here. This is the next measured commit.",
       "v1.0 · 33333333",
+      "v1.1 · ffffffff, not measured here. This is the next measured commit.",
     ]);
     expect(await chart()).toHaveAccessibleName(/, releases v1\.0, v1\.1$/);
 

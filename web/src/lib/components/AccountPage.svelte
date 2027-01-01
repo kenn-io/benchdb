@@ -184,12 +184,12 @@
       baseline: ruleBaseline,
       enabled: ruleEnabled,
     };
-    const threshold = positiveNumber(ruleThreshold);
-    const thresholdZ = positiveNumber(ruleThresholdZ);
+    const threshold = enteredNumber(ruleThreshold);
+    const thresholdZ = enteredNumber(ruleThresholdZ);
     const runReason = ruleRunReason.trim();
     if (threshold !== null) body.threshold = threshold;
     if (thresholdZ !== null) body.threshold_z = thresholdZ;
-    const confirmRuns = wholeNumber(ruleConfirmRuns);
+    const confirmRuns = enteredNumber(ruleConfirmRuns);
     if (confirmRuns !== null) body.confirm_runs = confirmRuns;
     if (runReason !== "") body.run_reason = runReason;
 
@@ -309,13 +309,8 @@
     return fallback;
   }
 
-  function positiveNumber(raw: number | null): number | null {
-    if (raw === null || !Number.isFinite(raw) || raw <= 0) return null;
-    return raw;
-  }
-
-  function wholeNumber(raw: number | null): number | null {
-    if (raw === null || !Number.isInteger(raw) || raw <= 0) return null;
+  function enteredNumber(raw: number | null): number | null {
+    if (raw === null || !Number.isFinite(raw)) return null;
     return raw;
   }
 

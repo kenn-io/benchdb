@@ -2,7 +2,7 @@
 type: Guide
 title: Operations
 description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
-generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
 ---
 # Operations
 

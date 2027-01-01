@@ -2,7 +2,7 @@
 type: Guide
 title: API and SDK
 description: Explore the HTTP API and generated Go and TypeScript clients.
-generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:49Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
 ---
 # API and SDK
 
