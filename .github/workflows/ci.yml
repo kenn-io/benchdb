@@ -42,7 +42,7 @@ jobs:
           cache: true
       - uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.23
           install: false
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
       - run: |
@@ -163,7 +163,7 @@ jobs:
       - uses: jdx/mise-action@v5.6.2
         if: github.event_name == 'pull_request'
         with:
-          version: 2026.12.16
+          version: 2026.12.23
           install: false
       - run: make docs-frontmatter
         if: github.event_name == 'pull_request'
@@ -226,7 +226,7 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
       - uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.23
           install: false
       - run: make sqlc-check
       - run: make codegen-check
