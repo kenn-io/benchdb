@@ -1816,6 +1816,39 @@ func (s *Store) SelectCIReportBaselineAncestry(
 	return ciReportCommitRowsFromAncestryRows(rows), nil
 }
 
+// SelectCIReportDefaultBranchAncestryByTimestamp returns up to limit
+// default-branch commits strictly ordered before (beforeTimestamp, beforeSHA).
+func (s *Store) SelectCIReportDefaultBranchAncestryByTimestamp(
+	ctx context.Context,
+	repository string,
+	beforeTimestamp time.Time,
+	beforeSHA string,
+	limit int32,
+) ([]storage.CIReportCommitRow, error) {
+	rows, err := s.q.SelectCIReportDefaultBranchAncestryByTimestamp(ctx, SelectCIReportDefaultBranchAncestryByTimestampParams{
+		Repository:      repository,
+		BeforeTimestamp: &beforeTimestamp,
+		BeforeSha:       beforeSHA,
+		AncestorLimit:   limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.CIReportCommitRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, storage.CIReportCommitRow{
+			CommitID:     row.CommitID,
+			CommitSha:    row.CommitSha,
+			Repository:   row.Repository,
+			Parent:       row.Parent,
+			ForkPointSha: row.ForkPointSha,
+			Timestamp:    row.Timestamp,
+			Message:      row.Message,
+		})
+	}
+	return out, nil
+}
+
 // CountCIReportRows counts contender result rows before full report assembly.
 func (s *Store) CountCIReportRows(ctx context.Context, runs []storage.CIReportRunKey) (int64, error) {
 	runIDs, commitIDs := ciReportRunKeyArrays(runs)

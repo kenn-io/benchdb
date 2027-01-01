@@ -5,7 +5,9 @@ package service
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -15,8 +17,8 @@ import (
 // _BenchmarkResultCreateSchema, in the same shape (not a new simplified format).
 type SubmitRequest struct {
 	SubmissionKey string         `json:"submission_key,omitempty" maxLength:"255"`
-	Tags          map[string]any `json:"tags"`
-	Context       map[string]any `json:"context"`
+	Tags          ExactJSONMap   `json:"tags"`
+	Context       ExactJSONMap   `json:"context"`
 	Info          map[string]any `json:"info,omitempty"`
 	MachineInfo   *MachineInfo   `json:"machine_info,omitempty"`
 	ClusterInfo   *ClusterInfo   `json:"cluster_info,omitempty"`
@@ -37,6 +39,41 @@ type SubmitRequest struct {
 	OptionalBenchmarkInfo map[string]any `json:"optional_benchmark_info,omitempty" nullable:"true" doc:"Optional metadata. The tolerance object accepts metric_kind, absolute (result units), and relative_percent. Omitted floors inherit metric defaults; zero disables a floor."`
 	Validation            map[string]any `json:"validation,omitempty" nullable:"true"`
 	ChangeAnnotations     map[string]any `json:"change_annotations,omitempty" nullable:"true"`
+}
+
+// ExactJSONMap is a JSON object whose numeric values preserve their exact JSON
+// digits as jsontext.Value instead of rounding through float64, so large
+// integer tags or context values above 2^53 stay distinct.
+type ExactJSONMap map[string]any
+
+// UnmarshalJSON decodes a JSON object while preserving raw numeric tokens.
+func (m *ExactJSONMap) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		*m = nil
+		return nil
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out, json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, dst *any) error {
+		if dec.PeekKind() != '0' {
+			return errors.ErrUnsupported
+		}
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		*dst = raw.Clone()
+		return nil
+	}))); err != nil {
+		return err
+	}
+	*m = out
+	return nil
+}
+
+// Schema keeps the wire contract a plain JSON object; exact number
+// preservation is a decoding concern, not a schema change.
+func (ExactJSONMap) Schema(_ huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeObject, AdditionalProperties: true}
 }
 
 // JSONObject is an optional JSON object field that distinguishes absent,

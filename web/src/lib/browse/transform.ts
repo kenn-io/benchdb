@@ -52,6 +52,18 @@ export function formatDate(iso: string, locale?: string): string {
   );
 }
 
+/** formatDateTime renders a local date and time, with the year unless it is this one. */
+export function formatDateTime(ms: number, locale?: string): string {
+  const date = new Date(ms);
+  return new Intl.DateTimeFormat(locale, {
+    ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
 /** tagsText joins tags as `k=v · k2=v2`, keys sorted for determinism. */
 export function tagsText(tags: Record<string, unknown>, omit: string[] = []): string {
   const skip = new Set(omit);

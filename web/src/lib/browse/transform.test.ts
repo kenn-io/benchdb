@@ -4,6 +4,7 @@ import type { BenchmarkListItem } from "../api/benchdb";
 import {
   formatChange,
   formatDate,
+  formatDateTime,
   formatSVS,
   groupByRepository,
   mergeRows,
@@ -86,6 +87,12 @@ describe("formatting", () => {
   });
   it("formatDate renders a local short date", () => {
     expect(formatDate("2024-01-07T12:00:00Z", "en-US")).toMatch(/Jan 7, 2024|Jan 8, 2024/);
+  });
+  it("formatDateTime renders a local time, with the year unless it is this one", () => {
+    const local = new Date(2024, 10, 20, 21, 30);
+    expect(formatDateTime(local.getTime(), "en-US")).toMatch(/^Nov 20, 2024, 9:30\sPM$/);
+    local.setFullYear(new Date().getFullYear());
+    expect(formatDateTime(local.getTime(), "en-US")).toMatch(/^Nov 20, 9:30\sPM$/);
   });
   it("tagsText sorts keys and omits requested ones", () => {
     expect(tagsText({ b: 2, a: "x", name: "n" }, ["name"])).toBe("a=x · b=2");

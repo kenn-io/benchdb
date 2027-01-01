@@ -252,7 +252,6 @@ func (e *AlertEvaluator) evaluateRun(
 	if report == nil {
 		return nil, false, errors.New("nil CI report")
 	}
-	summary.Evaluated++
 	alertReport := automatedAlertReport(report)
 	if alertReport.Status == CIReportStatusActionRequired && awaitsCommitMetadata(report) &&
 		now.Sub(run.FinalizedAt) < alertMetadataRetryWindow {
@@ -270,6 +269,7 @@ func (e *AlertEvaluator) evaluateRun(
 		summary.Pending++
 		return &rule, false, nil
 	}
+	summary.Evaluated++
 	open := rule.State == storage.AlertRuleStateOpen
 	if alertReport.Status != CIReportStatusFailure && alertReport.Status != CIReportStatusSuccess {
 		// No usable analysis: say nothing about the streaks.

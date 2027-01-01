@@ -237,7 +237,12 @@ func runResultGetConfig(ctx context.Context, cfg resultGetConfig, stdout io.Writ
 	if resp.JSON200 == nil {
 		return statusError(resp.HTTPResponse, resp.Body)
 	}
-	return writeJSONLine(stdout, resp.JSON200)
+	raw := jsontext.Value(bytes.Clone(resp.Body))
+	if err := raw.Compact(); err != nil {
+		return writeJSONLine(stdout, resp.JSON200)
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", raw)
+	return err
 }
 
 type submitPartialFailure struct{}
