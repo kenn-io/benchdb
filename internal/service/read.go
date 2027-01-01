@@ -383,7 +383,7 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 	points := make([]stats.SeriesPoint, 0, len(rows))
 	singleUnit := true
 	var firstUnit *string
-	for i, row := range rows {
+	for _, row := range rows {
 		runTags, err := jsonObject(row.RunTags)
 		if err != nil {
 			return nil, fmt.Errorf("decode history run tags: %w", err)
@@ -407,18 +407,25 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		}
 		svs, svsType, err := historySVS(row.Unit, row.Data)
 		if err != nil {
-			return nil, err
+			// Skip pre-existing rows whose stored samples cannot produce a
+			// finite summary so one corrupt row does not break the series.
+			continue
 		}
 		point, err := seriesPointFromRow(row, svs)
 		if err != nil {
 			return nil, err
+		}
+		if len(samples) == 0 {
+			firstUnit = row.Unit
+		} else if !sameUnitPtr(firstUnit, row.Unit) {
+			singleUnit = false
 		}
 		points = append(points, point)
 		samples = append(samples, HistorySample{
 			BenchmarkResultID: row.ID,
 			ResultTimestamp:   safeJSONTime(row.Timestamp),
 			Mean:              finiteFloatPtr(row.Mean),
-			Data:              row.Data,
+			Data:              finiteFloatSlice(row.Data),
 			SVS:               svs,
 			SVSType:           svsType,
 			Unit:              row.Unit,
@@ -431,11 +438,6 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 			Info:              info,
 			ChangeAnnotations: changeAnnotations,
 		})
-		if i == 0 {
-			firstUnit = row.Unit
-		} else if !sameUnitPtr(firstUnit, row.Unit) {
-			singleUnit = false
-		}
 	}
 	if singleUnit && len(samples) > 0 {
 		rolling := stats.RollingStatsForSeries(points, false, stats.DistributionCommitsDefault)
@@ -573,6 +575,19 @@ func finiteFloatPtrSlice(xs []*float64) []*float64 {
 	out := make([]*float64, len(xs))
 	for i, v := range xs {
 		out[i] = finiteFloatPtr(v)
+	}
+	return out
+}
+
+func finiteFloatSlice(xs []float64) []float64 {
+	if xs == nil {
+		return nil
+	}
+	out := make([]float64, 0, len(xs))
+	for _, v := range xs {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			out = append(out, v)
+		}
 	}
 	return out
 }

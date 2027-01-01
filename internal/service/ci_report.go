@@ -1419,10 +1419,10 @@ func ciReportSideFromRow(row storage.CIReportResultRow) CIReportSide {
 	return CIReportSide{
 		ResultID:        row.ResultID,
 		RunID:           row.RunID,
-		ResultTimestamp: row.ResultTimestamp,
+		ResultTimestamp: safeJSONTime(row.ResultTimestamp),
 		CommitSHA:       row.CommitSha,
-		CommitTimestamp: row.CommitTimestamp,
-		SVS:             svs,
+		CommitTimestamp: safeJSONTimePtr(row.CommitTimestamp),
+		SVS:             finiteFloatPtr(svs),
 		SVSType:         svsType,
 	}
 }

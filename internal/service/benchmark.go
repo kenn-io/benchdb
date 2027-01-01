@@ -230,7 +230,7 @@ func trackPreview(members map[string][]storage.HistoryRow) []BenchmarkPreviewPoi
 				continue
 			}
 			points = append(points, BenchmarkPreviewPoint{
-				CommitTimestamp: safeJSONTime(*member.CommitTimestamp), ResultID: member.ID, Value: value, Unit: member.Unit,
+				CommitTimestamp: *member.CommitTimestamp, ResultID: member.ID, Value: value, Unit: member.Unit,
 			})
 		}
 	}
@@ -242,6 +242,9 @@ func trackPreview(members map[string][]storage.HistoryRow) []BenchmarkPreviewPoi
 	})
 	if len(points) > benchmarkPreviewLen {
 		points = points[len(points)-benchmarkPreviewLen:]
+	}
+	for i := range points {
+		points[i].CommitTimestamp = safeJSONTime(points[i].CommitTimestamp)
 	}
 	return points
 }
