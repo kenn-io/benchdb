@@ -3,8 +3,10 @@ package api_test
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -491,7 +493,7 @@ func TestPutBaselineOverride(t *testing.T) {
 // 2^53 (about 9 quadrillion) must keep their exact digits instead of rounding
 // through float64 and merging distinct benchmarks into one history.
 func TestSubmitPreservesLargeNumericTags(t *testing.T) {
-	pool, _ := dbtest.NewPool(t)
+	pool, ctx := dbtest.NewPool(t)
 	store := db.NewStore(pool)
 	reader := service.NewReader(store)
 	_, tapi := humatest.New(t)
@@ -583,14 +585,67 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 	_, fpTiny := submitOK("1e-500", "1", "run-tiny", "")
 	assert.NotEqual(t, fpZero, fpTiny, "tiny positive exponent must not collapse to 0")
 
-	// Extreme exponents outside PostgreSQL jsonb numeric range return 4xx, never 500.
-	underflowResp := submitRaw("1", "1e-99999", "run-extreme-low", "")
-	_ = underflowResp.Body.Close()
-	assert.Equal(t, http.StatusUnprocessableEntity, underflowResp.StatusCode, "extreme negative exponent must return 422")
+	// Extreme exponents and PostgreSQL scale limits return 4xx, never 500.
+	for _, tc := range []struct {
+		name   string
+		ctxVal string
+	}{
+		{"negative_exponent_underflow", "1e-99999"},
+		{"fractional_scale_overflow", "1.2e-16383"},
+		{"trailing_zero_scale_overflow", "1.0e-16383"},
+		{"zero_scale_overflow", "0e-99999"},
+	} {
+		badResp := submitRaw("1", tc.ctxVal, "run-bad-"+tc.name, "")
+		_ = badResp.Body.Close()
+		assert.Equal(t, http.StatusUnprocessableEntity, badResp.StatusCode, "%s (%s) must return 422", tc.name, tc.ctxVal)
+	}
 	overflowResp := submitRaw("1", "1e200000", "run-extreme-high", "")
 	_ = overflowResp.Body.Close()
 	assert.True(t, overflowResp.StatusCode == http.StatusBadRequest || overflowResp.StatusCode == http.StatusUnprocessableEntity,
 		"extreme positive exponent must return 400 or 422, got %d", overflowResp.StatusCode)
+
+	// Numbers that float64 represents losslessly keep their legacy tag string
+	// so existing benchmark histories do not split.
+	idLegacyFloat, _ := submitOK("1000000.5", "1", "run-legacy-float", "")
+	respLegacyFloat := tapi.Get("/api/benchmark-results/" + idLegacyFloat)
+	require.Equal(t, http.StatusOK, respLegacyFloat.Code, "body = %s", respLegacyFloat.Body.String())
+	var legacyDetail service.ResultDetail
+	require.NoError(t, json.Unmarshal(respLegacyFloat.Body.Bytes(), &legacyDetail))
+	assert.Equal(t, "1.0000005e+06", legacyDetail.Tags["seed"])
+
+	// Legacy submission_key hashes computed via float64 JSON decoding still
+	// replay cleanly for unaffected payloads (including small scientific floats).
+	legacyPayload := `{
+		"submission_key": "sub-legacy-float-compat",
+		"tags": {"name": "legacy-hash-bench", "scale": 1000000.5, "small": 0.00001},
+		"context": {"compiler": "gcc", "eps": 1e-7},
+		"machine_info": {"name": "m1"},
+		"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+		"run_id": "run-legacy-hash",
+		"timestamp": "2024-01-02T03:04:05Z",
+		"stats": {"data": [0.00001, 1e-7], "unit": "s"}
+	}`
+	legacyFirst := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(legacyPayload))
+	require.Equal(t, http.StatusCreated, legacyFirst.Code, "body = %s", legacyFirst.Body.String())
+	var legacyFirstOut struct{ ID string }
+	require.NoError(t, json.Unmarshal(legacyFirst.Body.Bytes(), &legacyFirstOut))
+	// Verify the stored hash matches the pre-change float64 canonicalization.
+	var storedHash string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT submission_payload_sha256 FROM benchmark_result WHERE id = $1`, legacyFirstOut.ID).Scan(&storedHash))
+	var legacyReq service.SubmitRequest
+	require.NoError(t, json.Unmarshal([]byte(legacyPayload), &legacyReq))
+	// Re-decode via pre-change encoding/json/v2 float64 semantics and hash.
+	legacyMarshaled, err := jsonv2.Marshal(legacyReq)
+	require.NoError(t, err)
+	var floatObj map[string]any
+	require.NoError(t, jsonv2.Unmarshal(legacyMarshaled, &floatObj))
+	delete(floatObj, "submission_key")
+	legacyCanon, err := jsonv2.Marshal(floatObj, jsonv2.Deterministic(true))
+	require.NoError(t, err)
+	expectedLegacySum := sha256.Sum256(legacyCanon)
+	assert.Equal(t, hex.EncodeToString(expectedLegacySum[:]), storedHash,
+		"submission payload hash must stay compatible with existing float64-hashed keys")
 
 	for _, tc := range []struct {
 		id      string

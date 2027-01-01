@@ -231,6 +231,10 @@ func canonicalSubmissionPayloadSHA256(req SubmitRequest) (string, error) {
 		if err != nil {
 			return err
 		}
+		if f, ok := exactFloat64JSONNumber(string(raw), false); ok {
+			*out = f
+			return nil
+		}
 		*out = jsontext.Value(canonicalJSONNumber(string(raw)))
 		return nil
 	}))); err != nil {
@@ -822,7 +826,7 @@ func stringifyTagValue(key string, v any) (string, bool, error) {
 	case float64:
 		return formatNumber(x), false, nil
 	case jsontext.Value:
-		return canonicalJSONNumber(string(x)), false, nil
+		return formatTagJSONNumber(string(x)), false, nil
 	default:
 		return "", false, &ValidationError{
 			Message: fmt.Sprintf("tags: bad value type for key `%s`, JSON object and array is not allowed", key),
@@ -836,6 +840,7 @@ const (
 	pgNumericMinExp    = -16383
 	pgNumericMaxExp    = 131071
 	pgNumericMaxDigits = 131072
+	maxSafeJSONInt     = "9007199254740992" // 2^53
 )
 
 type parsedJSONNumber struct {
@@ -843,6 +848,7 @@ type parsedJSONNumber struct {
 	digits string // significant decimal digits without leading or trailing zeros; "" means zero
 	exp    int64  // value == (-1)^neg * digits * 10^exp
 	sciExp int64  // exponent when written as d0.d1...e<sciExp>
+	rawExp int64  // parsedExp - len(fracPart); PostgreSQL jsonb rejects -rawExp > 16383 even for zero
 }
 
 func parseJSONNumber(raw string) (parsedJSONNumber, bool) {
@@ -876,11 +882,16 @@ func parseJSONNumber(raw string) (parsedJSONNumber, bool) {
 		}
 	}
 	if hasDot {
-		exp -= int64(len(fracPart))
+		fracLen := int64(len(fracPart))
+		if exp < math.MinInt64+fracLen {
+			return parsedJSONNumber{}, false
+		}
+		exp -= fracLen
 	}
+	rawExp := exp
 	trimmed := strings.TrimLeft(allDigits, "0")
 	if trimmed == "" {
-		return parsedJSONNumber{}, true
+		return parsedJSONNumber{rawExp: rawExp}, true
 	}
 	withoutTrailing := strings.TrimRight(trimmed, "0")
 	exp += int64(len(trimmed) - len(withoutTrailing))
@@ -890,7 +901,54 @@ func parseJSONNumber(raw string) (parsedJSONNumber, bool) {
 		digits: withoutTrailing,
 		exp:    exp,
 		sciExp: sciExp,
+		rawExp: rawExp,
 	}, true
+}
+
+func exceedsSafeJSONInt(n parsedJSONNumber) bool {
+	if n.digits == "" || n.exp < 0 {
+		return false
+	}
+	intDigits := int64(len(n.digits)) + n.exp
+	if intDigits != int64(len(maxSafeJSONInt)) {
+		return intDigits > int64(len(maxSafeJSONInt))
+	}
+	return n.digits+strings.Repeat("0", int(n.exp)) > maxSafeJSONInt
+}
+
+// exactFloat64JSONNumber returns the float64 representation of raw when it
+// round-trips without losing decimal precision. When preserveLargeInts is true,
+// integers above 2^53 are excluded so tag values keep their exact digits.
+func exactFloat64JSONNumber(raw string, preserveLargeInts bool) (float64, bool) {
+	n, ok := parseJSONNumber(raw)
+	if !ok {
+		return 0, false
+	}
+	if n.digits == "" {
+		return 0, true
+	}
+	if preserveLargeInts && exceedsSafeJSONInt(n) {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	if canonicalJSONNumber(strconv.FormatFloat(f, 'g', -1, 64)) != canonicalJSONNumber(raw) {
+		return 0, false
+	}
+	return f, true
+}
+
+// formatTagJSONNumber keeps existing float64 tag formatting for numbers that
+// float64 represents losslessly (preserving existing benchmark histories),
+// while rendering integers above 2^53 and higher-precision decimals with exact
+// decimal digits so distinct benchmarks never collapse.
+func formatTagJSONNumber(raw string) string {
+	if f, ok := exactFloat64JSONNumber(raw, true); ok {
+		return formatNumber(f)
+	}
+	return canonicalJSONNumber(raw)
 }
 
 // canonicalJSONNumber renders a JSON number token without routing through
@@ -945,6 +1003,9 @@ func validateJSONNumbers(path string, value any) error {
 	case jsontext.Value:
 		n, ok := parseJSONNumber(string(v))
 		if !ok {
+			return &ValidationError{Message: path + " contains a number outside the supported range"}
+		}
+		if n.rawExp < pgNumericMinExp || n.rawExp > pgNumericMaxExp {
 			return &ValidationError{Message: path + " contains a number outside the supported range"}
 		}
 		if n.digits != "" && (n.sciExp < pgNumericMinExp || n.sciExp > pgNumericMaxExp || len(n.digits) > pgNumericMaxDigits) {
