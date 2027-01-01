@@ -486,10 +486,10 @@ func compareCells(cells []TableCell, ordered bool) {
 
 // changePercent returns nil for a change from 0, which has no size in percent.
 func changePercent(before, after float64) *float64 {
-	switch {
-	case before == after:
+	switch before {
+	case after:
 		return new(0.0)
-	case before == 0:
+	case 0:
 		return nil
 	default:
 		return new(clampInf((after - before) / math.Abs(before) * 100))
