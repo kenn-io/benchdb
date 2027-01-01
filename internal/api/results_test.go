@@ -614,7 +614,8 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 	assert.Equal(t, "1.0000005e+06", legacyDetail.Tags["seed"])
 
 	// Legacy submission_key hashes computed via float64 JSON decoding still
-	// replay cleanly for unaffected payloads (including small scientific floats).
+	// replay cleanly for unaffected payloads (including small scientific floats
+	// and negative zero in stats.data).
 	legacyPayload := `{
 		"submission_key": "sub-legacy-float-compat",
 		"tags": {"name": "legacy-hash-bench", "scale": 1000000.5, "small": 0.00001},
@@ -623,7 +624,7 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 		"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
 		"run_id": "run-legacy-hash",
 		"timestamp": "2024-01-02T03:04:05Z",
-		"stats": {"data": [0.00001, 1e-7], "unit": "s"}
+		"stats": {"data": [-0.0, 0.00001, 1e-7], "unit": "s"}
 	}`
 	legacyFirst := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(legacyPayload))
 	require.Equal(t, http.StatusCreated, legacyFirst.Code, "body = %s", legacyFirst.Body.String())
@@ -665,10 +666,33 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 		assert.Equal(t, "-9007199254740993", detail.Tags["neg"])
 	}
 
-	// GET preserves exact large integer digits in context too.
+	// MinInt64 tag exponent with a submission key must not overflow or return 500.
+	minExpID, _ := submitOK("1e-9223372036854775808", "1", "run-min-int64-exp", "sub-min-int64-exp")
+	assert.NotEmpty(t, minExpID)
+
+	// GET preserves exact large integer digits in context too, including in
+	// saved CI run reports.
 	id3, _ := submitOK("1700000000000000000", "1700000000000000001", "run-ctx-exact", "")
 	resp3 := tapi.Get("/api/benchmark-results/" + id3)
 	require.Equal(t, http.StatusOK, resp3.Code, "body = %s", resp3.Body.String())
 	compact := strings.ReplaceAll(strings.ReplaceAll(resp3.Body.String(), " ", ""), "\n", "")
 	assert.Contains(t, compact, `"id":1700000000000000001`, "context read must preserve exact digits")
+
+	runReports := service.NewRunReports(store, "")
+	_, err = runReports.Finalize(ctx, "run-ctx-exact", []string{id3}, service.CIReportBaselineExplicitRun, "run-seed-0")
+	require.NoError(t, err)
+	savedReport, err := runReports.Get(ctx, "run-ctx-exact", 1)
+	require.NoError(t, err)
+	savedReportJSON, err := jsonv2.Marshal(savedReport)
+	require.NoError(t, err)
+	assert.Contains(t, string(savedReportJSON), `"id":1700000000000000001`,
+		"saved CI report must preserve exact context digits")
+	_, err = runReports.Reevaluate(ctx, "run-ctx-exact")
+	require.NoError(t, err)
+	reevalReport, err := runReports.Get(ctx, "run-ctx-exact", 2)
+	require.NoError(t, err)
+	reevalReportJSON, err := jsonv2.Marshal(reevalReport)
+	require.NoError(t, err)
+	assert.Contains(t, string(reevalReportJSON), `"id":1700000000000000001`,
+		"reevaluated CI report must preserve exact context digits")
 }

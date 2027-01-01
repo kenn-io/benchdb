@@ -891,11 +891,19 @@ func parseJSONNumber(raw string) (parsedJSONNumber, bool) {
 	rawExp := exp
 	trimmed := strings.TrimLeft(allDigits, "0")
 	if trimmed == "" {
-		return parsedJSONNumber{rawExp: rawExp}, true
+		return parsedJSONNumber{neg: neg, rawExp: rawExp}, true
 	}
 	withoutTrailing := strings.TrimRight(trimmed, "0")
-	exp += int64(len(trimmed) - len(withoutTrailing))
-	sciExp := exp + int64(len(withoutTrailing)) - 1
+	trailingZeros := int64(len(trimmed) - len(withoutTrailing))
+	if exp > math.MaxInt64-trailingZeros {
+		return parsedJSONNumber{}, false
+	}
+	exp += trailingZeros
+	sigShift := int64(len(withoutTrailing)) - 1
+	if exp > math.MaxInt64-sigShift {
+		return parsedJSONNumber{}, false
+	}
+	sciExp := exp + sigShift
 	return parsedJSONNumber{
 		neg:    neg,
 		digits: withoutTrailing,
@@ -925,6 +933,9 @@ func exactFloat64JSONNumber(raw string, preserveLargeInts bool) (float64, bool) 
 		return 0, false
 	}
 	if n.digits == "" {
+		if n.neg && !preserveLargeInts {
+			return math.Copysign(0, -1), true
+		}
 		return 0, true
 	}
 	if preserveLargeInts && exceedsSafeJSONInt(n) {
@@ -967,11 +978,11 @@ func canonicalJSONNumber(raw string) string {
 		sign = "-"
 	}
 	// Exact integer when non-negative exponent fits in a bounded decimal width.
-	if n.exp >= 0 && int64(len(n.digits))+n.exp <= 100 {
+	if n.exp >= 0 && n.exp <= 100 && int64(len(n.digits))+n.exp <= 100 {
 		return sign + n.digits + strings.Repeat("0", int(n.exp))
 	}
 	// Exact fixed decimal for ordinary fractional numbers.
-	if n.exp < 0 && n.sciExp >= -4 && n.sciExp < 15 && int64(len(n.digits))-n.exp <= 100 {
+	if n.exp < 0 && n.exp >= -100 && n.sciExp >= -4 && n.sciExp < 15 && int64(len(n.digits))-n.exp <= 100 {
 		if n.sciExp >= 0 {
 			dot := int(n.sciExp) + 1
 			return sign + n.digits[:dot] + "." + n.digits[dot:]
@@ -984,12 +995,14 @@ func canonicalJSONNumber(raw string) string {
 		mantissa += "." + n.digits[1:]
 	}
 	expSign := "+"
-	absExp := n.sciExp
-	if absExp < 0 {
+	var absExp uint64
+	if n.sciExp < 0 {
 		expSign = "-"
-		absExp = -absExp
+		absExp = uint64(-(n.sciExp + 1)) + 1
+	} else {
+		absExp = uint64(n.sciExp)
 	}
-	expDigits := strconv.FormatInt(absExp, 10)
+	expDigits := strconv.FormatUint(absExp, 10)
 	if len(expDigits) < 2 {
 		expDigits = "0" + expDigits
 	}
