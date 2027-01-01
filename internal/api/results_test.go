@@ -551,20 +551,69 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 	_ = conflictResp.Body.Close()
 	assert.Equal(t, http.StatusConflict, conflictResp.StatusCode)
 
+	// Reusing submission_key with equivalent numeric spelling (2 vs 2.0) replays cleanly.
+	replayRaw := `{
+		"submission_key": "sub-seed",
+		"tags": {"name": "seeded-bench", "seed": 1700000000000000000e0, "whole": 2, "frac": 1.50, "neg": -9007199254740993},
+		"context": {"compiler": "gcc", "id": 1700000000000000000.0},
+		"machine_info": {"name": "m1"},
+		"github": {"commit": "abc123", "repository": "https://github.com/org/repo"},
+		"run_id": "run-seed-0",
+		"timestamp": "2024-01-02T03:04:05Z",
+		"stats": {"data": [1, 2, 3], "unit": "s"}
+	}`
+	replayResp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, strings.NewReader(replayRaw))
+	require.Equal(t, http.StatusCreated, replayResp.Code, "equivalent numeric spelling must replay: %s", replayResp.Body.String())
+	var replayed struct{ ID string }
+	require.NoError(t, json.Unmarshal(replayResp.Body.Bytes(), &replayed))
+	assert.Equal(t, id1, replayed.ID)
+
+	// Scientific notation, high-precision decimals, and subnormal exponents keep exact digits.
+	_, fpSci0 := submitOK("1700000000000000000e0", "1700000000000000000", "run-sci-0", "")
+	_, fpSci1 := submitOK("1700000000000000001e0", "1700000000000000000", "run-sci-1", "")
+	assert.Equal(t, fp1, fpSci0, "1700000000000000000e0 must match 1700000000000000000")
+	assert.Equal(t, fp2, fpSci1, "1700000000000000001e0 must match 1700000000000000001")
+	assert.NotEqual(t, fpSci0, fpSci1)
+
+	_, fpPrec1 := submitOK("1", "1", "run-prec-1", "")
+	_, fpPrec2 := submitOK("1.000000000000000001", "1", "run-prec-2", "")
+	assert.NotEqual(t, fpPrec1, fpPrec2, "high-precision decimal must not collapse to 1")
+
+	_, fpZero := submitOK("0", "1", "run-zero", "")
+	_, fpTiny := submitOK("1e-500", "1", "run-tiny", "")
+	assert.NotEqual(t, fpZero, fpTiny, "tiny positive exponent must not collapse to 0")
+
+	// Extreme exponents outside PostgreSQL jsonb numeric range return 4xx, never 500.
+	underflowResp := submitRaw("1", "1e-99999", "run-extreme-low", "")
+	_ = underflowResp.Body.Close()
+	assert.Equal(t, http.StatusUnprocessableEntity, underflowResp.StatusCode, "extreme negative exponent must return 422")
+	overflowResp := submitRaw("1", "1e200000", "run-extreme-high", "")
+	_ = overflowResp.Body.Close()
+	assert.True(t, overflowResp.StatusCode == http.StatusBadRequest || overflowResp.StatusCode == http.StatusUnprocessableEntity,
+		"extreme positive exponent must return 400 or 422, got %d", overflowResp.StatusCode)
+
 	for _, tc := range []struct {
-		id   string
-		want string
+		id      string
+		wantTag string
+		wantCtx string
 	}{
-		{id1, "1700000000000000000"},
-		{id2, "1700000000000000001"},
+		{id1, "1700000000000000000", "1700000000000000000"},
+		{id2, "1700000000000000001", "1700000000000000000"},
 	} {
 		resp := tapi.Get("/api/benchmark-results/" + tc.id)
 		require.Equal(t, http.StatusOK, resp.Code, "body = %s", resp.Body.String())
 		var detail service.ResultDetail
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &detail))
-		assert.Equal(t, tc.want, detail.Tags["seed"])
+		assert.Equal(t, tc.wantTag, detail.Tags["seed"])
 		assert.Equal(t, "2", detail.Tags["whole"])
 		assert.Equal(t, "1.5", detail.Tags["frac"])
 		assert.Equal(t, "-9007199254740993", detail.Tags["neg"])
 	}
+
+	// GET preserves exact large integer digits in context too.
+	id3, _ := submitOK("1700000000000000000", "1700000000000000001", "run-ctx-exact", "")
+	resp3 := tapi.Get("/api/benchmark-results/" + id3)
+	require.Equal(t, http.StatusOK, resp3.Code, "body = %s", resp3.Body.String())
+	compact := strings.ReplaceAll(strings.ReplaceAll(resp3.Body.String(), " ", ""), "\n", "")
+	assert.Contains(t, compact, `"id":1700000000000000001`, "context read must preserve exact digits")
 }
