@@ -1380,7 +1380,13 @@ func (r *CIReporter) analyzeComparison(
 	countedHistory := func(ctx context.Context, fingerprint string, baseline storage.CompareResultRow) ([]storage.HistoryRow, error) {
 		rows, err := history(ctx, fingerprint, baseline)
 		if err == nil {
-			comp.HistoryPoints = new(len(rows))
+			usable := 0
+			for _, row := range rows {
+				if _, _, svsErr := historySVS(row.Unit, row.Data); !errors.Is(svsErr, errNonFiniteHistorySVS) {
+					usable++
+				}
+			}
+			comp.HistoryPoints = new(usable)
 			comp.HistoryRequired = minHistoryPoints
 		}
 		return rows, err
@@ -1470,10 +1476,10 @@ func ciReportSideFromRow(row storage.CIReportResultRow) CIReportSide {
 	return CIReportSide{
 		ResultID:        row.ResultID,
 		RunID:           row.RunID,
-		ResultTimestamp: row.ResultTimestamp,
+		ResultTimestamp: safeJSONTime(row.ResultTimestamp),
 		CommitSHA:       row.CommitSha,
-		CommitTimestamp: row.CommitTimestamp,
-		SVS:             svs,
+		CommitTimestamp: safeJSONTimePtr(row.CommitTimestamp),
+		SVS:             finiteFloatPtr(svs),
 		SVSType:         svsType,
 	}
 }
@@ -1649,7 +1655,7 @@ func ciReportCommitFromRun(row storage.CIReportRunRow) *Commit {
 		Sha:        derefString(row.CommitSha),
 		Repository: derefString(row.CommitRepository),
 		Message:    derefString(row.CommitMessage),
-		Timestamp:  row.CommitTimestamp,
+		Timestamp:  safeJSONTimePtr(row.CommitTimestamp),
 	}
 }
 
@@ -1659,7 +1665,7 @@ func ciReportCommitFromCommit(row storage.CIReportCommitRow) *Commit {
 		Sha:        row.CommitSha,
 		Repository: row.Repository,
 		Message:    row.Message,
-		Timestamp:  row.Timestamp,
+		Timestamp:  safeJSONTimePtr(row.Timestamp),
 	}
 }
 

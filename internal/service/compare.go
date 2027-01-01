@@ -217,8 +217,8 @@ func comparableSVS(row storage.CompareResultRow) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrNotComparable, err)
 	}
-	if math.IsNaN(svs) {
-		return 0, fmt.Errorf("%w: result %s has no single value summary", ErrNotComparable, row.ID)
+	if math.IsNaN(svs) || math.IsInf(svs, 0) {
+		return 0, fmt.Errorf("%w: result %s has no finite single value summary", ErrNotComparable, row.ID)
 	}
 	return svs, nil
 }
@@ -268,20 +268,18 @@ func (r *Reader) lookbackAnalysis(ctx context.Context, in lookbackInput) (*Lookb
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	points := make([]stats.SeriesPoint, 0, len(rows))
 	for _, row := range rows {
 		if !sameUnitPtr(row.Unit, &in.unit) { // mixed-unit window: no distribution across scales
 			return nil, nil
 		}
-		svs, _, err := historySVS(row.Unit, row.Data)
-		if err != nil {
-			return nil, err
-		}
-		point, err := seriesPointFromRow(row, svs)
-		if err != nil {
-			return nil, err
-		}
-		points = append(points, point)
+	}
+	kept, err := buildHistoryPoints(rows)
+	if err != nil {
+		return nil, err
+	}
+	points := make([]stats.SeriesPoint, len(kept))
+	for i, item := range kept {
+		points[i] = item.point
 	}
 	if len(points) < minHistoryPoints {
 		return nil, nil

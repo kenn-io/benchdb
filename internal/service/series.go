@@ -202,25 +202,16 @@ func scoreLatest(members []storage.HistoryRow, unit *string, lessIsBetter *bool)
 		return insufficient
 	}
 	latest := members[len(members)-1]
-	latestSVS, _, err := historySVS(latest.Unit, latest.Data)
-	if err != nil {
+	kept, err := buildHistoryPoints(members)
+	if err != nil || len(kept) < 2 || kept[len(kept)-1].rowIndex != len(members)-1 {
 		return insufficient
 	}
-	latestPoint, err := seriesPointFromRow(latest, latestSVS)
-	if err != nil {
-		return insufficient
-	}
-	points := make([]stats.SeriesPoint, 0, len(members)-1)
-	for _, m := range members[:len(members)-1] { // baseline = members before the latest
-		svs, _, err := historySVS(m.Unit, m.Data)
-		if err != nil {
-			return insufficient
-		}
-		p, err := seriesPointFromRow(m, svs)
-		if err != nil {
-			return insufficient
-		}
-		points = append(points, p)
+	latestKept := kept[len(kept)-1]
+	latestSVS := latestKept.svs
+	latestPoint := latestKept.point
+	points := make([]stats.SeriesPoint, len(kept)-1)
+	for i, item := range kept[:len(kept)-1] { // baseline = usable members before the latest
+		points[i] = item.point
 	}
 	mean, stddev := stats.BaselineDistribution(points, stats.DistributionCommitsDefault)
 	// Earlier results at the latest's commit rank share its segment, so a
@@ -593,14 +584,14 @@ func seriesListItem(row storage.SeriesPageRow, members []storage.HistoryRow) (Se
 		Unit:                  unit,
 		LessIsBetter:          lessIsBetter,
 		Status:                verdict.status,
-		ChangePercent:         verdict.changePercent,
-		WindowMean:            verdict.windowMean,
+		ChangePercent:         finiteFloatPtr(verdict.changePercent),
+		WindowMean:            finiteFloatPtr(verdict.windowMean),
 		LatestResultID:        row.LatestResultID,
-		LatestSVS:             latestSVS,
+		LatestSVS:             finiteFloatPtr(latestSVS),
 		LatestSVSType:         latestSVSType,
 		LatestCommitSha:       row.LatestCommitSha,
-		LatestCommitTimestamp: row.LatestCommitTimestamp,
-		LatestResultTimestamp: row.LatestResultTimestamp,
+		LatestCommitTimestamp: safeJSONTime(row.LatestCommitTimestamp),
+		LatestResultTimestamp: safeJSONTime(row.LatestResultTimestamp),
 		PointCount:            row.PointCount,
 		Sparkline:             seriesSparkline(members),
 	}, nil
