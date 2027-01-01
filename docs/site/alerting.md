@@ -2,7 +2,7 @@
 type: Guide
 title: Alerting
 description: Configure scheduled alert rules and evaluate and deliver their events.
-generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-01T14:46:00Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-01T18:50:00Z"}
 ---
 # Alerting
 
@@ -54,10 +54,9 @@ baseline decides:
   run whose commit is known to be on another branch. A fast pull request that
   lacks a slow commit therefore neither ends its streak nor resolves the rule.
 
-BenchDB decides which branch a commit is on when it first gets a result for it.
-If you benchmark a commit in a merge queue and `main` then moves to that same
-commit, it stays a branch commit. Set a `run_reason` on such a repository's
-rules.
+If a commit is benchmarked in a merge queue before `main` fast-forwards to it,
+BenchDB promotes it to the default branch once a later default-branch run
+submits for it or a newer commit backfills its ancestry.
 
 ## Rules from a file
 

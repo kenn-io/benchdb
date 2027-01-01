@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -156,4 +157,119 @@ func TestCompareAcrossSeriesUsesTheBaselineWindow(t *testing.T) {
 	with, err := compare(same, true)
 	require.NoError(t, err)
 	assert.Equal(t, without, with)
+}
+
+func TestHistoryDropsOnlyNonFiniteAndPreservesTiedTimestampAnnotations(t *testing.T) {
+	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(d int) *time.Time {
+		ts := base.AddDate(0, 0, d)
+		return &ts
+	}
+	unit := "s"
+	row := func(id string, d int, data []float64, ann string) storage.HistoryRow {
+		ts := day(d)
+		var rawAnn []byte
+		if ann != "" {
+			rawAnn = []byte(ann)
+		}
+		return storage.HistoryRow{
+			ID:                id,
+			Timestamp:         *ts,
+			CommitTimestamp:   ts,
+			Unit:              &unit,
+			Data:              data,
+			ChangeAnnotations: rawAnn,
+		}
+	}
+
+	// Empty data is a data-integrity fault, not a non-finite summary: must error.
+	_, err := historySamples([]storage.HistoryRow{
+		row("ok", 0, []float64{10}, ""),
+		row("empty", 1, []float64{}, ""),
+	})
+	require.Error(t, err)
+
+	// Non-finite row FOLLOWING a usable row at the same commit timestamp must
+	// still start the new segment on that commit timestamp (not delay to day 2
+	// or get lost at the tail).
+	samples, err := historySamples([]storage.HistoryRow{
+		row("d0", 0, []float64{10}, `{"baseline_override":{"value":10}}`),
+		row("d1-good", 1, []float64{20}, ""),
+		row("d1-inf", 1, []float64{math.Inf(1)}, `{"begins_distribution_change":true}`),
+		row("d2", 2, []float64{22}, ""),
+	})
+	require.NoError(t, err)
+	require.Len(t, samples, 3)
+	require.NotNil(t, samples[1].ZScoreStats)
+	assert.Equal(t, 1, samples[0].ZScoreStats.SegmentID)
+	assert.True(t, samples[0].ZScoreStats.FixedBaseline)
+	assert.Equal(t, 2, samples[1].ZScoreStats.SegmentID, "d1-good must enter the new segment opened by tied d1-inf")
+	assert.False(t, samples[1].ZScoreStats.FixedBaseline, "d0 fixed baseline must not bleed onto d1-good")
+	assert.Equal(t, 2, samples[2].ZScoreStats.SegmentID)
+
+	// Same-timestamp override priority: first override in input order wins
+	// whether it is on a usable row or a dropped non-finite row.
+	usableFirst, err := historySamples([]storage.HistoryRow{
+		row("d0", 0, []float64{10}, ""),
+		row("d1-good", 1, []float64{20}, `{"baseline_override":{"value":15}}`),
+		row("d1-nan", 1, []float64{math.NaN()}, `{"baseline_override":{"value":99}}`),
+	})
+	require.NoError(t, err)
+	require.Len(t, usableFirst, 2)
+	require.NotNil(t, usableFirst[1].ZScoreStats.RollingMean)
+	assert.InDelta(t, 15.0, *usableFirst[1].ZScoreStats.RollingMean, 1e-9, "earlier usable override must beat later dropped override")
+
+	droppedFirst, err := historySamples([]storage.HistoryRow{
+		row("d0", 0, []float64{10}, ""),
+		row("d1-nan", 1, []float64{math.NaN()}, `{"baseline_override":{"value":15}}`),
+		row("d1-good", 1, []float64{20}, `{"baseline_override":{"value":99}}`),
+	})
+	require.NoError(t, err)
+	require.Len(t, droppedFirst, 2)
+	require.NotNil(t, droppedFirst[1].ZScoreStats.RollingMean)
+	assert.InDelta(t, 15.0, *droppedFirst[1].ZScoreStats.RollingMean, 1e-9, "earlier dropped override must beat later usable override")
+
+	// When every row at a commit timestamp is non-finite, its boundary carries
+	// forward to the next surviving commit timestamp (unless that timestamp
+	// opens its own segment), advancing segment_id only once even with multiple
+	// tied survivors.
+	carried, err := historySamples([]storage.HistoryRow{
+		row("d0", 0, []float64{10}, `{"baseline_override":{"value":10}}`),
+		row("d1-only-inf", 1, []float64{math.Inf(1)}, `{"begins_distribution_change":true}`),
+		row("d2-a", 2, []float64{30}, ""),
+		row("d2-b", 2, []float64{32}, ""),
+	})
+	require.NoError(t, err)
+	require.Len(t, carried, 3)
+	assert.Equal(t, 1, carried[0].ZScoreStats.SegmentID)
+	assert.Equal(t, 2, carried[1].ZScoreStats.SegmentID)
+	assert.Equal(t, 2, carried[2].ZScoreStats.SegmentID, "tied survivors must advance segment_id once, not twice")
+	assert.False(t, carried[1].ZScoreStats.FixedBaseline)
+	assert.False(t, carried[2].ZScoreStats.FixedBaseline)
+
+	// A dropped row in another unit still marks the history as mixed-unit so
+	// rolling stats (and any override on the dropped row) do not cross scales.
+	otherUnit := "B/s"
+	mixedRow := row("d0-other-unit", 0, []float64{math.Inf(1)}, `{"baseline_override":{"value":999}}`)
+	mixedRow.Unit = &otherUnit
+	mixed, err := historySamples([]storage.HistoryRow{
+		mixedRow,
+		row("d1", 1, []float64{10}, ""),
+	})
+	require.NoError(t, err)
+	require.Len(t, mixed, 1)
+	assert.Nil(t, mixed[0].ZScoreStats, "mixed units across original rows must suppress rolling stats")
+
+	// Series scoring ignores an older non-finite member when enough finite
+	// history remains to score the latest result.
+	seriesRows := []storage.HistoryRow{
+		row("old-inf", 0, []float64{math.Inf(1)}, ""),
+	}
+	for d := 1; d <= 10; d++ {
+		seriesRows = append(seriesRows, row("h", d, []float64{1.0 + float64(d%2)*0.01}, ""))
+	}
+	seriesRows = append(seriesRows, row("latest", 11, []float64{2.0}, ""))
+	lessIsBetter := true
+	verdict := scoreLatest(seriesRows, &unit, &lessIsBetter)
+	assert.Equal(t, statusRegressed, verdict.status, "an old non-finite row must not suppress regression scoring")
 }

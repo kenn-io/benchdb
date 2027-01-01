@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -162,10 +163,10 @@ func zscoreStatsFrom(rs stats.RollingStats) *ZScoreStats {
 		IsStep:                   rs.IsStep,
 		IsOutlier:                rs.IsOutlier,
 		SegmentID:                rs.SegmentID,
-		RollingMeanExcludingThis: rs.RollingMeanExcludingThis,
-		RollingMean:              rs.RollingMean,
-		Residual:                 rs.Residual,
-		RollingStddev:            rs.RollingStddev,
+		RollingMeanExcludingThis: finiteFloatPtr(rs.RollingMeanExcludingThis),
+		RollingMean:              finiteFloatPtr(rs.RollingMean),
+		Residual:                 finiteFloatPtr(rs.Residual),
+		RollingStddev:            finiteFloatPtr(rs.RollingStddev),
 	}
 }
 
@@ -324,7 +325,7 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 		RunTags:            runTags,
 		RunReason:          row.RunReason,
 		BatchID:            row.BatchID,
-		Timestamp:          row.Timestamp,
+		Timestamp:          safeJSONTime(row.Timestamp),
 		CommitRepoURL:      row.CommitRepoUrl,
 		HistoryFingerprint: row.HistoryFingerprint,
 		Tags:               tags,
@@ -341,17 +342,23 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 		LessIsBetter: lessIsBetterPtr(row.Unit),
 		TimeUnit:     row.TimeUnit,
 		Iterations:   row.Iterations,
-		Data:         row.Data,
-		Times:        row.Times,
+		Data:         finiteFloatPtrSlice(row.Data),
+		Times:        finiteFloatPtrSlice(row.Times),
 		Stats: Aggregates{
-			Mean: row.Mean, Min: row.Min, Max: row.Max, Median: row.Median,
-			Q1: row.Q1, Q3: row.Q3, Stdev: row.Stdev, Iqr: row.Iqr,
+			Mean:   finiteFloatPtr(row.Mean),
+			Min:    finiteFloatPtr(row.Min),
+			Max:    finiteFloatPtr(row.Max),
+			Median: finiteFloatPtr(row.Median),
+			Q1:     finiteFloatPtr(row.Q1),
+			Q3:     finiteFloatPtr(row.Q3),
+			Stdev:  finiteFloatPtr(row.Stdev),
+			Iqr:    finiteFloatPtr(row.Iqr),
 		},
 		Error:                 errObj,
 		OptionalBenchmarkInfo: obi,
 		Validation:            validation,
 		ChangeAnnotations:     ca,
-		SVS:                   svs,
+		SVS:                   finiteFloatPtr(svs),
 		SVSType:               svsType,
 	}, nil
 }
@@ -373,11 +380,24 @@ func (r *Reader) History(ctx context.Context, fingerprint string) (*HistorySerie
 }
 
 func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
-	samples := make([]HistorySample, 0, len(rows))
-	points := make([]stats.SeriesPoint, 0, len(rows))
 	singleUnit := true
-	var firstUnit *string
-	for i, row := range rows {
+	if len(rows) > 0 {
+		firstUnit := rows[0].Unit
+		for _, row := range rows[1:] {
+			if !sameUnitPtr(firstUnit, row.Unit) {
+				singleUnit = false
+				break
+			}
+		}
+	}
+	kept, err := buildHistoryPoints(rows)
+	if err != nil {
+		return nil, err
+	}
+	samples := make([]HistorySample, 0, len(kept))
+	points := make([]stats.SeriesPoint, 0, len(kept))
+	for _, item := range kept {
+		row := rows[item.rowIndex]
 		runTags, err := jsonObject(row.RunTags)
 		if err != nil {
 			return nil, fmt.Errorf("decode history run tags: %w", err)
@@ -399,37 +419,24 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		if changeAnnotations == nil {
 			changeAnnotations = map[string]any{}
 		}
-		svs, svsType, err := historySVS(row.Unit, row.Data)
-		if err != nil {
-			return nil, err
-		}
-		point, err := seriesPointFromRow(row, svs)
-		if err != nil {
-			return nil, err
-		}
-		points = append(points, point)
+		points = append(points, item.point)
 		samples = append(samples, HistorySample{
 			BenchmarkResultID: row.ID,
-			ResultTimestamp:   row.Timestamp,
-			Mean:              row.Mean,
-			Data:              row.Data,
-			SVS:               svs,
-			SVSType:           svsType,
+			ResultTimestamp:   safeJSONTime(row.Timestamp),
+			Mean:              finiteFloatPtr(row.Mean),
+			Data:              finiteFloatSlice(row.Data),
+			SVS:               item.svs,
+			SVSType:           item.svsType,
 			Unit:              row.Unit,
 			HardwareHash:      row.HardwareHash,
 			CommitHash:        row.CommitSha,
 			CommitRepository:  row.CommitRepository,
 			CommitMessage:     row.CommitMessage,
-			CommitTimestamp:   row.CommitTimestamp,
+			CommitTimestamp:   safeJSONTimePtr(row.CommitTimestamp),
 			RunTags:           runTags,
 			Info:              info,
 			ChangeAnnotations: changeAnnotations,
 		})
-		if i == 0 {
-			firstUnit = row.Unit
-		} else if !sameUnitPtr(firstUnit, row.Unit) {
-			singleUnit = false
-		}
 	}
 	if singleUnit && len(samples) > 0 {
 		rolling := stats.RollingStatsForSeries(points, false, stats.DistributionCommitsDefault)
@@ -463,7 +470,7 @@ func commitFromRow(row storage.ResultDetailRow) *Commit {
 		Sha:             derefString(row.CommitSha),
 		Repository:      derefString(row.CommitRepository),
 		Message:         derefString(row.CommitMessage),
-		Timestamp:       row.CommitTimestamp,
+		Timestamp:       safeJSONTimePtr(row.CommitTimestamp),
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}
 }
@@ -507,10 +514,19 @@ func resultSVS(unit *string, data []float64, errored bool) (*float64, string, er
 	return &v, svsType, nil
 }
 
+// errNonFiniteHistorySVS marks a pre-existing history row whose stored
+// measurements are non-empty but produce a NaN or infinite summary. Callers
+// skip only this condition while still propagating data-integrity errors such
+// as empty data or an unrecognized unit.
+var errNonFiniteHistorySVS = errors.New("history sample has a non-finite single value summary")
+
 // historySVS computes a history point's single value summary. Membership
 // guarantees a non-errored result with data, so the value is never null; an
 // empty-data row would be a data-integrity error rather than a valid point.
 func historySVS(unit *string, data []float64) (float64, string, error) {
+	if len(data) == 0 {
+		return 0, "", fmt.Errorf("history sample has no single value summary (empty data)")
+	}
 	svsType, err := stats.SVSType(unit, defaultSVSMode)
 	if err != nil {
 		return 0, "", err
@@ -519,10 +535,228 @@ func historySVS(unit *string, data []float64) (float64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	if math.IsNaN(v) {
-		return 0, "", fmt.Errorf("history sample has no single value summary (empty data)")
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, "", errNonFiniteHistorySVS
 	}
 	return v, svsType, nil
+}
+
+type keptHistoryRow struct {
+	rowIndex int
+	svs      float64
+	svsType  string
+	point    stats.SeriesPoint
+}
+
+func rowCommitTime(row storage.HistoryRow) time.Time {
+	if row.CommitTimestamp == nil {
+		return time.Time{}
+	}
+	return row.CommitTimestamp.UTC()
+}
+
+// buildHistoryPoints computes finite single-value summaries and segment points
+// for history rows. Rows whose non-empty data yields a non-finite summary are
+// dropped while preserving their segment annotations: annotations from dropped
+// rows apply to all surviving rows sharing the same original commit timestamp
+// (preserving first-override priority), and carry forward to the next commit
+// timestamp only when no rows at that timestamp survive. Data-integrity errors
+// (such as empty data, unknown units, or corrupt annotations) are returned.
+func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
+	type parsedRow struct {
+		ann     segmentAnnotations
+		keptIdx int
+	}
+	parsed := make([]parsedRow, len(rows))
+	kept := make([]keptHistoryRow, 0, len(rows))
+	for i, row := range rows {
+		ann, err := decodeSegmentAnnotations(row.ChangeAnnotations)
+		if err != nil {
+			return nil, err
+		}
+		svs, svsType, err := historySVS(row.Unit, row.Data)
+		if err != nil {
+			if errors.Is(err, errNonFiniteHistorySVS) {
+				parsed[i] = parsedRow{ann: ann, keptIdx: -1}
+				continue
+			}
+			return nil, err
+		}
+		ct := time.Time{}
+		if row.CommitTimestamp != nil {
+			ct = *row.CommitTimestamp
+		}
+		idx := len(kept)
+		kept = append(kept, keptHistoryRow{
+			rowIndex: i,
+			svs:      svs,
+			svsType:  svsType,
+			point: stats.SeriesPoint{
+				CommitTimestamp:          ct,
+				ResultTimestamp:          row.Timestamp,
+				SVS:                      svs,
+				BeginsDistributionChange: ann.begins,
+				BaselineOverride:         ann.override,
+			},
+		})
+		parsed[i] = parsedRow{ann: ann, keptIdx: idx}
+	}
+	if len(kept) == 0 {
+		return kept, nil
+	}
+
+	// Group rows by original commit timestamp in chronological order, keeping
+	// input order within each timestamp so override priority matches
+	// stats.RollingStatsForSeries.
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return rowCommitTime(rows[a]).Compare(rowCommitTime(rows[b]))
+	})
+
+	var carried *segmentAnnotations
+	for start := 0; start < len(order); {
+		ts := rowCommitTime(rows[order[start]])
+		end := start + 1
+		for end < len(order) && rowCommitTime(rows[order[end]]).Equal(ts) {
+			end++
+		}
+
+		var (
+			groupBegins              bool
+			groupFirstOverride       *float64
+			firstOverrideFromDropped bool
+			anySurvivingBegins       bool
+			droppedBegins            bool
+			surviving                []int
+		)
+		for _, idx := range order[start:end] {
+			p := parsed[idx]
+			if p.ann.begins {
+				groupBegins = true
+				if p.keptIdx < 0 {
+					droppedBegins = true
+				} else {
+					anySurvivingBegins = true
+				}
+			}
+			if p.ann.override != nil {
+				if groupFirstOverride == nil {
+					groupFirstOverride = p.ann.override
+					firstOverrideFromDropped = p.keptIdx < 0
+				}
+			}
+			if p.keptIdx >= 0 {
+				surviving = append(surviving, p.keptIdx)
+			}
+		}
+
+		// Attach a promoted or carried boundary to the first survivor of the
+		// commit timestamp only. RollingStatsForSeries assigns every row at
+		// that commit rank to the same segment, and increments segment_id once
+		// per boundary flag, so duplicating a flag across tied survivors would
+		// advance segment_id multiple times.
+		switch {
+		case len(surviving) == 0:
+			if groupBegins || groupFirstOverride != nil {
+				carried = &segmentAnnotations{
+					begins:   groupBegins,
+					override: groupFirstOverride,
+				}
+			}
+		case groupBegins || groupFirstOverride != nil:
+			carried = nil
+			first := &kept[surviving[0]].point
+			if droppedBegins && !anySurvivingBegins {
+				first.BeginsDistributionChange = true
+			}
+			if firstOverrideFromDropped && groupFirstOverride != nil {
+				first.BaselineOverride = groupFirstOverride
+			}
+		case carried != nil:
+			first := &kept[surviving[0]].point
+			first.BeginsDistributionChange = carried.begins
+			first.BaselineOverride = carried.override
+			carried = nil
+		}
+
+		start = end
+	}
+	return kept, nil
+}
+
+var (
+	minJSONTime = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxJSONTime = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+)
+
+// safeJSONTime clamps t to the RFC 3339 year range [0, 9999] so Go's JSON
+// encoder never fails on a pre-existing stored row whose timestamp predates
+// ingest validation.
+func safeJSONTime(t time.Time) time.Time {
+	u := t.UTC()
+	if y := u.Year(); y < 0 {
+		return minJSONTime
+	} else if y > 9999 {
+		return maxJSONTime
+	}
+	return u
+}
+
+func safeJSONTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	clamped := safeJSONTime(*t)
+	return &clamped
+}
+
+// restoreSavedCommitTimestamp returns saved unless it was clamped to RFC 3339
+// bounds when saving the report and live holds the original out-of-range time.
+func restoreSavedCommitTimestamp(saved, live *time.Time) *time.Time {
+	if saved != nil && live != nil {
+		u := live.UTC()
+		if (saved.Equal(maxJSONTime) && u.After(maxJSONTime)) ||
+			(saved.Equal(minJSONTime) && u.Before(minJSONTime)) {
+			return live
+		}
+	}
+	return saved
+}
+
+// finiteFloatPtr drops NaN and infinite values read from pre-existing rows so
+// JSON responses stay encodable instead of dropping the connection.
+func finiteFloatPtr(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	return v
+}
+
+func finiteFloatPtrSlice(xs []*float64) []*float64 {
+	if xs == nil {
+		return nil
+	}
+	out := make([]*float64, len(xs))
+	for i, v := range xs {
+		out[i] = finiteFloatPtr(v)
+	}
+	return out
+}
+
+func finiteFloatSlice(xs []float64) []float64 {
+	if xs == nil {
+		return nil
+	}
+	out := make([]float64, 0, len(xs))
+	for _, v := range xs {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // jsonObject decodes a jsonb column into a map, returning nil for a NULL

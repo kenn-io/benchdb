@@ -120,9 +120,9 @@ func (r *Reader) ListResults(ctx context.Context, q ListQuery) (*ResultPage, err
 			RunReason:          row.RunReason,
 			RunTags:            runTags,
 			BatchID:            row.BatchID,
-			Timestamp:          row.Timestamp,
+			Timestamp:          safeJSONTime(row.Timestamp),
 			Unit:               row.Unit,
-			SVS:                svs,
+			SVS:                finiteFloatPtr(svs),
 			SVSType:            svsType,
 			HistoryFingerprint: row.HistoryFingerprint,
 			CaseName:           row.CaseName,
@@ -153,7 +153,7 @@ func listCommit(row storage.ResultListRow) *ListCommit {
 		AuthorName:      derefString(row.CommitAuthorName),
 		AuthorLogin:     row.CommitAuthorLogin,
 		AuthorAvatar:    row.CommitAuthorAvatar,
-		Timestamp:       row.CommitTimestamp,
+		Timestamp:       safeJSONTimePtr(row.CommitTimestamp),
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}
 }

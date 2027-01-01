@@ -216,8 +216,9 @@ func trendCommits(rows []storage.HistoryRow) ([]TrendCommit, map[string]int) {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.Sha, b.Sha))
 	})
 	position := make(map[string]int, len(commits))
-	for i, commit := range commits {
-		position[commit.Sha] = i
+	for i := range commits {
+		commits[i].Timestamp = safeJSONTime(commits[i].Timestamp)
+		position[commits[i].Sha] = i
 	}
 	return commits, position
 }
