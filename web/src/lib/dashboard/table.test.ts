@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { TableCell, TableRow } from "../api/benchdb";
-import { behindBest, DEFAULT_SORT, nextSort, orderOf, shortNames, sortRows, timesBest } from "./table";
+import type { Table, TableCell, TableRow } from "../api/benchdb";
+import { behindBest, DEFAULT_SORT, formatTimes, machinesWithoutResults, nextSort, orderOf, shortNames, sortRows, timesBest } from "./table";
 
 function cell(column: number, value: number, more: Partial<TableCell> = {}): TableCell {
   return {
@@ -60,6 +60,10 @@ describe("the distance from the best", () => {
     expect(timesBest(cell(0, 1, { best: true, from_best_percent: 0 }))).toBeNull();
   });
 
+  it("has enough digits to tell it from the best", () => {
+    expect([1.04, 1.004, 1.0004, 0.996, 2.84, 129.96, 1].map(formatTimes)).toEqual(["1.04×", "1.004×", "1.0004×", "0.996×", "2.84×", "130×", "1×"]);
+  });
+
   it("has no verdict below 3 percent", () => {
     expect(behindBest(cell(0, 1, { from_best_percent: 2.9 }))).toBeNull();
     // 3% in seconds: 0.103 is that much more than 0.1, and 1.03 than 1.
@@ -70,6 +74,24 @@ describe("the distance from the best", () => {
     expect(behindBest(cell(0, 1, { from_best_percent: ((1.03e12 - 1 - 1e12) / 1e12) * 100 }))).toBeNull();
     expect(behindBest(cell(0, 1, { from_best_percent: 6 }))).toBe(6);
     expect(behindBest(cell(0, 1, { from_best_percent: -6, less_is_better: false }))).toBe(6);
+  });
+});
+
+describe("machinesWithoutResults", () => {
+  const table = (rows: string, columns: string, parts: Table["parts"]): Table => ({ repository: "", rows, columns, older_commits: false, commits: [], parts });
+  const part = { columns: [{ label: "m2", commit: null }], rows: [row("m1")] };
+
+  it("looks at the rows or columns of each part if they are machines", () => {
+    const asked = ["m1", "m2", "m3"];
+    expect(machinesWithoutResults(table("machine", "run_tags.version", [part]), asked, part)).toEqual(["m2", "m3"]);
+    expect(machinesWithoutResults(table("benchmark", "machine", [part]), asked, part)).toEqual(["m1", "m3"]);
+    expect(machinesWithoutResults(table("machine", "run_tags.version", [part]), asked)).toEqual([]);
+  });
+
+  it("looks at all parts if each has one machine", () => {
+    const perMachine = table("benchmark", "run_tags.version", [{ ...part, machine: "m1" }, { ...part, machine: "m3" }]);
+    expect(machinesWithoutResults(perMachine, ["m1", "m2", "m3"])).toEqual(["m2"]);
+    expect(machinesWithoutResults(perMachine, ["m1", "m2", "m3"], perMachine.parts[0])).toEqual([]);
   });
 });
 

@@ -6,10 +6,10 @@
   import { percent } from "../dashboard/cursor";
   import { loadTable, type Client } from "../dashboard/loader";
   import {
-    behindBest, cellAt, DEFAULT_SORT, isOrdered, nextSort, orderOf, propertyLabel, shortNames, sortRows, timesBest, type TableSort,
+    behindBest, cellAt, DEFAULT_SORT, formatTimes, isOrdered, machinesWithoutResults, nextSort, orderOf, propertyLabel, shortNames, sortRows, timesBest, type TableSort,
   } from "../dashboard/table";
   import { githubLink } from "../dashboard/transform";
-  import { formatMeasurement, formatNumber, relativeTime } from "../format";
+  import { formatMeasurement, relativeTime } from "../format";
   import { interceptNavClick, navigate } from "../router";
 
   let {
@@ -28,6 +28,8 @@
   } = $props();
 
   let table = $state.raw<Table | null>(null);
+  /** The machines that the table was asked for. */
+  let asked = $state.raw<string[]>([]);
   let errorMsg = $state<string | null>(null);
   let loading = $state(true);
   let attempt = $state(0);
@@ -42,11 +44,12 @@
   });
   async function load() {
     const mine = ++token;
+    const wantedMachines = machines;
     loading = true;
     errorMsg = null;
     try {
       const loaded = await loadTable(client, repository, section, machines);
-      if (mine === token) [table, sorts] = [loaded, {}];
+      if (mine === token) [table, asked, sorts] = [loaded, wantedMachines, {}];
     } catch (err) {
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
@@ -96,6 +99,10 @@
   </button>
 {/snippet}
 
+{#snippet withoutResults(missing: string[])}
+  {#if missing.length > 0}<p class="older">No results here from {missing.map(labelOf).join(", ")}</p>{/if}
+{/snippet}
+
 <section class="table-section" aria-label={section.title} aria-busy={loading}>
   <h2>{section.title}</h2>
   {#if errorMsg !== null}
@@ -118,6 +125,9 @@
         <div class="panel scroller" role="region" tabindex="0" aria-label={name === "" ? section.title : name} {@attach newestFirst}>
           <table>
             <thead>
+              {#if /^(run_)?tags\./.test(table.columns)}
+                <tr><td></td><th scope="colgroup" colspan={part.columns.length} class="group" class:ordered>{propertyLabel(table.columns)}</th></tr>
+              {/if}
               <tr>
                 <th scope="col" aria-sort={orderOf(part.rows, sort, null)}>{@render sortable(propertyLabel(table.rows), sort, null, i)}</th>
                 {#each part.columns as column, at (at)}
@@ -158,7 +168,7 @@
                               {cell.change_percent === null ? "from 0" : percent(cell.change_percent)}{#if cell.status !== "unchanged"}<span class="sr-only">{` ${cell.status}`}</span>{/if}
                             </span>
                           {/if}
-                          {#if times !== null}<span class="change">{formatNumber(times, 3)}× best</span>{/if}
+                          {#if times !== null}<span class="change">{formatTimes(times)} best</span>{/if}
                           {#if behind !== null}<span class="behind">{percent(behind).slice(1)} behind best</span>{/if}
                         </span>
                       </td>
@@ -169,9 +179,11 @@
             </tbody>
           </table>
         </div>
+        {@render withoutResults(machinesWithoutResults(table, asked, part))}
       </div>
     {/each}
     </div>
+    {@render withoutResults(machinesWithoutResults(table, asked))}
     {#if table.older_commits && ordered}
       <p class="older">Older {propertyLabel(table.columns).toLowerCase()}s, and rows without a newer result, are left out</p>
     {:else if table.older_commits && isOrdered(table.rows)}
@@ -194,6 +206,9 @@
   table { border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
   th, td { padding: 6px 12px; border-top: 1px solid var(--c-border-muted); text-align: left; vertical-align: top; }
   thead th { border-top: 0; color: var(--c-text-muted); font-weight: 600; white-space: nowrap; }
+  thead td { border-top: 0; }
+  .group { border-bottom: 1px solid var(--c-border-muted); }
+  .group.ordered { text-align: right; }
   tbody th { max-width: 320px; font-weight: 550; overflow-wrap: anywhere; }
   tr > :first-child { position: sticky; left: 0; z-index: 1; border-right: 1px solid var(--c-border-muted); background: var(--c-surface); }
   .number { min-width: 92px; color: var(--c-text); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -213,7 +228,8 @@
   .arrow:not(:empty) { margin-left: 3px; }
   .when { display: block; font-size: 0.72rem; font-weight: 400; }
   .when a { color: inherit; }
-  .older { margin: 0; font-size: 0.8rem; }
+  .older { margin: 0; font-size: 0.8rem; overflow-wrap: anywhere; }
+  .part .older { margin-top: 6px; }
   @media (max-width: 640px) {
     th, td { padding: 6px 9px; }
     tbody th { max-width: 38vw; }

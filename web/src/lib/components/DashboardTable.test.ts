@@ -62,6 +62,9 @@ it("compares every machine across the versions", async () => {
   expect(within(first).getByRole("link", { name: "8 s" })).toHaveAttribute("href", "/results/result-8");
   expect(first).toHaveTextContent(/10 s.*8 s.*best.*−20%.*improved/);
 
+  expect(screen.getByRole("columnheader", { name: "Version" })).toHaveAttribute("colspan", "2");
+  expect(screen.queryByText(/No results here/)).toBeNull();
+
   const second = screen.getByRole("row", { name: /bench-02/ });
   expect(within(second).getByText("no result")).toBeInTheDocument();
   expect(screen.getByRole("row", { name: /bench-03/ })).toHaveTextContent(/\+50%.*regressed.*50% behind best/);
@@ -100,6 +103,7 @@ it("sorts by a version when its heading is clicked", async () => {
 
 it("says how many times the best each machine takes, and names each table", async () => {
   definition.sections = [{ title: "Queries", benchmarks: ["suite-*"], table: { rows: "tags.format", columns: "machine", commits: 20 } }];
+  definition.machines = ["bench-01", "bench-02"];
   answer.data = {
     repository, rows: "tags.format", columns: "machine", older_commits: true, commits,
     parts: ["suite-read", "suite-write"].map((benchmark) => ({
@@ -125,6 +129,13 @@ it("names the benchmark of a single table, and says that older versions are left
   expect(screen.getByText("Older versions, and rows without a newer result, are left out")).toBeInTheDocument();
 });
 
+it("names the machines of the dashboard that a table has no results from", async () => {
+  definition.machines!.push("bench-05", "bench-06");
+  definition.machine_labels!["bench-06"] = "GPU server";
+  show();
+  expect(await screen.findByText("No results here from bench-05, GPU server")).toBeInTheDocument();
+});
+
 it("marks the numbers of one machine as old while another one loads", async () => {
   definition.sections = [{ title: "Releases", benchmarks: ["suite-*"], table: { rows: "benchmark", columns: "run_tags.version" } }];
   const of = (machine: string): Table => ({ ...byVersion, rows: "benchmark", parts: byVersion.parts.map(({ columns, rows }) => ({ machine, columns, rows })) });
@@ -135,6 +146,7 @@ it("marks the numbers of one machine as old while another one loads", async () =
   GET.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
   await rerender({ route: matchRoute("/dashboards/db", "?hardware=bench-03") as DashboardRoute });
   expect(screen.getByRole("heading", { name: "bench-02" }).closest(".stale")).not.toBeNull();
+  expect(screen.queryByText(/No results here/)).toBeNull();
   finish({ status: 200, data: of("bench-03") });
   expect((await screen.findByRole("heading", { name: "bench-03" })).closest(".stale")).toBeNull();
   expect(screen.queryByRole("heading", { name: "bench-02" })).toBeNull();

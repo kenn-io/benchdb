@@ -1,4 +1,5 @@
-import type { TableCell, TableRow } from "../api/benchdb";
+import type { Table, TableCell, TablePart, TableRow } from "../api/benchdb";
+import { formatNumber } from "../format";
 import { changeStatus } from "./transform";
 
 /** Which column orders the rows, and whether its best value comes first. */
@@ -75,6 +76,23 @@ export function shortNames(names: readonly string[]): Map<string, string> {
 export function timesBest(cell: TableCell): number | null {
   if (cell.best || cell.from_best_percent === null || cell.from_best_percent <= -100) return null;
   return 1 + cell.from_best_percent / 100;
+}
+
+/** formatTimes writes a multiple with enough digits to tell it from 1. */
+export function formatTimes(times: number): string {
+  const distance = Math.abs(times - 1);
+  return `${formatNumber(times, distance === 0 ? 1 : Math.max(3, 1 - Math.floor(Math.log10(distance))))}×`;
+}
+
+/** machinesWithoutResults lists those of machines that a part does not show, or the
+ * whole table if each machine has parts of its own. */
+export function machinesWithoutResults(table: Table, machines: readonly string[], part?: TablePart): string[] {
+  const onAxis = table.rows === "machine" || table.columns === "machine";
+  if (onAxis !== (part !== undefined)) return [];
+  const shown = new Set(part === undefined
+    ? table.parts.map((one) => one.machine ?? "")
+    : (table.rows === "machine" ? part.rows : part.columns).map((header) => header.label));
+  return machines.filter((machine) => !shown.has(machine));
 }
 
 /** behindBest is by how many percent a cell is worse than the best one of its

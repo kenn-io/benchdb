@@ -180,7 +180,8 @@ their commits. Results without this tag stay out of the table.
 
 A table can have 500 rows and 50 columns. If there are more commits or versions
 than that, the newest ones stay, and rows or columns without a result in them are
-left out. The page says below a table when it does not show older results.
+left out. Below a table, the page says when older results are left out, and which
+of the dashboard's `machines` have no results in it.
 [`benchdb table`](cli-reference.md#benchdb-table) prints the same table as JSON,
 for scripts and agents.
 
