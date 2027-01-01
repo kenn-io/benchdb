@@ -220,7 +220,7 @@ go-lint-ci: $(CUSTOM_GCL)
 
 .PHONY: huma-check
 huma-check: lint-workflow-retries
-	go run go.kenn.io/kit/cmd/huma-check@v0.85.0 ./...
+	go run go.kenn.io/kit/cmd/huma-check@v0.86.0 ./...
 
 .PHONY: go-vet
 go-vet:
@@ -339,4 +339,4 @@ actions-lock-check: gh-actions-lock-install
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	CGO_ENABLED=0 GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.85.0 workflow-retries
+	CGO_ENABLED=0 GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.86.0 workflow-retries
