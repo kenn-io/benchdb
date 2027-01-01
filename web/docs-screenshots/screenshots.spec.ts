@@ -263,7 +263,7 @@ async function gotoDashboard(page: Page) {
 
 async function gotoTable(page: Page) {
   await gotoReady(page, "/dashboards/releases", /^releases$/i);
-  await expect(page.getByRole("region", { name: "Each query" }).first().getByRole("row")).toHaveCount(9);
+  await expect(page.getByRole("region", { name: "Each query" }).first().getByRole("rowheader")).toHaveCount(8);
   await expectNoDocumentOverflow(page);
 }
 
