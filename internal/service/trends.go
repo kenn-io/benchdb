@@ -3,7 +3,6 @@ package service
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -217,8 +216,12 @@ func trendSeriesFromRows(listed storage.TrendSeriesRow, rows []storage.HistoryRo
 		HistoryFingerprint: listed.HistoryFingerprint, Name: listed.CaseName,
 		Unit: unit, LessIsBetter: lessIsBetter, Points: []TrendPoint{}, Steps: []TrendStep{},
 	}
-	if err := errors.Join(json.Unmarshal(listed.CaseTags, &out.Tags), json.Unmarshal(listed.ContextTags, &out.Context)); err != nil {
+	var err error
+	if out.Tags, err = jsonObject(listed.CaseTags); err != nil {
 		return TrendSeries{}, fmt.Errorf("decode series tags: %w", err)
+	}
+	if out.Context, err = jsonObject(listed.ContextTags); err != nil {
+		return TrendSeries{}, fmt.Errorf("decode series context: %w", err)
 	}
 	// Values in different units share no scale.
 	if lessIsBetter == nil {
