@@ -55,11 +55,6 @@ const maxSubmissionKeyLength = 255
 // (get-or-create of the related entities, the result insert), the stats/units/
 // hardware ports, and a commit provider. It is the Go port of the legacy
 // BenchmarkResult.create behavior.
-type inflightLookup struct {
-	done chan struct{}
-	err  error
-}
-
 type Ingester struct {
 	store    storage.Store
 	commits  commit.Provider
@@ -381,34 +376,55 @@ type commitEnricher interface {
 	EnrichAndBackfill(ctx context.Context, req commit.Request) (*commit.Info, error)
 }
 
-// coalesce runs fn once per key across concurrent submissions so parallel
-// shards for one run do not fire duplicate GitHub lookups.
-func (i *Ingester) coalesce(ctx context.Context, key string, fn func() error) error {
-	i.mu.Lock()
-	if call, ok := i.inflight[key]; ok {
-		i.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if i.inflight == nil {
-		i.inflight = make(map[string]*inflightLookup)
-	}
-	call := &inflightLookup{done: make(chan struct{})}
-	i.inflight[key] = call
-	i.mu.Unlock()
+type inflightLookup struct {
+	done           chan struct{}
+	err            error
+	leaderCanceled bool
+}
 
-	defer func() {
+// coalesce runs fn once per key across concurrent submissions so parallel
+// shards for one run do not fire duplicate GitHub lookups. If the leader's
+// context ends before the lookup completes, waiting followers whose own
+// context is still active retry instead of inheriting the cancellation.
+func (i *Ingester) coalesce(ctx context.Context, key string, fn func() error) error {
+	for {
 		i.mu.Lock()
-		delete(i.inflight, key)
+		if call, ok := i.inflight[key]; ok {
+			i.mu.Unlock()
+			select {
+			case <-call.done:
+				if call.leaderCanceled {
+					if ctx.Err() == nil {
+						continue
+					}
+					return ctx.Err()
+				}
+				return call.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if i.inflight == nil {
+			i.inflight = make(map[string]*inflightLookup)
+		}
+		call := &inflightLookup{done: make(chan struct{})}
+		i.inflight[key] = call
 		i.mu.Unlock()
-		close(call.done)
-	}()
-	call.err = fn()
-	return call.err
+
+		func() {
+			defer func() {
+				call.leaderCanceled = ctx.Err() != nil ||
+					errors.Is(call.err, context.Canceled) ||
+					errors.Is(call.err, context.DeadlineExceeded)
+				i.mu.Lock()
+				delete(i.inflight, key)
+				i.mu.Unlock()
+				close(call.done)
+			}()
+			call.err = fn()
+		}()
+		return call.err
+	}
 }
 
 func isDefaultBranchCommit(c storage.CommitState) bool {
