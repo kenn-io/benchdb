@@ -62,7 +62,7 @@
 
   function headerLabel(header: TableHeader, property: string): string {
     if (property === "machine") return labelOf(header.label);
-    return property === "benchmark" ? names.get(header.label)! : header.label;
+    return property === "benchmark" ? names.get(header.label)! : header.label || "Empty value";
   }
   /** What all cells of a part share. */
   function partLabel(part: TablePart): string {

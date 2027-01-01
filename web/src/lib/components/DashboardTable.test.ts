@@ -118,9 +118,10 @@ it("says how many times the best each machine takes, and names each table", asyn
 });
 
 it("names the benchmark of a single table, and says that older versions are left out", async () => {
-  answer.data = { ...byVersion, older_commits: true };
+  answer.data = { ...byVersion, older_commits: true, parts: [{ ...byVersion.parts[0]!, columns: [{ label: "", commit: 0 }, { label: "1.1", commit: 1 }] }] };
   show();
   expect(await screen.findByRole("heading", { name: "suite-total" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Empty value" })).toBeInTheDocument();
   expect(screen.getByText("Older versions, and rows without a newer result, are left out")).toBeInTheDocument();
 });
 

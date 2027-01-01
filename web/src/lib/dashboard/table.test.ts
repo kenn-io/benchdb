@@ -78,6 +78,8 @@ describe("shortNames", () => {
     expect([...shortNames(["db-warm-total", "db-warm-tail", "db-cold-total"]).values()]).toEqual(["warm-total", "warm-tail", "cold-total"]);
     expect([...shortNames(["query1", "query2"]).values()]).toEqual(["query1", "query2"]);
     expect([...shortNames(["only-one"]).values()]).toEqual(["only-one"]);
+    expect([...shortNames(["read rows=0", "read rows=10"]).values()]).toEqual(["read rows=0", "read rows=10"]);
+    expect([...shortNames(["db-read codec=zstd-1", "db-read codec=zstd-9"]).values()]).toEqual(["read codec=zstd-1", "read codec=zstd-9"]);
     expect([...shortNames(["db-", "db-a"]).values()]).toEqual(["db-", "a"]);
     expect(shortNames([]).size).toBe(0);
   });

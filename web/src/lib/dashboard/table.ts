@@ -60,12 +60,13 @@ export function propertyLabel(property: string): string {
 }
 
 /** shortNames leaves out the start that all names share, up to a separator: of
- * suite-warm-total and suite-cold-total, warm-total and cold-total stay. */
+ * suite-warm-total and suite-cold-total, warm-total and cold-total stay. A label
+ * with tags, such as "suite-read rows=10", keeps at least the last part of its name. */
 export function shortNames(names: readonly string[]): Map<string, string> {
   const all = [...new Set(names)];
   let shared = all[0] ?? "";
   for (const name of all) while (!name.startsWith(shared)) shared = shared.slice(0, -1);
-  const start = all.length < 2 ? "" : (/^.*[-/_.: ]/s.exec(shared)?.[0] ?? "");
+  const start = all.length < 2 ? "" : (/^[^ ]*[-/_.:]/.exec(shared)?.[0] ?? "");
   return new Map(all.map((name) => [name, name.slice(start.length) || name]));
 }
 
