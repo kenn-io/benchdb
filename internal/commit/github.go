@@ -62,12 +62,14 @@ type GitHubProvider struct {
 	budget   time.Duration
 	backfill BackfillEnqueuer // nil disables backfill (tests, spec emission)
 	unknown  atomic.Int64
+	releases releaseCache
+	now      func() time.Time
 }
 
 // NewGitHubProvider builds the provider. budget bounds the total in-request
 // GitHub interaction per Resolve (spec default 5s).
 func NewGitHubProvider(client *GitHubClient, budget time.Duration, backfill BackfillEnqueuer) *GitHubProvider {
-	return &GitHubProvider{client: client, budget: budget, backfill: backfill}
+	return &GitHubProvider{client: client, budget: budget, backfill: backfill, now: time.Now}
 }
 
 // HasUsableGitHubToken reports whether tokenEnv contains at least one token

@@ -2,7 +2,7 @@
 type: Guide
 title: API and SDK
 description: Explore the HTTP API and generated Go and TypeScript clients.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:49Z"}
 ---
 # API and SDK
 
@@ -63,6 +63,7 @@ lists the exact checks and failure codes.
 | `GET /api/series` | List series. Filters: `q`, `hardware`, `repository`, `fingerprint`, `status`, `active_since`, `active_until`. Pages with `cursor` and `page_size` (default 100, max 1000). |
 | `GET /api/benchmark-points` | One benchmark's default-branch results on one machine in one `unit`, newest first, or its units when `unit` is left out. Needs `benchmark_id`, `since`, and `until`, at most 31 days apart. Optional: `hardware` (the unnamed machine when left out), `repository`, `cursor`, `page_size` (max 100). |
 | `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Repeat `name` for more names. Optional: `since`, `until`, `commits` (default 500, max 1000). |
+| `GET /api/releases` | A repository's [releases](dashboards.md#releases) with their commits, newest first. Needs `repository`. |
 | `GET /api/dashboards` | List [dashboards](dashboards.md) by name. |
 | `GET /api/dashboards/{name}` | One dashboard's definition. |
 | `PUT /api/dashboards/{name}` | Create a dashboard, or replace the one with this name. The body has the fields of the [YAML file](dashboards.md#fields). Write. |

@@ -8,6 +8,7 @@ import (
 	"math"
 	"time"
 
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/stats"
 	"go.kenn.io/benchdb/internal/storage"
 	"go.kenn.io/benchdb/internal/units"
@@ -32,6 +33,7 @@ type Reader struct {
 	// trendSeriesLimit bounds the series of one trends answer. Comparable suites
 	// have a few dozen benchmarks, each with a few series.
 	trendSeriesLimit int
+	releases         commit.ReleaseSource // nil without one
 }
 
 // NewReader builds a Reader over the store.

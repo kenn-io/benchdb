@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:59Z"}
 ---
 # Dashboards
 
@@ -161,6 +161,7 @@ share the same commits from left to right.
   percentage.
 - **A triangle** marks a [lasting change](regression-analysis.md#lasting-changes):
   green for better, red for worse.
+- **A thin line with a version** marks a [release](#releases).
 - **Changes** lists the lasting changes, newest first, with links to GitHub. An
   entry names a commit only if it must be the cause: the commit before it was
   measured too. Otherwise, the entry says between which two measured commits the
@@ -189,6 +190,29 @@ without a recent result are hidden until you select **Show … without recent
 results**.
 
 The address holds everything you choose, so a link shows what you see.
+
+## Releases
+
+The charts mark every release of the project with a thin line and its version.
+**Releases** above the charts turns the lines off and on.
+
+- **If a machine has not measured the release itself,** the line is at the next
+  commit that it measured. Point at the line to see that.
+- **If several releases share a place,** the line has the newest version and how
+  many more there are, such as `v1.2.0 +2`.
+- **To see what changed since a release,** click its line and select **Measure
+  change from here**.
+
+A release is a Git tag that is only a version number: `v2.1.0`, `2.1`, or
+`2026.12.23`. Candidates such as `v2.1.0-rc1` and other tags do not count.
+BenchDB reads the newest 500 tags from GitHub and looks for new ones every ten
+minutes while someone uses the page. This needs the server's
+[GitHub credentials](operations.md). Without them, for a project that is not on
+GitHub, and for a private one that the operator did not allow, there are no
+lines and no switch.
+
+`GET /api/releases` and [`benchdb releases`](cli-reference.md#benchdb-releases)
+give the same list to scripts and agents.
 
 ## Look at a group without a file
 

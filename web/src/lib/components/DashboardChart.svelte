@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatMeasurement } from "../format";
   import type { TrendCommit } from "../api/benchdb";
-  import { resultAt, type SectionPiece, type SectionRow } from "../dashboard/transform";
+  import { releaseHint, resultAt, type ReleaseMark, type SectionPiece, type SectionRow } from "../dashboard/transform";
 
   let {
     row,
@@ -11,6 +11,7 @@
     span = null,
     cursor,
     baseAt,
+    releases,
     onpoint,
     onpick,
   }: {
@@ -23,6 +24,7 @@
     span?: number | null;
     cursor: number | null;
     baseAt: number | null;
+    releases: ReleaseMark[];
     onpoint: (at: number) => void;
     onpick: (at: number) => void;
   } = $props();
@@ -34,6 +36,8 @@
   const BOTTOM = 20;
   const MARK = 4.5;
   const DATE_WIDTH = 52;
+  const LABEL_GAP = 3;
+  const LABEL_CHARACTER = 5.8;
 
   const values = $derived(row.pieces.flatMap((piece) => piece.points.map((point) => point.value)));
   const ratio = $derived(span !== null && span > 0 && values.length > 0 && values.every((value) => value > 0));
@@ -122,6 +126,21 @@
     });
     return out;
   });
+  /** A line for every release, and its name where it fits between the lines beside it. */
+  const releaseLines = $derived.by(() => {
+    let taken = LEFT;
+    return releases.map((mark, i) => {
+      const more = mark.releases.length - 1;
+      const label = `${mark.releases.at(-1)!.version}${more > 0 ? ` +${more}` : ""}`;
+      const size = label.length * LABEL_CHARACTER + 2 * LABEL_GAP;
+      const left = x(mark.at);
+      const next = releases[i + 1];
+      const after = left + size <= (next === undefined ? width : x(next.at));
+      const before = !after && left - size >= taken;
+      taken = after ? left + size : left;
+      return { left, label: after || before ? label : "", before, hint: releaseHint(mark) };
+    });
+  });
   const point = $derived(cursor === null ? undefined : resultAt(row, cursor)?.point);
 
   function commitAt(event: MouseEvent): number {
@@ -139,7 +158,7 @@
     {height}
     viewBox="0 0 {width} {height}"
     role="img"
-    aria-label="{row.name}: {row.pieces.reduce((sum, piece) => sum + piece.steps.length, 0)} lasting changes"
+    aria-label="{row.name}: {row.pieces.reduce((sum, piece) => sum + piece.steps.length, 0)} lasting changes{releases.length === 0 ? '' : `, releases ${releases.flatMap((mark) => mark.releases).map((one) => one.version).join(', ')}`}"
     style:--line={color}
     onpointermove={(event) => event.pointerType !== "touch" && onpoint(commitAt(event))}
     onclick={(event) => onpick(commitAt(event))}
@@ -150,12 +169,22 @@
     {/each}
     {#if span !== null && span > 0 && !ratio}<text class="axis" x={width} y={TOP} text-anchor="end">Own range</text>{/if}
     {#each dates as date (date.left)}<text class="axis" x={date.left} y={height - 5}>{date.label}</text>{/each}
+    {#each releaseLines as release (release.left)}
+      <g class="release">
+        <title>{release.hint}</title>
+        <line class="reach" x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
+        <line x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
+      </g>
+    {/each}
     {#if baseAt !== null}<line class="base" x1={x(baseAt)} x2={x(baseAt)} y1="0" y2={height - BOTTOM} />{/if}
     {#if breakAt !== null}<line class="break" x1={x(breakAt) - step / 2} x2={x(breakAt) - step / 2} y1="0" y2={height - BOTTOM} />{/if}
     {#each row.pieces as piece (piece.fingerprint)}
       {@const path = lines(piece)}
       {#if piece === current}<path class="gap" d={path.dotted} />{/if}
       <path class="line" class:older={piece !== current} d={path.solid} />
+    {/each}
+    {#each releaseLines as release (release.left)}
+      {#if release.label !== ""}<text class="axis version" x={release.left + (release.before ? -LABEL_GAP : LABEL_GAP)} y={TOP - 2} text-anchor={release.before ? "end" : "start"}>{release.label}</text>{/if}
     {/each}
     {#each marks as mark, i (i)}<path class="mark {mark.status}" d={mark.path} />{/each}
     {#if cursor !== null}
@@ -177,6 +206,9 @@
   .gap { fill: none; stroke: var(--c-text-faint); stroke-dasharray: 1 4; }
   .break { stroke: var(--c-step-marker); stroke-dasharray: 3 3; }
   .base { stroke: var(--c-accent); }
+  .release line { stroke: var(--c-text-faint); opacity: 0.6; }
+  .release .reach { stroke: transparent; stroke-width: 9; }
+  .version { fill: var(--c-text-muted); stroke: var(--c-surface); stroke-width: 3; paint-order: stroke; }
   .cursor { stroke: var(--c-text-muted); }
   .point { fill: var(--line); stroke: var(--c-surface); stroke-width: 1.5; }
   .mark { stroke: var(--c-surface); stroke-width: 1.5; paint-order: stroke; fill: var(--c-stable); }

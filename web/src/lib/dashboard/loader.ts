@@ -1,4 +1,4 @@
-import type { BenchmarkListItem, Dashboard, DashboardSection, Trends } from "../api/benchdb";
+import type { BenchmarkListItem, Dashboard, DashboardSection, Release, Trends } from "../api/benchdb";
 import type { createBenchDBClient } from "../api/client";
 import { findGroups, type BenchmarkGroup } from "./transform";
 
@@ -41,6 +41,10 @@ export async function loadSection(
 
 export async function loadMachines(client: Client, repository: string): Promise<string[]> {
   return checked(await client.listMachines({ repository }), "failed to list machines").machines ?? [];
+}
+
+export async function loadReleases(client: Client, repository: string): Promise<Release[]> {
+  return checked(await client.listReleases({ repository }), "failed to list releases").releases;
 }
 
 /** loadGroups finds groups of benchmarks with similar names in a project, or in all. */

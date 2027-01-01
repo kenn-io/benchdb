@@ -1,4 +1,4 @@
-import type { BenchmarkListItem, TrendCommit, Trends, TrendSeries } from "../api/benchdb";
+import type { BenchmarkListItem, Release, TrendCommit, Trends, TrendSeries } from "../api/benchdb";
 
 export type ChangeStatus = "improved" | "regressed" | "";
 
@@ -67,7 +67,15 @@ export interface SectionMachine {
   ended: number;
   /** The newest commit with a result, or null without any. */
   newestAt: number | null;
-  measuredCommits: number;
+  /** The commits with a result, oldest first. */
+  measured: number[];
+}
+
+/** ReleaseMark is the place of one or more releases in a machine's charts. */
+export interface ReleaseMark {
+  at: number;
+  /** Oldest first. */
+  releases: { version: string; sha: string; /** False for a release that the machine has not measured. */ measured: boolean }[];
 }
 
 export interface SectionEventChange {
@@ -206,10 +214,35 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
       olderCommits: machine.older_commits,
       ended,
       newestAt: measured.at(-1) ?? null,
-      measuredCommits: measured.length,
+      measured,
     };
   });
   return { commits, machines, baseAt };
+}
+
+/** releaseMarks places each release at its commit, or at the next one that the
+ * machine has measured. Releases before the first or after the last commit
+ * have no place. */
+export function releaseMarks(releases: readonly Release[], commits: readonly TrendCommit[], measured: readonly number[]): ReleaseMark[] {
+  const marks = new Map<number, ReleaseMark>();
+  const has = new Set(measured);
+  for (const release of [...releases].sort((a, b) => Date.parse(a.committed_at) - Date.parse(b.committed_at))) {
+    const time = Date.parse(release.committed_at);
+    const own = commits.findIndex((commit) => commit.sha === release.commit_sha);
+    if (own < 0 && !(commits.length > 0 && Date.parse(commits[0]!.timestamp) <= time)) continue;
+    const at = has.has(own) ? own : measured.find((index) => (own < 0 ? Date.parse(commits[index]!.timestamp) >= time : index > own));
+    if (at === undefined) continue;
+    const mark = marks.get(at) ?? { at, releases: [] };
+    mark.releases.push({ version: release.version, sha: release.commit_sha, measured: at === own });
+    marks.set(at, mark);
+  }
+  return [...marks.values()].sort((a, b) => a.at - b.at);
+}
+
+/** releaseHint says what a mark stands for, and where it is not the release itself. */
+export function releaseHint({ releases }: ReleaseMark): string {
+  return releases.map(({ version, sha, measured }) =>
+    `${version} · ${sha.slice(0, 8)}${measured ? "" : ", not measured here. This is the next measured commit."}`).join("\n");
 }
 
 function buildRow(key: string, label: string, series: TrendSeries[], at: number[], base: number | null): SectionRow {

@@ -220,6 +220,8 @@ func Run(ctx context.Context) error {
 		backfiller = commit.NewBackfiller(cfg.githubClient, store)
 		provider = commit.NewGitHubProvider(cfg.githubClient, cfg.githubTimeout, backfiller)
 		log.Printf("github commit provider enabled (budget %s)", cfg.githubTimeout)
+	} else if cfg.seed {
+		provider = seed.Provider{}
 	}
 
 	// Periodic workers stop on the signal; requests get a drain window.

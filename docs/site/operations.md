@@ -2,7 +2,7 @@
 type: Guide
 title: Operations
 description: Deploy and operate BenchDB, including configuration, migrations, storage, and scheduled jobs.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:19:14Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:59Z"}
 ---
 # Operations
 
@@ -49,7 +49,7 @@ Boolean settings turn on only for the exact string `true`.
 | `BENCHDB_OIDC_ISSUER_URL` | unset | OIDC issuer URL. Turns on browser login under `/api/auth`. |
 | `BENCHDB_OIDC_CLIENT_ID` | unset | OIDC client id. |
 | `BENCHDB_OIDC_CLIENT_SECRET` | unset | OIDC client secret. |
-| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. BenchDB moves to the next token when GitHub refuses one or its quota runs out. Turns on commit metadata fetch and asynchronous default-branch ancestry backfill. |
+| `GITHUB_API_TOKEN` | unset | Comma-separated pool of GitHub tokens. BenchDB moves to the next token when GitHub refuses one or its quota runs out. Turns on commit metadata fetch, asynchronous default-branch ancestry backfill, and the [release marks](dashboards.md#releases) on dashboards. |
 | `BENCHDB_COMMIT_GITHUB_APP_ID` | unset | GitHub App ID. Set the three App settings instead of `GITHUB_API_TOKEN` to fetch commit metadata as a GitHub App. |
 | `BENCHDB_COMMIT_GITHUB_APP_INSTALLATION_ID` | unset | GitHub App installation ID, a positive integer. |
 | `BENCHDB_COMMIT_GITHUB_APP_PRIVATE_KEY_FILE` | unset | Path to the GitHub App private-key PEM file, at most 64 KiB. |

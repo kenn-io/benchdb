@@ -2,7 +2,7 @@
 type: Guide
 title: Agent and automation guide
 description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2027-01-01T18:49:49Z"}
 ---
 # Agent and automation guide
 
@@ -109,6 +109,7 @@ new run with a new `run_id` and finalize it. See
 | Finalize or read a saved CI report | `POST /api/ci/reports/{run_id}`, `GET /api/ci/reports/{run_id}` (add `?evaluation=0` for the latest evaluation) |
 | List series | `benchdb series list` |
 | Find what moved in a group of benchmarks on one machine, by how much, and at which commit | `benchdb trends`, field `steps` |
+| Find what changed since a release | `benchdb releases` and `benchdb trends`, [as below](#what-changed-since-a-release) |
 | Show a group of benchmarks to people on one page | A YAML file and `benchdb dashboards apply`. See [Dashboards](dashboards.md) |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |
@@ -119,6 +120,26 @@ new run with a new `run_id` and finalize it. See
 
 The [CLI reference](cli-reference.md) lists every command's flags.
 [API and SDK](api-and-sdk.md) lists every endpoint and the generated clients.
+
+### What changed since a release
+
+`benchdb releases` gives the time of each release, and `benchdb trends` the
+lasting changes. This lists the changes since `v1.1.0` on one machine:
+
+```bash
+since=$(benchdb releases --repository "$REPOSITORY" |
+  jq -r '.releases[] | select(.version == "v1.1.0").committed_at')
+benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' |
+  jq --arg since "$since" '.commits as $commits | .series[]
+    | {name, steps: [.steps[] | select($commits[.previous_commit].timestamp >= $since)
+        | {title: $commits[.commit].title, change_percent, status, candidates}]}
+    | select(.steps != [])'
+```
+
+A change lies between two measured commits, `previous_commit` and `commit`. If the
+release is between them, the change can be older than the release, and this list
+leaves it out. Do not pass the release to `--since` instead: a change needs
+four results before it, so the first ones after the release would be missed.
 
 ## When sources disagree
 

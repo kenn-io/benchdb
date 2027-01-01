@@ -133,6 +133,8 @@ export interface DashboardView {
   base: string;
   sort: ChartSort;
   range: ChartRange;
+  /** Mark the releases in the charts. */
+  releases: boolean;
 }
 
 /** DashboardsRoute lists the dashboards of one project, or of all. */
@@ -417,7 +419,7 @@ export function formatBrowseQuery(query: BrowseQuery): string {
 
 export const DASHBOARD_COMMITS: readonly number[] = [50, 100, 200, 500, 1000];
 
-export const DEFAULT_DASHBOARD_VIEW: DashboardView = { machines: [], commits: null, base: "", sort: "name", range: "own" };
+export const DEFAULT_DASHBOARD_VIEW: DashboardView = { machines: [], commits: null, base: "", sort: "name", range: "own", releases: true };
 
 /** parseDashboardView is total: unknown values fall back to the defaults. */
 export function parseDashboardView(search: string): DashboardView {
@@ -429,6 +431,7 @@ export function parseDashboardView(search: string): DashboardView {
     base: params.get("base") ?? "",
     sort: params.get("sort") === "change" ? "change" : "name",
     range: params.get("range") === "same" ? "same" : "own",
+    releases: params.get("releases") !== "off",
   };
 }
 
@@ -444,6 +447,7 @@ export function dashboardHref(target: Pick<DashboardRoute, "dashboard" | "group"
   if (view.base) params.set("base", view.base);
   if (view.sort === "change") params.set("sort", "change");
   if (view.range === "same") params.set("range", "same");
+  if (view.releases === false) params.set("releases", "off");
   const search = params.size === 0 ? "" : `?${params}`;
   return `/dashboards${target.dashboard === null ? "" : `/${encodeURIComponent(target.dashboard)}`}${search}`;
 }

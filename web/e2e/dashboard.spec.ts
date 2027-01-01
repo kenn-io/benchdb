@@ -23,6 +23,12 @@ test("a dashboard shows a suite, one commit in every chart, and a second machine
   await expect(commit).toContainText("Print row counts with a separator");
   await expect(third.locator(".value")).not.toHaveText(atChange!);
 
+  // A release that was not measured is marked at the next commit that was.
+  await expect(charts.first()).toHaveAccessibleName(/, releases v1\.0\.0, v1\.1\.0, v1\.2\.0$/);
+  await page.getByRole("button", { name: "Releases" }).click();
+  await expect(charts.first()).not.toHaveAccessibleName(/releases/);
+  await page.getByRole("button", { name: "Releases" }).click();
+
   // The address keeps the choices.
   await commit.getByRole("button", { name: "Measure change from here" }).click();
   await page.getByRole("button", { name: "Largest change" }).click();

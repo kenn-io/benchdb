@@ -1,4 +1,5 @@
 import type { TrendCommit } from "../api/benchdb";
+import type { ReleaseMark } from "./transform";
 
 /** Reading is one machine's result at the commit under the cursor. */
 export interface Reading {
@@ -7,6 +8,8 @@ export interface Reading {
   unit: string | null;
   resultId: string;
   previousId: string | null;
+  /** The releases that this machine's charts mark at the commit. */
+  release: ReleaseMark | null;
 }
 
 /** Cursor is a commit in a section, and the benchmark whose chart it was picked in. */

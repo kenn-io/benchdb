@@ -2,13 +2,17 @@ import type { AxiosInstance } from "axios";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getBenchDB, type DashboardSection, type TrendSeries } from "../api/benchdb";
+import { getBenchDB, type DashboardSection, type Release, type TrendSeries } from "../api/benchdb";
 import { DEFAULT_DASHBOARD_VIEW, matchRoute, type DashboardRoute, type DashboardView } from "../router";
 import DashboardList from "./DashboardList.svelte";
 import DashboardPage from "./DashboardPage.svelte";
 
 const GET = vi.fn();
-const client = getBenchDB({ get: GET } as unknown as AxiosInstance);
+let releases: Release[] | null;
+const client = getBenchDB({
+  get: async (path: string, config: unknown) =>
+    path !== "/api/releases" ? GET(path, config) : releases === null ? { status: 502, data: { detail: "no answer" } } : { status: 200, data: { repository, releases } },
+} as unknown as AxiosInstance);
 vi.mock("../api/client", () => ({ createBenchDBClient: () => client }));
 
 const repository = "https://github.com/org/repo";
@@ -39,6 +43,7 @@ const definition = {
 let withResults: string[];
 beforeEach(() => {
   withResults = ["bench-01", "bench-02"];
+  releases = [];
   GET.mockReset();
   GET.mockImplementation(async (path: string, config: { params: { hardware: string; name: string[] } }) => {
     if (path === "/api/machines") return { status: 200, data: { machines: ["bench-00", "bench-01", "bench-02"] } };
@@ -104,6 +109,35 @@ describe("DashboardPage", () => {
       { repository, hardware: "bench-01", name: ["suite-q*", "suite-total"], commits: 100 },
       { repository, hardware: "bench-01", name: ["suite-q1"], commits: 100 },
     ]);
+  });
+
+  it("marks the releases in each chart, and one switch takes them away", async () => {
+    releases = [
+      { version: "v1.1", commit_sha: "f".repeat(40), committed_at: "2026-01-01T06:30:00Z" },
+      { version: "v1.0", commit_sha: "3".repeat(40), committed_at: "2026-01-01T03:00:00Z" },
+    ];
+    const page = render(DashboardPage, { props: { route: saved() } });
+    const chart = async () => within(await within(await screen.findByRole("region", { name: "Queries" })).findByRole("article", { name: "q1" })).getByRole("img");
+    const marks = async () => [...(await chart()).querySelectorAll(".release title")].map((title) => title.textContent);
+    await screen.findByRole("button", { name: "Releases" });
+    expect(await marks()).toEqual([
+      "v1.1 · ffffffff, not measured here. This is the next measured commit.",
+      "v1.0 · 33333333",
+    ]);
+    expect(await chart()).toHaveAccessibleName(/, releases v1\.0, v1\.1$/);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Releases" }));
+    expect(window.location.search).toBe("?releases=off");
+    await page.rerender({ route: current() });
+    expect(await marks()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Releases", pressed: false })).toBeInTheDocument();
+  });
+
+  it("shows the charts when the releases cannot be read", async () => {
+    releases = null;
+    render(DashboardPage, { props: { route: saved() } });
+    expect(await within(await screen.findByRole("region", { name: "Queries" })).findByRole("article", { name: "q1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Releases" })).toBeNull();
   });
 
   it("gives two machines a chart each, with their own values", async () => {

@@ -23,8 +23,8 @@ const defaultGitHubBaseURL = "https://api.github.com"
 // maxResponseBytes caps response reads; commit-list pages are well under this.
 const maxResponseBytes = 8 << 20
 
-// GitHubClient is a minimal GitHub HTTP API client: the five endpoints the
-// commit provider and the ancestry backfill need, with the legacy token-pool
+// GitHubClient is a minimal GitHub HTTP API client: the endpoints that the
+// commit provider, the ancestry backfill, and the release list need, with the legacy token-pool
 // rotation and bounded retry behavior (commit.py:836-995).
 // Safe for concurrent use: the rotating token index is atomic.
 type GitHubClient struct {
@@ -280,6 +280,11 @@ func (c *GitHubClient) commitsFrom(ctx context.Context, spec, sha string, page, 
 // the 200 body into out. A refused token or an exhausted quota rotates the token
 // pool and retries until rotations exceed the pool size.
 func (c *GitHubClient) getJSON(ctx context.Context, u string, out any) error {
+	return c.requestJSON(ctx, u, nil, out)
+}
+
+// requestJSON is getJSON that posts query, if there is one.
+func (c *GitHubClient) requestJSON(ctx context.Context, u string, query []byte, out any) error {
 	rotations := 0
 	refreshedSource := false
 	policy := backoff.NewExponentialBackOff()
@@ -287,14 +292,14 @@ func (c *GitHubClient) getJSON(ctx context.Context, u string, out any) error {
 	policy.MaxInterval = 5500 * time.Millisecond
 	policy.Multiplier = 2
 	_, err := backoff.Retry(ctx, func() (struct{}, error) {
-		body, retryable, err := c.attempt(ctx, u, &rotations)
+		body, retryable, err := c.attempt(ctx, u, query, &rotations)
 		var unauthorized *unauthorizedError
 		if errors.As(err, &unauthorized) && c.tokenSource != nil && !refreshedSource {
 			c.tokenSource.Invalidate(unauthorized.token)
 			refreshedSource = true
 			// Refresh immediately, but consume the rejected attempt's backoff step.
 			_ = policy.NextBackOff()
-			body, retryable, err = c.attempt(ctx, u, &rotations)
+			body, retryable, err = c.attempt(ctx, u, query, &rotations)
 		}
 		if err == nil {
 			if err := json.Unmarshal(body, out); err != nil {
@@ -317,10 +322,14 @@ func (c *GitHubClient) getJSON(ctx context.Context, u string, out any) error {
 	return fmt.Errorf("github request budget exceeded for %s (last error: %w): %w", u, retryErr.LastErr, ctx.Err())
 }
 
-// attempt performs one GET. It returns the body on 200; otherwise an error and
+// attempt performs one GET, or a POST of query. It returns the body on 200; otherwise an error and
 // whether the failure is retryable.
-func (c *GitHubClient) attempt(ctx context.Context, u string, rotations *int) (body []byte, retryable bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func (c *GitHubClient) attempt(ctx context.Context, u string, query []byte, rotations *int) (body []byte, retryable bool, err error) {
+	method := http.MethodGet
+	if query != nil {
+		method = http.MethodPost
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(query))
 	if err != nil {
 		return nil, false, fmt.Errorf("build github request: %w", err)
 	}

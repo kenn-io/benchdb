@@ -2,12 +2,12 @@
   import { tick, untrack } from "svelte";
   import { PageHeader, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
 
-  import type { Dashboard } from "../api/benchdb";
+  import type { Dashboard, Release } from "../api/benchdb";
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
-  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadSection, MAX_MACHINES } from "../dashboard/loader";
-  import { githubLink } from "../dashboard/transform";
+  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadReleases, loadSection, MAX_MACHINES } from "../dashboard/loader";
+  import { githubLink, releaseHint } from "../dashboard/transform";
   import { formatMeasurement } from "../format";
   import { repositoryLabel } from "../repository";
   import {
@@ -23,6 +23,7 @@
 
   let dashboard = $state.raw<Dashboard | null>(null);
   let offered = $state.raw<string[]>([]);
+  let releases = $state.raw<Release[]>([]);
   let errorMsg = $state<string | null>(null);
   let attempt = $state(0);
 
@@ -39,6 +40,7 @@
     const mine = ++token;
     errorMsg = null;
     dashboard = null;
+    releases = [];
     cursor = null;
     held = false;
     try {
@@ -46,7 +48,10 @@
         ? await loadDashboard(client, name)
         : { name: "", title: group!.benchmarks.join(", "), repository: group!.repository, sections: [{ title: "Benchmarks", benchmarks: group!.benchmarks }] };
       const machines = loaded.machines?.length ? loaded.machines : await withResults(loaded);
-      if (mine === token) [dashboard, offered] = [loaded, machines];
+      if (mine !== token) return;
+      [dashboard, offered] = [loaded, machines];
+      // The charts do not wait for the marks, and are complete without them.
+      releases = await loadReleases(client, loaded.repository).then((found) => (mine === token ? found : releases), () => []);
     } catch (err) {
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
     }
@@ -170,6 +175,11 @@
         <button type="button" class:active={view.range === "own"} aria-pressed={view.range === "own"} onclick={() => change({ range: "own" })}>Fit each chart</button>
         <button type="button" class:active={view.range === "same"} aria-pressed={view.range === "same"} onclick={() => change({ range: "same" })}>Same range</button>
       </div>
+      {#if releases.length > 0}
+        <div class="segmented-control">
+          <button type="button" class:active={view.releases} aria-pressed={view.releases} onclick={() => change({ releases: !view.releases })}>Releases</button>
+        </div>
+      {/if}
       {#if view.base !== ""}
         <button type="button" class="filter-chip" onclick={() => change({ base: "" })} aria-label="Remove baseline">
           <strong>Baseline</strong> <code>{view.base.slice(0, 8)}</code> ×
@@ -180,7 +190,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
-        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
+        <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} releases={view.releases ? releases : []} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
       {/each}
     </div>
 
@@ -201,6 +211,7 @@
           <span>
             {cursor.label}{machines.length > 1 ? ` on ${labelOf(reading.machine)}` : ""}
             <strong class="numeric">{formatMeasurement(reading.value, reading.unit)}</strong>
+            {#if reading.release !== null}<span class="quiet">· {releaseHint(reading.release)}</span>{/if}
             {#if held}
               · <a href={appURL(`/results/${reading.resultId}`)} onclick={(event) => go(event, `/results/${reading.resultId}`)}>Result</a>
               {#if reading.previousId !== null}

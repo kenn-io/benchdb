@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
 
-  import type { DashboardSection, Trends } from "../api/benchdb";
+  import type { DashboardSection, Release, Trends } from "../api/benchdb";
   import { appURL } from "../base-path";
   import { percent, plural, type Cursor, type Reading } from "../dashboard/cursor";
   import { loadSection, type Client } from "../dashboard/loader";
@@ -9,6 +9,7 @@
     buildSection,
     githubLink,
     ratioSpan,
+    releaseMarks,
     resultAt,
     sectionEvents,
     sortByChange,
@@ -32,6 +33,7 @@
     machines,
     labelOf,
     commits,
+    releases,
     view,
     cursor,
     onpoint,
@@ -44,6 +46,8 @@
     /** What the page calls a machine. */
     labelOf: (machine: string) => string;
     commits: number;
+    /** What the charts mark. */
+    releases: Release[];
     view: DashboardView;
     cursor: Cursor | null;
     onpoint: (cursor: Cursor) => void;
@@ -89,6 +93,7 @@
     return found < 0 ? null : found;
   });
 
+  const marks = $derived(new Map(shown.map((machine) => [machine.name, releaseMarks(releases, data.commits, machine.measured)])));
   const rowsByKey = $derived(shown.map((machine) => new Map(machine.rows.map((row) => [row.key, row]))));
   // Both machines keep the first one's order, so equal benchmarks share a card.
   const cards = $derived.by(() => {
@@ -106,7 +111,8 @@
         const found = row && resultAt(row, position);
         if (!found) return [];
         const { point: { value, resultId }, previous } = found;
-        return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null }];
+        return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null,
+          release: marks.get(machine.name)?.find((mark) => mark.at === position) ?? null }];
       });
     };
     return { section: section.title, key, label, sha: data.commits[where]!.sha, commits: () => data.commits, read };
@@ -139,7 +145,7 @@
     {/if}
   </div>
   <DashboardChart {row} commits={data.commits} color={colors.get(machine.name)!} {height} span={row === machine.total ? null : span}
-    cursor={at} baseAt={data.baseAt} onpoint={(where) => onpoint(cursorAt(where, row))} onpick={(where) => onpick(cursorAt(where, row))} />
+    cursor={at} baseAt={data.baseAt} releases={marks.get(machine.name)!} onpoint={(where) => onpoint(cursorAt(where, row))} onpick={(where) => onpick(cursorAt(where, row))} />
 {/snippet}
 
 {#snippet link(row: SectionRow, label: string)}
@@ -155,7 +161,7 @@
       <p class="summary">
         <span class="swatch" style:background={colors.get(machine.name)}></span>{labelOf(machine.name)}
         · newest result <time datetime={newest.timestamp} title={newest.timestamp}>{relativeTime(newest.timestamp)}</time>
-        · {plural(machine.measuredCommits, "commit")}{machine.olderCommits ? ", older ones left out" : ""}
+        · {plural(machine.measured.length, "commit")}{machine.olderCommits ? ", older ones left out" : ""}
         {#if moved(machine, "regressed") > 0}· <span class="regressed">{moved(machine, "regressed")} regressed</span>{/if}
         {#if moved(machine, "improved") > 0}· <span class="improved">{moved(machine, "improved")} improved</span>{/if}
       </p>

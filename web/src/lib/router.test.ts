@@ -23,7 +23,7 @@ import {
 } from "./router";
 
 describe("dashboard addresses", () => {
-  const view: DashboardView = { machines: ["bench-01", "bench-02"], commits: 200, base: "abc", sort: "change", range: "same" };
+  const view: DashboardView = { machines: ["bench-01", "bench-02"], commits: 200, base: "abc", sort: "change", range: "same", releases: false };
   const route = (href: string) => matchRoute(href.split("?")[0]!, href.includes("?") ? `?${href.split("?")[1]}` : "");
 
   it("survive a round trip", () => {
