@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -379,12 +380,16 @@ func (r *Reader) History(ctx context.Context, fingerprint string) (*HistorySerie
 }
 
 func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
-	samples := make([]HistorySample, 0, len(rows))
-	points := make([]stats.SeriesPoint, 0, len(rows))
+	kept, err := buildHistoryPoints(rows)
+	if err != nil {
+		return nil, err
+	}
+	samples := make([]HistorySample, 0, len(kept))
+	points := make([]stats.SeriesPoint, 0, len(kept))
 	singleUnit := true
 	var firstUnit *string
-	var carried *segmentAnnotations
-	for _, row := range rows {
+	for _, item := range kept {
+		row := rows[item.rowIndex]
 		runTags, err := jsonObject(row.RunTags)
 		if err != nil {
 			return nil, fmt.Errorf("decode history run tags: %w", err)
@@ -406,34 +411,19 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		if changeAnnotations == nil {
 			changeAnnotations = map[string]any{}
 		}
-		svs, svsType, err := historySVS(row.Unit, row.Data)
-		if err != nil {
-			// Preserve any segment boundary marked on an unusable row so an
-			// earlier fixed baseline does not bleed across it.
-			ann, annErr := decodeSegmentAnnotations(row.ChangeAnnotations)
-			if annErr == nil {
-				carried = mergeCarriedBoundary(carried, ann)
-			}
-			continue
-		}
-		point, err := seriesPointFromRow(row, svs)
-		if err != nil {
-			return nil, err
-		}
-		applyCarriedBoundary(&point, &carried)
 		if len(samples) == 0 {
 			firstUnit = row.Unit
 		} else if !sameUnitPtr(firstUnit, row.Unit) {
 			singleUnit = false
 		}
-		points = append(points, point)
+		points = append(points, item.point)
 		samples = append(samples, HistorySample{
 			BenchmarkResultID: row.ID,
 			ResultTimestamp:   safeJSONTime(row.Timestamp),
 			Mean:              finiteFloatPtr(row.Mean),
 			Data:              finiteFloatSlice(row.Data),
-			SVS:               svs,
-			SVSType:           svsType,
+			SVS:               item.svs,
+			SVSType:           item.svsType,
 			Unit:              row.Unit,
 			HardwareHash:      row.HardwareHash,
 			CommitHash:        row.CommitSha,
@@ -521,10 +511,19 @@ func resultSVS(unit *string, data []float64, errored bool) (*float64, string, er
 	return &v, svsType, nil
 }
 
+// errNonFiniteHistorySVS marks a pre-existing history row whose stored
+// measurements are non-empty but produce a NaN or infinite summary. Callers
+// skip only this condition while still propagating data-integrity errors such
+// as empty data or an unrecognized unit.
+var errNonFiniteHistorySVS = errors.New("history sample has a non-finite single value summary")
+
 // historySVS computes a history point's single value summary. Membership
 // guarantees a non-errored result with data, so the value is never null; an
 // empty-data row would be a data-integrity error rather than a valid point.
 func historySVS(unit *string, data []float64) (float64, string, error) {
+	if len(data) == 0 {
+		return 0, "", fmt.Errorf("history sample has no single value summary (empty data)")
+	}
 	svsType, err := stats.SVSType(unit, defaultSVSMode)
 	if err != nil {
 		return 0, "", err
@@ -534,9 +533,151 @@ func historySVS(unit *string, data []float64) (float64, string, error) {
 		return 0, "", err
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, "", fmt.Errorf("history sample has no finite single value summary")
+		return 0, "", errNonFiniteHistorySVS
 	}
 	return v, svsType, nil
+}
+
+type keptHistoryRow struct {
+	rowIndex int
+	svs      float64
+	svsType  string
+	point    stats.SeriesPoint
+}
+
+func rowCommitTime(row storage.HistoryRow) time.Time {
+	if row.CommitTimestamp == nil {
+		return time.Time{}
+	}
+	return row.CommitTimestamp.UTC()
+}
+
+// buildHistoryPoints computes finite single-value summaries and segment points
+// for history rows. Rows whose non-empty data yields a non-finite summary are
+// dropped while preserving their segment annotations: annotations from dropped
+// rows apply to all surviving rows sharing the same original commit timestamp
+// (preserving first-override priority), and carry forward to the next commit
+// timestamp only when no rows at that timestamp survive. Data-integrity errors
+// (such as empty data, unknown units, or corrupt annotations) are returned.
+func buildHistoryPoints(rows []storage.HistoryRow) ([]keptHistoryRow, error) {
+	type parsedRow struct {
+		ann     segmentAnnotations
+		keptIdx int
+	}
+	parsed := make([]parsedRow, len(rows))
+	kept := make([]keptHistoryRow, 0, len(rows))
+	for i, row := range rows {
+		ann, err := decodeSegmentAnnotations(row.ChangeAnnotations)
+		if err != nil {
+			return nil, err
+		}
+		svs, svsType, err := historySVS(row.Unit, row.Data)
+		if err != nil {
+			if errors.Is(err, errNonFiniteHistorySVS) {
+				parsed[i] = parsedRow{ann: ann, keptIdx: -1}
+				continue
+			}
+			return nil, err
+		}
+		ct := time.Time{}
+		if row.CommitTimestamp != nil {
+			ct = *row.CommitTimestamp
+		}
+		idx := len(kept)
+		kept = append(kept, keptHistoryRow{
+			rowIndex: i,
+			svs:      svs,
+			svsType:  svsType,
+			point: stats.SeriesPoint{
+				CommitTimestamp:          ct,
+				ResultTimestamp:          row.Timestamp,
+				SVS:                      svs,
+				BeginsDistributionChange: ann.begins,
+				BaselineOverride:         ann.override,
+			},
+		})
+		parsed[i] = parsedRow{ann: ann, keptIdx: idx}
+	}
+	if len(kept) == 0 {
+		return kept, nil
+	}
+
+	// Group rows by original commit timestamp in chronological order, keeping
+	// input order within each timestamp so override priority matches
+	// stats.RollingStatsForSeries.
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return rowCommitTime(rows[a]).Compare(rowCommitTime(rows[b]))
+	})
+
+	var carried *segmentAnnotations
+	for start := 0; start < len(order); {
+		ts := rowCommitTime(rows[order[start]])
+		end := start + 1
+		for end < len(order) && rowCommitTime(rows[order[end]]).Equal(ts) {
+			end++
+		}
+
+		var (
+			groupBegins        bool
+			groupFirstOverride *float64
+			droppedBegins      bool
+			droppedOverride    bool
+			surviving          []int
+		)
+		for _, idx := range order[start:end] {
+			p := parsed[idx]
+			if p.ann.begins {
+				groupBegins = true
+				if p.keptIdx < 0 {
+					droppedBegins = true
+				}
+			}
+			if p.ann.override != nil {
+				if groupFirstOverride == nil {
+					groupFirstOverride = p.ann.override
+				}
+				if p.keptIdx < 0 {
+					droppedOverride = true
+				}
+			}
+			if p.keptIdx >= 0 {
+				surviving = append(surviving, p.keptIdx)
+			}
+		}
+
+		switch {
+		case len(surviving) == 0:
+			if groupBegins || groupFirstOverride != nil {
+				carried = &segmentAnnotations{
+					begins:   groupBegins,
+					override: groupFirstOverride,
+				}
+			}
+		case groupBegins || groupFirstOverride != nil:
+			carried = nil
+			for _, kIdx := range surviving {
+				if droppedBegins {
+					kept[kIdx].point.BeginsDistributionChange = true
+				}
+				if droppedOverride && groupFirstOverride != nil {
+					kept[kIdx].point.BaselineOverride = groupFirstOverride
+				}
+			}
+		case carried != nil:
+			for _, kIdx := range surviving {
+				kept[kIdx].point.BeginsDistributionChange = carried.begins
+				kept[kIdx].point.BaselineOverride = carried.override
+			}
+			carried = nil
+		}
+
+		start = end
+	}
+	return kept, nil
 }
 
 var (
@@ -576,37 +717,6 @@ func restoreSavedCommitTimestamp(saved, live *time.Time) *time.Time {
 		}
 	}
 	return saved
-}
-
-func mergeCarriedBoundary(existing *segmentAnnotations, next segmentAnnotations) *segmentAnnotations {
-	if !next.begins && next.override == nil {
-		return existing
-	}
-	if existing == nil {
-		cp := next
-		return &cp
-	}
-	merged := *existing
-	if next.begins {
-		merged.begins = true
-		merged.override = nil
-	}
-	if next.override != nil {
-		merged.override = next.override
-	}
-	return &merged
-}
-
-func applyCarriedBoundary(point *stats.SeriesPoint, carried **segmentAnnotations) {
-	if *carried == nil {
-		return
-	}
-	c := *carried
-	*carried = nil
-	if !point.BeginsDistributionChange && point.BaselineOverride == nil {
-		point.BeginsDistributionChange = c.begins
-		point.BaselineOverride = c.override
-	}
 }
 
 // finiteFloatPtr drops NaN and infinite values read from pre-existing rows so
