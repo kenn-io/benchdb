@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
+    "e2e:install": "playwright install chromium",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "check:e2e": "tsc --noEmit -p e2e/tsconfig.json",
     "docs:screenshots": "playwright test --config docs-screenshots/playwright.config.ts",

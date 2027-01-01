@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import re
 import sys
-import importlib
 import json
 import shlex
+import tomllib
 from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -49,7 +49,7 @@ def validate_docs_links(paths: list[Path]) -> int:
 
 
 def validate_zensical_nav(config_path: Path) -> int:
-    config = load_toml(config_path.read_text(encoding="utf-8"))
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
     project = config.get("project")
     if not isinstance(project, dict):
         raise DocsLinkError(f"{config_path}: missing [project] table")
@@ -187,14 +187,6 @@ def flatten_nav_pages(nav: object) -> list[str]:
         for value in nav.values():
             pages.extend(flatten_nav_pages(value))
     return pages
-
-
-def load_toml(text: str) -> object:
-    try:
-        parser = importlib.import_module("tomllib")
-    except ModuleNotFoundError:
-        parser = importlib.import_module("tomli")
-    return parser.loads(text)
 
 
 def iter_markdown_files(paths: list[Path]):
