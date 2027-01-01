@@ -36,7 +36,7 @@
   }
 
   function historyText(row: BrowseRow): string {
-    return `${row.pointCount} points · ${machinesText(row)}`;
+    return `${row.pointCount} ${row.pointCount === 1 ? "point" : "points"} · ${machinesText(row)}`;
   }
 
   function ariaSort(key: SortKey | null): "ascending" | "descending" | undefined {

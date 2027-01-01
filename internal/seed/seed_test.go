@@ -34,14 +34,14 @@ func TestSeedIdempotent(t *testing.T) {
 	assert.Equal(t, count1, count2, "result count changed across runs")
 }
 
-func TestSeededDashboardShowsItsSuite(t *testing.T) {
+func TestSeededDashboardsShowTheirSuite(t *testing.T) {
 	pool, ctx := dbtest.NewPool(t)
 	store := db.NewStore(pool)
 	require.NoError(t, seed.Dashboard(ctx, store))
 
 	dashboards, err := service.NewDashboards(store).List(ctx)
 	require.NoError(t, err)
-	require.Len(t, dashboards, 1)
+	require.Len(t, dashboards, 2)
 	section := dashboards[0].Sections[0]
 	for _, machine := range dashboards[0].Machines {
 		trends, err := service.NewReader(store).Trends(ctx, service.TrendQuery{
@@ -54,6 +54,20 @@ func TestSeededDashboardShowsItsSuite(t *testing.T) {
 			steps[series.Name] = len(series.Steps)
 		}
 		assert.Positive(t, steps["queries-q03"], "%s: the change that a query is meant to show", machine)
+	}
+
+	for _, section := range dashboards[1].Sections {
+		table, err := service.NewReader(store).Table(ctx, service.TableQuery{
+			Repository: dashboards[1].Repository, Machines: dashboards[1].Machines[:1], Names: section.Benchmarks,
+			Rows: section.Table.Rows, Columns: section.Table.Columns,
+		})
+		require.NoError(t, err)
+		require.Len(t, table.Parts, 1, section.Title)
+		var releases []string
+		for _, column := range table.Parts[0].Columns {
+			releases = append(releases, column.Label)
+		}
+		assert.Equal(t, []string{"1.8", "1.9", "1.10", "2.0"}, releases, section.Title)
 	}
 }
 

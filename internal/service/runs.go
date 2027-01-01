@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -80,8 +81,25 @@ type RecentRunsPage struct {
 	Runs            []RecentRunListItem `json:"runs"`
 }
 
+// commitAddress is a page of one commit: its own, its page in a pull request, or
+// a comparison, where the commit after the dots counts. The groups are the
+// repository, which is a host, an owner, and a name, and the SHA.
+var commitAddress = regexp.MustCompile(
+	`(?i)^((?:https?://)?[^/?#]+/[^/?#]+/[^/?#]+)/(?:-/)?(?:pull/\d+/)?(?:commits?|changes|files|compare)/(?:[^?#]*\.\.)?([0-9a-f]{7,40})(?:\.patch|\.diff)?(?:[/?#].*)?$`)
+
+// runSearchText returns what a run search looks for in the addresses of commits,
+// which are all written as <repository>/commit/<sha>.
+func runSearchText(search string) string {
+	search = strings.TrimSpace(search)
+	if parts := commitAddress.FindStringSubmatch(search); parts != nil {
+		return parts[1] + "/commit/" + parts[2]
+	}
+	return search
+}
+
 // ListRecentRuns returns grouped summaries for the newest runs.
 func (r *Reader) ListRecentRuns(ctx context.Context, q RecentRunsQuery) (*RecentRunsPage, error) {
+	q.Repository = repositoryFilter(q.Repository)
 	pageSize := q.PageSize
 	if pageSize <= 0 {
 		pageSize = recentRunsPageSizeDefault
@@ -91,7 +109,7 @@ func (r *Reader) ListRecentRuns(ctx context.Context, q RecentRunsQuery) (*Recent
 	}
 
 	rows, err := r.store.SelectRecentRuns(ctx, storage.RecentRunsParams{
-		Search:         strings.TrimSpace(q.Search),
+		Search:         runSearchText(q.Search),
 		Offset:         max(q.Offset, 0),
 		PageSize:       int32(pageSize + 1),
 		Repository:     q.Repository,
@@ -223,8 +241,8 @@ func recentRunListItem(row storage.RecentRunRow) (RecentRunListItem, error) {
 		LatestResult:  row.LatestResultID,
 		Repository:    row.Repository,
 		CommitSHA:     row.CommitSha,
-		FirstResultAt: row.FirstResultAt,
-		LastResultAt:  row.LastResultAt,
+		FirstResultAt: safeJSONTime(row.FirstResultAt),
+		LastResultAt:  safeJSONTime(row.LastResultAt),
 		Commit:        recentRunCommit(row),
 	}, nil
 }
@@ -240,7 +258,7 @@ func recentRunCommit(row storage.RecentRunRow) *ListCommit {
 		AuthorName:   derefString(row.CommitAuthorName),
 		AuthorLogin:  row.CommitAuthorLogin,
 		AuthorAvatar: row.CommitAuthorAvatar,
-		Timestamp:    row.CommitTimestamp,
+		Timestamp:    safeJSONTimePtr(row.CommitTimestamp),
 
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}

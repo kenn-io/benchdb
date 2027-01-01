@@ -19,6 +19,14 @@ const BYTE_SCALES: readonly AxisScale[] = [
   { min: 0, factor: 1, suffix: " B" },
 ];
 
+/** Scales by unit. A unit that is not here gets COMPACT_SCALES. */
+const UNIT_SCALES: Readonly<Record<string, readonly AxisScale[]>> = {
+  s: SECOND_SCALES,
+  ns: SECOND_SCALES.map((scale) => ({ ...scale, min: scale.min * 1e9, factor: scale.factor / 1e9 })),
+  B: BYTE_SCALES,
+  "B/s": BYTE_SCALES.map((scale) => ({ ...scale, suffix: `${scale.suffix}/s` })),
+};
+
 const COMPACT_SCALES: readonly AxisScale[] = [
   { min: 1e9, factor: 1e-9, suffix: "B" },
   { min: 1e6, factor: 1e-6, suffix: "M" },
@@ -31,11 +39,11 @@ const MAX_SIGNIFICANT_DIGITS = 15;
 const MAX_FRACTION_DIGITS = 20;
 
 /** axisTickLabels labels one axis's ticks with one shared scale chosen from
- * the largest tick: seconds become s, ms, µs, or ns, bytes become B through TB,
- * and other values use k, M, or B. Every label gets the fewest decimals that
+ * the largest tick: times become s, ms, µs, or ns, bytes and bytes per second
+ * become B through TB, and other values use k, M, or B. Every label gets the fewest decimals that
  * keep all ticks exact, so a narrow observed range stays readable. */
 export function axisTickLabels(ticks: number[], unit: string | null): string[] {
-  const scales = unit === "s" ? SECOND_SCALES : unit === "B" ? BYTE_SCALES : COMPACT_SCALES;
+  const scales = UNIT_SCALES[unit ?? ""] ?? COMPACT_SCALES;
   const largest = Math.max(0, ...ticks.map((tick) => Math.abs(tick)));
   const scale = scales.find((candidate) => largest >= candidate.min) ?? scales[scales.length - 1]!;
   const scaled = ticks.map((tick) => tick * scale.factor);

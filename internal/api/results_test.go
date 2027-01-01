@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -695,4 +696,162 @@ func TestSubmitPreservesLargeNumericTags(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(reevalReportJSON), `"id":1700000000000000001`,
 		"reevaluated CI report must preserve exact context digits")
+}
+
+// TestReadsSurviveStoredFarFutureTimestampAndNonFiniteStats covers #334 and
+// #366 for rows already stored before ingest validation: a result dated past
+// year 9999 or carrying Infinity/NaN aggregates must not crash JSON encoding
+// on result, list, run, series, benchmark, or history endpoints.
+func TestReadsSurviveStoredFarFutureTimestampAndNonFiniteStats(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	reader := service.NewReader(store)
+	_, tapi := humatest.New(t)
+	api.NewHandler(service.NewIngester(store, commit.LocalProvider{}), reader, auth.New(testToken, false, store, nil)).Register(tapi)
+	api.NewReadHandler(reader).Register(tapi)
+	api.NewCIReportHandler(service.NewCIReporter(store, "")).Register(tapi)
+
+	// New submissions with year 10000 or samples whose stdev overflows are
+	// refused with 422.
+	farFutureBody := validBody()
+	farFutureBody["timestamp"] = "9999-12-31T23:59:59-12:00"
+	resp := tapi.Post("/api/results", "Authorization: Bearer "+testToken, farFutureBody)
+	assert.Equal(t, http.StatusUnprocessableEntity, resp.Code)
+
+	hugeSamplesBody := validBody()
+	hugeSamplesBody["stats"] = map[string]any{"data": []float64{1, 2, 1e308}, "unit": "s"}
+	resp = tapi.Post("/api/results", "Authorization: Bearer "+testToken, hugeSamplesBody)
+	assert.Equal(t, http.StatusUnprocessableEntity, resp.Code)
+
+	// Simulate pre-existing rows stored directly in PostgreSQL before ingest
+	// validation existed.
+	caseID, err := store.GetOrCreateCase(ctx, "preexisting-extreme", []byte(`{}`))
+	require.NoError(t, err)
+	contextID, err := store.GetOrCreateContext(ctx, []byte(`{}`))
+	require.NoError(t, err)
+	infoID, err := store.GetOrCreateInfo(ctx, []byte(`{}`))
+	require.NoError(t, err)
+	hwID, err := store.GetOrCreateHardware(ctx, storage.InsertHardwareParams{
+		Type: "machine", Name: "legacy-host", Hash: "legacy-host",
+	})
+	require.NoError(t, err)
+	farFuture := time.Date(10000, 1, 1, 11, 59, 59, 0, time.UTC)
+	sha := "abcdef1234567890abcdef1234567890abcdef12"
+	repo := "https://github.com/org/repo"
+	commitID, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: sha, Repository: repo, Timestamp: &farFuture, ForkPointSha: &sha,
+	})
+	require.NoError(t, err)
+	fp := "preexisting-extreme-fp"
+	posInf := math.Inf(1)
+	nanVal := math.NaN()
+	unit := "s"
+	resultID, err := store.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: caseID, ContextID: contextID, InfoID: infoID, HardwareID: hwID,
+		RunID: "legacy-extreme-run", RunTags: []byte(`{}`),
+		CommitID: &commitID, CommitRepoUrl: repo, HistoryFingerprint: fp,
+		Timestamp: farFuture, Unit: &unit,
+		Data:  []*float64{new(1.0), new(2.0), &posInf},
+		Mean:  &posInf,
+		Stdev: &posInf,
+		Iqr:   &nanVal,
+		Min:   new(1.0),
+		Max:   new(1e308),
+	})
+	require.NoError(t, err)
+
+	// Also seed a second series with a negative-year timestamp to verify lower
+	// bound clamping and series cursor pagination past year 10000.
+	case2ID, err := store.GetOrCreateCase(ctx, "preexisting-ancient", []byte(`{}`))
+	require.NoError(t, err)
+	ancient := time.Date(-5, 1, 1, 0, 0, 0, 0, time.UTC)
+	sha2 := "1234567890abcdef1234567890abcdef12345678"
+	commit2ID, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: sha2, Repository: repo, Timestamp: &ancient, ForkPointSha: &sha2,
+	})
+	require.NoError(t, err)
+	ancientID, err := store.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+		CaseID: case2ID, ContextID: contextID, InfoID: infoID, HardwareID: hwID,
+		RunID: "legacy-ancient-run", RunTags: []byte(`{}`),
+		CommitID: &commit2ID, CommitRepoUrl: repo, HistoryFingerprint: "preexisting-ancient-fp",
+		Timestamp: ancient, Unit: &unit,
+		Data: []*float64{new(2.0), new(3.0), new(4.0)},
+		Mean: new(3.0),
+	})
+	require.NoError(t, err)
+
+	// Drain benchmark verdicts so /api/benchmarks has materialized rows for
+	// both out-of-range commits too.
+	verdicts := service.NewVerdicts(store, 0)
+	for {
+		claimed, err := verdicts.Process(ctx)
+		require.NoError(t, err)
+		if claimed == 0 {
+			break
+		}
+	}
+
+	// 1. Result detail: 200 OK, non-finite stats/data omitted as null, timestamps clamped.
+	resp = tapi.Get("/api/benchmark-results/" + resultID)
+	require.Equal(t, http.StatusOK, resp.Code, "result detail: %s", resp.Body.String())
+	var detail service.ResultDetail
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &detail))
+	assert.Nil(t, detail.Stats.Mean, "infinite mean must be omitted")
+	assert.Nil(t, detail.Stats.Stdev, "infinite stdev must be omitted")
+	assert.Nil(t, detail.Stats.Iqr, "NaN iqr must be omitted")
+	require.NotNil(t, detail.Stats.Min)
+	assert.InDelta(t, 1.0, *detail.Stats.Min, 0)
+	assert.Equal(t, 9999, detail.Timestamp.Year())
+	require.NotNil(t, detail.Commit)
+	require.NotNil(t, detail.Commit.Timestamp)
+	assert.Equal(t, 9999, detail.Commit.Timestamp.Year())
+
+	ancientResp := tapi.Get("/api/benchmark-results/" + ancientID)
+	require.Equal(t, http.StatusOK, ancientResp.Code, "ancient detail: %s", ancientResp.Body.String())
+	var ancientDetail service.ResultDetail
+	require.NoError(t, json.Unmarshal(ancientResp.Body.Bytes(), &ancientDetail))
+	assert.Equal(t, 0, ancientDetail.Timestamp.Year(), "negative year must clamp to year 0")
+
+	// 2. Shared listing, history, trends, and CI report endpoints return 200 with
+	// valid JSON and actually include the sanitized fixture rows.
+	for _, tc := range []struct {
+		endpoint string
+		mustHave string
+	}{
+		{"/api/benchmark-results", resultID},
+		{"/api/runs/recent", "legacy-extreme-run"},
+		{"/api/series", fp},
+		{"/api/benchmarks", detail.BenchmarkID},
+		{"/api/history/" + resultID, resultID},
+		{"/api/history?fingerprint=" + fp, resultID},
+		{"/api/benchmarks/" + detail.BenchmarkID, resultID},
+		{"/api/trends?repository=" + repo + "&hardware=legacy-host&name=preexisting-extreme", resultID},
+		{"/api/ci/report?run_ids=legacy-extreme-run", "legacy-extreme-run"},
+	} {
+		resp := tapi.Get(tc.endpoint)
+		require.Equal(t, http.StatusOK, resp.Code, "%s: %s", tc.endpoint, resp.Body.String())
+		assert.True(t, json.Valid(resp.Body.Bytes()), "%s returned invalid JSON", tc.endpoint)
+		assert.Contains(t, resp.Body.String(), tc.mustHave, "%s must include fixture row", tc.endpoint)
+	}
+
+	// 3. Series pagination cursor round-trips losslessly across a year-10000 row.
+	page1Resp := tapi.Get("/api/series?page_size=1")
+	require.Equal(t, http.StatusOK, page1Resp.Code, page1Resp.Body.String())
+	var page1 struct {
+		Series         []service.SeriesListItem `json:"series"`
+		NextPageCursor *string                  `json:"next_page_cursor"`
+	}
+	require.NoError(t, json.Unmarshal(page1Resp.Body.Bytes(), &page1))
+	require.Len(t, page1.Series, 1)
+	assert.Equal(t, fp, page1.Series[0].HistoryFingerprint)
+	require.NotNil(t, page1.NextPageCursor)
+
+	page2Resp := tapi.Get("/api/series?page_size=1&cursor=" + *page1.NextPageCursor)
+	require.Equal(t, http.StatusOK, page2Resp.Code, page2Resp.Body.String())
+	var page2 struct {
+		Series []service.SeriesListItem `json:"series"`
+	}
+	require.NoError(t, json.Unmarshal(page2Resp.Body.Bytes(), &page2))
+	require.Len(t, page2.Series, 1)
+	assert.Equal(t, "preexisting-ancient-fp", page2.Series[0].HistoryFingerprint)
 }

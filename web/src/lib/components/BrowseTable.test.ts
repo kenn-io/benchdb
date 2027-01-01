@@ -70,6 +70,11 @@ describe("BrowseTable", () => {
   });
 
 
+  it("counts a single point as one", () => {
+    const { container } = render(BrowseTable, { props: { rows: [{ ...rows[0]!, pointCount: 1 }] } });
+    expect(container.querySelector(".narrow-meta")).toHaveTextContent(/· 1 point · 2 machines ·/);
+  });
+
   it("keeps benchmark rows as table rows with one link to open them", () => {
     render(BrowseTable, { props: { rows } });
     const row = screen.getByRole("row", { name: /tpch-q1/ });

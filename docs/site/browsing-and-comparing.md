@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:33:55Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:50:19Z"}
 ---
 # Browsing and comparing
 
@@ -37,7 +37,8 @@ run reason, the machines, the run ID, the latest batch, the result count, any
 benchmark errors, and when the last result arrived. With all projects shown, a
 Project column names each run's repository. A summary line above the table
 counts runs, results, machines, and errors. The search box finds runs by commit
-SHA or by any part of a commit URL.
+SHA or by any part of a commit URL. A GitHub address with a whole SHA in it, such
+as a commit inside a pull request, also works.
 
 Each pull-request run shows a verdict when its
 [CI report](ci-reporting.md) against the fork point finds something to act on,
@@ -102,6 +103,7 @@ window. Statuses always use the full history.
 
 The table shows each benchmark's last value, point count, machines, status, and
 last commit. Click a column header to sort. Sorting covers loaded rows only.
+By value, benchmarks of one kind stay together: first times, then other units.
 On narrow screens the table drops to two lines per benchmark, and a **Sort**
 menu replaces the column headers.
 
@@ -230,7 +232,8 @@ records.
 
 A result page at `/results/<result_id>` shows one result. The top section gives
 the single value summary, the unit's direction, and how the value compares with
-the previous point in its history. It also lists iteration counts and
+the previous point in its history. If the result is not part of the history, it
+says why: excluded, failed, or not on the default branch. It also lists iteration counts and
 aggregates, the raw data and times counts, and any error. A chart shows the
 result's series, followed by diagnostic artifacts and the commit, run, and
 machine details.
@@ -251,14 +254,16 @@ the same authenticated result APIs that automation uses.
 ## Run and batch pages
 
 The run page at `/runs/<run_id>` shows the run's CI report. The report compares
-the run with the default-branch run at its fork point. When the run has no
+the run with the default-branch run at its fork point, and a run of the default
+branch with the one at the commit before it. When the run has no
 commit metadata, the server infers the baseline from the run alone. The run's
 results are listed below the report in a collapsed section, with links to each
 result, batch, and trend.
 
 The batch page at `/batches/<batch_id>` lists the runs in one batch, with their
 reasons, commits, result counts, errors, and CI report links. Below that it
-lists the batch's results, with **Load more** for long batches.
+lists the batch's results, with **Load more** for long batches. The counts cover
+the loaded results; the line above the table then starts with "First".
 
 ## History CSV export
 
@@ -282,7 +287,8 @@ check a change by hand or to follow a link from a CI report row.
 Without result IDs in the URL, the page walks you through a choice:
 
 1. Choose a benchmark. The list follows the Benchmarks page order, regressions
-   first, and the search box matches names and tags.
+   first, and the search box matches names and tags. **Load more** adds the next
+   200. If the list has benchmarks of several projects, each one names its own.
 2. Choose a machine and history when the benchmark has more than one.
 3. Pick a baseline commit and a contender commit, then select **Compare**.
 

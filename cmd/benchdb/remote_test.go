@@ -377,6 +377,7 @@ func TestCommandsUseTheSavedServerAndProvider(t *testing.T) {
 		{"GET /tools/bench/api/series", []string{"series", "list"}},
 		{"GET /tools/bench/api/trends", []string{"trends", "--repository", "https://github.com/org/repo", "--hardware", "h", "--name", "n"}},
 		{"GET /tools/bench/api/releases", []string{"releases", "--repository", "https://github.com/org/repo"}},
+		{"GET /tools/bench/api/table", []string{"table", "--repository", "https://github.com/org/repo", "--name", "n", "--rows", "machine", "--columns", "commit"}},
 		{"GET /tools/bench/api/history/one", []string{"history", "export", "one"}},
 		{"GET /tools/bench/api/ci/report", []string{"ci", "report", "--run-ids", "one"}},
 		{"GET /tools/bench/api/dashboards", []string{"dashboards", "list"}},

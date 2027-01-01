@@ -939,6 +939,26 @@ func (s *Store) GetOrCreateCommit(ctx context.Context, p storage.InsertCommitPar
 	)
 }
 
+// UpsertDefaultBranchCommit inserts a default-branch commit or promotes an
+// existing off-branch or unknown commit row to the default branch. An already
+// recorded default-branch commit is left untouched without firing triggers.
+func (s *Store) UpsertDefaultBranchCommit(ctx context.Context, p storage.InsertCommitParams) (string, error) {
+	newID, err := genID()
+	if err != nil {
+		return "", err
+	}
+	dbp := toInsertCommitParams(p)
+	dbp.ID = newID
+	id, err := s.q.UpsertDefaultBranchCommit(ctx, UpsertDefaultBranchCommitParams(dbp))
+	if err == nil {
+		return id, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.q.GetCommitByShaRepo(ctx, GetCommitByShaRepoParams{Sha: dbp.Sha, Repository: dbp.Repository})
+	}
+	return "", valueTooLong(err)
+}
+
 // GetCommitID returns the id of the commit with (sha, repository), or
 // storage.ErrNotFound when no such row exists.
 func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string, error) {
@@ -947,6 +967,32 @@ func (s *Store) GetCommitID(ctx context.Context, sha, repository string) (string
 		return "", storage.ErrNotFound
 	}
 	return id, err
+}
+
+// GetCommitState returns the id and default-branch classification of the commit
+// with (sha, repository), or storage.ErrNotFound when no such row exists.
+func (s *Store) GetCommitState(ctx context.Context, sha, repository string) (storage.CommitState, error) {
+	row, err := s.q.GetCommitStateByShaRepo(ctx, GetCommitStateByShaRepoParams{Sha: sha, Repository: repository})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.CommitState{}, storage.ErrNotFound
+	}
+	if err != nil {
+		return storage.CommitState{}, err
+	}
+	return storage.CommitState{
+		ID:           row.ID,
+		Sha:          row.Sha,
+		Parent:       row.Parent,
+		Branch:       row.Branch,
+		Timestamp:    row.Timestamp,
+		ForkPointSha: row.ForkPointSha,
+	}, nil
+}
+
+// HasRunCommitResult reports whether runID already has an active result for
+// commitID.
+func (s *Store) HasRunCommitResult(ctx context.Context, runID, commitID string) (bool, error) {
+	return s.q.HasRunCommitResult(ctx, HasRunCommitResultParams{RunID: runID, CommitID: &commitID})
 }
 
 // FullCommitSHA returns the full SHA of the only stored commit that starts with
@@ -1143,10 +1189,10 @@ func (s *Store) SelectHistoryForFingerprintsAsOf(ctx context.Context, fingerprin
 	return historyAsOfRowsFromRows(rows), nil
 }
 
-// SelectTrendSeries lists the series of one repository on one machine.
+// SelectTrendSeries lists the series of one repository.
 func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesParams) ([]storage.TrendSeriesRow, error) {
 	rows, err := s.q.SelectTrendSeries(ctx, SelectTrendSeriesParams{
-		Repository: p.Repository, Hardware: p.Hardware, Since: p.Since, Until: p.Until,
+		Repository: p.Repository, Machines: p.Machines, Since: p.Since, Until: p.Until,
 	})
 	if err != nil {
 		return nil, err
@@ -1162,7 +1208,7 @@ func (s *Store) SelectTrendSeries(ctx context.Context, p storage.TrendSeriesPara
 func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) (storage.TrendRows, error) {
 	rows, err := s.q.SelectTrendRows(ctx, SelectTrendRowsParams{
 		HistoryFingerprints: p.Fingerprints, Since: p.Since, Until: p.Until,
-		Commits: int64(p.Commits), Series: int64(p.Series),
+		Commits: int64(p.Commits), Series: int64(p.Series), RunTag: p.RunTag,
 	})
 	if err != nil {
 		return storage.TrendRows{}, err
@@ -1172,7 +1218,7 @@ func (s *Store) SelectTrendRows(ctx context.Context, p storage.TrendRowsParams) 
 		out.OlderCommits = r.OlderCommits
 		out.Rows[i] = storage.HistoryRow{
 			ID: r.ID, HistoryFingerprint: r.HistoryFingerprint, Unit: r.Unit, Data: denseFloats(r.Data),
-			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp,
+			CommitSha: r.CommitSha, CommitMessage: r.CommitMessage, CommitTimestamp: r.CommitTimestamp, Timestamp: r.Timestamp, RunTag: r.RunTag,
 		}
 	}
 	return out, nil
@@ -1347,6 +1393,7 @@ func (s *Store) SelectBenchmarkMachines(ctx context.Context, repository *string)
 // SelectSeriesPage returns the filtered, cursor-paginated series list: one row
 // per history fingerprint with its newest-commit member and point count.
 func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams) ([]storage.SeriesPageRow, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	if p.Fingerprint != nil {
 		rows, err := s.q.SelectSeriesPageForFingerprint(ctx, SelectSeriesPageForFingerprintParams{
 			Fingerprint: *p.Fingerprint,
@@ -1354,7 +1401,8 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 			ActiveUntil: p.ActiveUntil,
 			CursorTs:    p.CursorTs,
 			CursorFp:    p.CursorFp,
-			Q:           p.Q,
+			NamePattern: namePattern,
+			TagsPattern: tagsPattern,
 			Hardware:    p.Hardware,
 			Repository:  p.Repository,
 			PageSize:    p.PageSize,
@@ -1365,7 +1413,7 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		return seriesPageRowsFromFingerprintRows(rows), nil
 	}
 	if p.Q != nil && *p.Q != "" {
-		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, *p.Q)
+		caseIDs, err := s.q.SelectSeriesCaseIDsForQ(ctx, SelectSeriesCaseIDsForQParams{NamePattern: *namePattern, TagsPattern: *tagsPattern})
 		if err != nil {
 			return nil, err
 		}
@@ -1465,8 +1513,9 @@ func (s *Store) SelectBenchmarkList(ctx context.Context, p storage.BenchmarkList
 // benchmarkPageRows returns one row per logical benchmark, aggregated over
 // its stored machine tracks.
 func benchmarkPageRows(ctx context.Context, q *Queries, p storage.BenchmarkListParams) ([]storage.BenchmarkPageRow, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	params := SelectBenchmarkPageParams{
-		Q: p.Q, Hardware: p.Hardware, Repository: p.Repository,
+		NamePattern: namePattern, TagsPattern: tagsPattern, Hardware: p.Hardware, Repository: p.Repository,
 		BenchmarkID: p.BenchmarkID, ActiveSince: p.ActiveSince,
 		ActiveUntil: p.ActiveUntil, PageSize: p.PageSize,
 	}
@@ -1530,8 +1579,9 @@ func benchmarkPageRows(ctx context.Context, q *Queries, p storage.BenchmarkListP
 // benchmarkStatusCounts counts benchmarks per status in the page's scope,
 // before its status filter and cursor.
 func benchmarkStatusCounts(ctx context.Context, q *Queries, p storage.BenchmarkListParams) (map[string]int64, error) {
+	namePattern, tagsPattern := storage.SearchPatterns(p.Q)
 	rows, err := q.CountBenchmarkStatuses(ctx, CountBenchmarkStatusesParams{
-		Q: p.Q, Hardware: p.Hardware, Repository: p.Repository,
+		NamePattern: namePattern, TagsPattern: tagsPattern, Hardware: p.Hardware, Repository: p.Repository,
 		BenchmarkID: p.BenchmarkID, ActiveSince: p.ActiveSince, ActiveUntil: p.ActiveUntil,
 	})
 	if err != nil {

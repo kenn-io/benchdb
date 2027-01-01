@@ -137,14 +137,15 @@ type TrackHistoryOutput struct {
 
 type pointCursor struct {
 	BenchmarkID, Hardware, Repository, Unit string
-	Before                                  storage.SeriesMemberBound
+	BeforeUnixMicro                         *int64
+	BeforeResultID                          string
 }
 
 func (cur pointCursor) matches(in *TrackHistoryInput) bool {
 	return in.Unit != "" && cur.Unit == in.Unit &&
 		cur.BenchmarkID == in.BenchmarkID && cur.Hardware == in.Hardware && cur.Repository == in.Repository &&
-		!cur.Before.CommitTimestamp.IsZero() &&
-		cur.Before.ResultID != "" && strings.IndexByte(cur.Before.ResultID, 0) < 0
+		cur.BeforeUnixMicro != nil &&
+		cur.BeforeResultID != "" && strings.IndexByte(cur.BeforeResultID, 0) < 0
 }
 
 func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput) (*TrackHistoryOutput, error) {
@@ -169,7 +170,10 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 		if err != nil || json.Unmarshal(data, &cur, json.RejectUnknownMembers(true)) != nil || !cur.matches(in) {
 			return nil, huma.Error422UnprocessableEntity("invalid points cursor for these filters")
 		}
-		q.Before = cur.Before
+		q.Before = storage.SeriesMemberBound{
+			CommitTimestamp: time.UnixMicro(*cur.BeforeUnixMicro).UTC(),
+			ResultID:        cur.BeforeResultID,
+		}
 	}
 	page, err := h.reader.TrackHistory(ctx, q, in.PageSize)
 	if err != nil {
@@ -178,9 +182,11 @@ func (h *ReadHandler) getTrackHistory(ctx context.Context, in *TrackHistoryInput
 	out := &TrackHistoryOutput{}
 	out.Body.TrackPage = *page
 	if page.Next != nil {
+		us := page.Next.CommitTimestamp.UTC().UnixMicro()
 		data, err := json.Marshal(pointCursor{
 			BenchmarkID: in.BenchmarkID, Hardware: in.Hardware, Repository: in.Repository, Unit: in.Unit,
-			Before: *page.Next,
+			BeforeUnixMicro: &us,
+			BeforeResultID:  page.Next.ResultID,
 		})
 		if err != nil {
 			return nil, err

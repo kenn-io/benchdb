@@ -54,6 +54,7 @@ type ResultListItem struct {
 	HistoryFingerprint string         `json:"history_fingerprint"`
 	CaseName           string         `json:"case_name"`
 	CaseTags           map[string]any `json:"case_tags"`
+	CommitRepoURL      string         `json:"commit_repo_url" doc:"The repository that the submitter named, also when the result has no commit."`
 	Commit             *ListCommit    `json:"commit"`
 	HasError           bool           `json:"has_error"`
 }
@@ -119,13 +120,14 @@ func (r *Reader) ListResults(ctx context.Context, q ListQuery) (*ResultPage, err
 			RunReason:          row.RunReason,
 			RunTags:            runTags,
 			BatchID:            row.BatchID,
-			Timestamp:          row.Timestamp,
+			Timestamp:          safeJSONTime(row.Timestamp),
 			Unit:               row.Unit,
-			SVS:                svs,
+			SVS:                finiteFloatPtr(svs),
 			SVSType:            svsType,
 			HistoryFingerprint: row.HistoryFingerprint,
 			CaseName:           row.CaseName,
 			CaseTags:           caseTags,
+			CommitRepoURL:      row.CommitRepoUrl,
 			Commit:             listCommit(row),
 			HasError:           row.Error != nil,
 		})
@@ -151,7 +153,7 @@ func listCommit(row storage.ResultListRow) *ListCommit {
 		AuthorName:      derefString(row.CommitAuthorName),
 		AuthorLogin:     row.CommitAuthorLogin,
 		AuthorAvatar:    row.CommitAuthorAvatar,
-		Timestamp:       row.CommitTimestamp,
+		Timestamp:       safeJSONTimePtr(row.CommitTimestamp),
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}
 }

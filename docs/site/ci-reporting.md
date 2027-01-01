@@ -2,7 +2,7 @@
 type: Guide
 title: CI reporting
 description: Generate benchmark verdicts and reports for CI pipelines and pull requests.
-generated: {by: codex/gpt-6-astra, at: "2026-10-26T18:36:33Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-01T14:25:00Z"}
 ---
 # CI reporting
 
@@ -163,8 +163,12 @@ not its head alone. Such a run records the default-branch commit it was merged
 onto in the run tag `base-sha`, as a full 40-character lowercase SHA. For these
 runs `fork_point` searches from that commit instead of the fork point. That
 keeps default-branch changes made after the pull request forked from being
-charged to it. This works even when BenchDB never recorded the fork point. If no
-run is found from `base-sha`, the search falls back to the fork point.
+charged to it. This works even when BenchDB never recorded the fork point. With
+GitHub credentials, BenchDB fetches `base-sha` and backfills missing commits
+behind it on ingest so the search reaches the nearest benchmarked ancestor. If
+`base-sha` is not in BenchDB yet, or its ancestry stops before a benchmarked
+commit, the report ends in `action_required` with a baseline error instead of
+falling back to the fork point.
 
 When no baseline run is found, the run carries a `baseline_error` with a code,
 a message, and the commits searched. The code is `no_baseline_run` when the

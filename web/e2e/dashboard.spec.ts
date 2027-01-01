@@ -23,8 +23,7 @@ test("a dashboard shows a suite, one commit in every chart, and a second machine
   await expect(commit).toContainText("Print row counts with a separator");
   await expect(third.locator(".value")).not.toHaveText(atChange!);
 
-  // A release that was not measured is marked at the next commit that was.
-  await expect(charts.first()).toHaveAccessibleName(/, releases v1\.0\.0, v1\.1\.0, v1\.2\.0$/);
+  await expect(charts.first()).toHaveAccessibleName(/, releases v1\.8, v1\.9, v1\.10, v2\.0$/);
   await page.getByRole("button", { name: "Releases" }).click();
   await expect(charts.first()).not.toHaveAccessibleName(/releases/);
   await page.getByRole("button", { name: "Releases" }).click();
@@ -37,4 +36,20 @@ test("a dashboard shows a suite, one commit in every chart, and a second machine
   await page.goto(`${baseURL}/dashboards/queries?hardware=runner-arm64&hardware=runner-x86-64`);
   await expect(charts).toHaveCount(18);
   await expect(page.getByRole("region", { name: "Changes on runner-x86-64" })).toBeVisible();
+});
+
+test("a dashboard compares releases in a table that sorts and leads to the results", async ({ page }) => {
+  await page.goto(`${baseURL}/dashboards/releases`);
+  const queries = page.getByRole("region", { name: "Each query", exact: true }).first();
+  await expect(queries.getByRole("columnheader")).toHaveText(["Version", /Benchmark/, /1\.8/, /1\.9/, /1\.10/, /2\.0/]);
+  await expect(queries.getByRole("rowheader").first()).toHaveText("q01");
+  await queries.getByRole("button", { name: "2.0" }).click();
+  await expect(queries.getByRole("rowheader").first()).toHaveText("q04");
+  await expect(queries.getByRole("row", { name: /^q03/ })).toContainText("improved");
+
+  // Every machine is in the first table, whatever the page has selected.
+  const together = page.getByRole("region", { name: "All queries together", exact: true }).first();
+  await expect(together.getByRole("rowheader")).toHaveText(["runner-arm64", "runner-x86-64"]);
+  await together.getByRole("link").filter({ hasText: / s$/ }).first().click();
+  await expect(page).toHaveURL(/\/results\//);
 });

@@ -2,7 +2,7 @@
 type: Guide
 title: Dashboards
 description: Define a page of related benchmark histories in a YAML file and apply it with the CLI.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T21:54:35Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T23:03:00Z"}
 ---
 # Dashboards
 
@@ -68,6 +68,7 @@ Each section has these fields:
 | `title` | yes | Heading of the section. Each section needs a different one. |
 | `benchmarks` | yes | 1 to 50 benchmark names. `*` stands for any text, so `queries-q*` finds `queries-q1` and `queries-q22`. Each benchmark gets a chart. |
 | `total` | no | Full name of the benchmark that sums up the section. It gets a large chart above the others. Without this field, `queries-*` uses `queries-total` if it exists. |
+| `table` | no | Shows the newest results in a table instead of charts. See [Compare in a table](#compare-in-a-table). |
 
 A name matches the `name` tag that your results submit. Upper and lower case
 matter. A new benchmark whose name fits a pattern appears without a change to
@@ -104,6 +105,86 @@ sections:
   - title: Loading
     benchmarks: [load-csv, load-parquet]
 ```
+
+## Compare in a table
+
+Charts show how one benchmark moved over time. A table answers other questions:
+is the new release faster on every machine, and which machine is the fastest
+for each query?
+
+![Two tables: one row per machine and one per query, with a column for each release](assets/screenshots/dashboard-table-desktop.png)
+
+Name what the rows and the columns are:
+
+```yaml
+sections:
+  - title: All queries together
+    benchmarks: [queries-total]
+    table:
+      rows: machine
+      columns: run_tags.version
+  - title: Each query
+    benchmarks: [queries-q*]
+    table:
+      rows: benchmark
+      columns: machine
+```
+
+| Rows or columns | What they are |
+| --- | --- |
+| `benchmark` | Benchmark names, with their tags. |
+| `machine` | The dashboard's `machines`, all of them at once. Without that list, every machine with results. |
+| `commit` | The newest measured commits, 10 without `commits`. |
+| `run_tags.NAME` | The values of a run tag. |
+| `tags.NAME` | The values of a benchmark's tag, such as `tags.format`. |
+
+Each cell is the newest result for its row and column, and links to it.
+
+- **Commits and run tags go from old to new.** Each cell shows its change from
+  the result before it: green for better, red for worse, and no color below 3%.
+  A change from 0 has no percentage, so the cell says **from 0**.
+  The newest column also says how far it is behind the best one.
+- **Machines and tags** have no order in time. Each cell gives its value as a
+  multiple of the best one in its row: **3× best** is three times as long, and
+  **0.25× best** is a quarter of the throughput. Machines are compared as they
+  are, each with its own system and compiler. Between the values of a tag, only
+  results with the same hardware and `context` as the newest one compare.
+- **"other setup"** marks a result that does not compare, because the hardware,
+  the unit, or a part of the `context` such as the compiler is another one. See
+  [How the history is calculated](regression-analysis.md#how-the-history-is-calculated).
+- **Times** submitted in seconds and in nanoseconds compare with each other.
+- **What the rows and columns leave open** gets a table of its own. With several
+  benchmarks, the first section above has one table for each of them.
+- A click on a column's heading sorts by it: the best first, then the worst.
+  Times come before sizes and other units.
+
+### Compare releases
+
+A table finds the results of a release by a run tag, not by the Git tags that
+[mark releases in the charts](#releases). Add one when you submit them, with any
+name:
+
+```json
+"run_tags": {"version": "2.1.0"}
+```
+
+`columns: run_tags.version` then has one column for each version, in the order of
+their commits. Results without this tag stay out of the table.
+
+### Fields of a table
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `rows` | yes | See above. |
+| `columns` | yes | See above. Rows and columns have to differ, and only one of them can be commits or a run tag. |
+| `commits` | no | How many of the newest commits to look at, at most 1000. Without it: 10 if rows or columns are commits, 500 with a run tag, and 100 otherwise. With a run tag, only commits that have it count. |
+
+A table can have 500 rows and 50 columns. If there are more commits or versions
+than that, the newest ones stay, and rows or columns without a result in them are
+left out. Below a table, the page says when older results are left out, and which
+of the dashboard's `machines` have no results in it.
+[`benchdb table`](cli-reference.md#benchdb-table) prints the same table as JSON,
+for scripts and agents.
 
 ## Give machines a label
 

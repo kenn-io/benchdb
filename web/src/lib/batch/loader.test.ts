@@ -25,6 +25,7 @@ const result = (id: string, overrides: Record<string, unknown> = {}) => ({
     format: "parquet",
     language: "R",
   },
+  commit_repo_url: "https://github.com/apache/arrow",
   commit: {
     hash: "abcdef123456",
     repository: "https://github.com/apache/arrow",
@@ -99,6 +100,11 @@ describe("loadBatchPage", () => {
       runHref: "/runs/run-b",
       hasError: true,
     });
+  });
+
+  it("names the submitted repository of results without a commit", async () => {
+    const page = await loadBatchPage(fakeClient({ results: [result("r1", { commit: null })], next_page_cursor: null }).client, "batch-a");
+    expect(page.repository).toBe("https://github.com/apache/arrow");
   });
 
   it("passes cursor when loading more", async () => {

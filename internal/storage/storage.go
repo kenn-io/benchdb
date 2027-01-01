@@ -68,10 +68,22 @@ type Store interface {
 	GetOrCreateInfo(ctx context.Context, tags []byte) (string, error)
 	GetOrCreateHardware(ctx context.Context, p InsertHardwareParams) (string, error)
 	GetOrCreateCommit(ctx context.Context, p InsertCommitParams) (string, error)
+	// UpsertDefaultBranchCommit inserts a default-branch commit or promotes an
+	// existing off-branch or unknown commit row to the default branch.
+	UpsertDefaultBranchCommit(ctx context.Context, p InsertCommitParams) (string, error)
 	// GetCommitID returns the id of the commit row with the given sha and
 	// (normalized) repository URL. Missing row -> ErrNotFound. The ingester
 	// uses it to short-circuit GitHub enrichment for known commits.
 	GetCommitID(ctx context.Context, sha, repository string) (string, error)
+	// GetCommitState returns the id, sha, timestamp, and fork point of the
+	// commit row with the given sha and repository. Missing row -> ErrNotFound.
+	GetCommitState(ctx context.Context, sha, repository string) (CommitState, error)
+	// HasRunCommitResult reports whether runID already has an active result
+	// attached to commitID.
+	HasRunCommitResult(ctx context.Context, runID, commitID string) (bool, error)
+	// FirstMissingAncestor follows default-branch parents from sha and returns
+	// the first commit not stored as a default-branch commit, or "" when complete.
+	FirstMissingAncestor(ctx context.Context, repository, sha string, limit int32) (string, error)
 	// FullCommitSHA returns the full SHA of the repository's only stored commit
 	// that starts with prefix, in lowercase. None or several ->
 	// ErrNotFound.
@@ -99,7 +111,7 @@ type Store interface {
 	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
 	// SelectTrendRows returns the requested fingerprints' history members at
 	// their newest commits, ordered by fingerprint and then commit time. Rows
-	// carry only the measurements and the commit.
+	// carry only the measurements, their time, the commit, and the run tag.
 	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
 	// CountCommitsBetween counts, for each range, the commits after its earlier
 	// one, up to and including its later one. It leaves out a range whose
@@ -166,6 +178,16 @@ type InsertHardwareParams struct {
 	GpuProductNames   []string
 	Info              []byte
 	OptionalInfo      []byte
+}
+
+// CommitState is the stored classification of a commit row.
+type CommitState struct {
+	ID           string
+	Sha          string
+	Parent       *string
+	Branch       *string
+	Timestamp    *time.Time
+	ForkPointSha *string
 }
 
 // InsertCommitParams is the columns for get-or-create of a commit row, keyed on
@@ -706,6 +728,8 @@ type HistoryRow struct {
 	CommitRepository      string
 	CommitMessage         string
 	CommitTimestamp       *time.Time
+	// RunTag is the value of the run tag that TrendRowsParams asks for.
+	RunTag string
 }
 
 // CompareResultRow is the per-result input to the compare endpoint: SVS inputs,
@@ -751,6 +775,7 @@ type ResultListRow struct {
 	Data                  []*float64
 	Error                 []byte
 	HistoryFingerprint    string
+	CommitRepoUrl         string
 	CaseName              string
 	CaseTags              []byte
 	CommitSha             *string
@@ -833,9 +858,11 @@ type SeriesMembersParams struct {
 }
 
 // TrendSeriesParams selects the series of one repository on one machine.
+// TrendSeriesParams selects series of one repository. Without Machines, every
+// machine counts.
 type TrendSeriesParams struct {
 	Repository string
-	Hardware   string
+	Machines   []string
 	Since      *time.Time
 	Until      *time.Time
 }
@@ -843,6 +870,8 @@ type TrendSeriesParams struct {
 // TrendSeriesRow names a series: its benchmark and the context it ran in.
 type TrendSeriesRow struct {
 	HistoryFingerprint string
+	HardwareName       string
+	HardwareHash       string
 	CaseName           string
 	CaseTags           []byte
 	ContextTags        []byte
@@ -851,8 +880,11 @@ type TrendSeriesRow struct {
 // TrendRowsParams selects history members on one shared commit axis: the newest
 // Commits commits, within the time bounds, at which any fingerprint has a member.
 // Of the fingerprints with a member there, only the first Series are read.
+// With a RunTag, only results that have a text, number, or boolean under this run
+// tag count, for the commits too.
 type TrendRowsParams struct {
 	Fingerprints []string
+	RunTag       string
 	Since        *time.Time
 	Until        *time.Time
 	Commits      int

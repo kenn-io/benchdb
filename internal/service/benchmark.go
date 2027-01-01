@@ -126,7 +126,7 @@ func (r *Reader) ListBenchmarks(ctx context.Context, q BenchmarkQuery) (*Benchma
 		pageSize = listPageSizeMax
 	}
 	params := storage.BenchmarkListParams{
-		Q: q.Q, Hardware: q.Hardware, Repository: q.Repository,
+		Q: q.Q, Hardware: q.Hardware, Repository: repositoryFilter(q.Repository),
 		BenchmarkID: q.BenchmarkID, ActiveSince: q.ActiveSince,
 		ActiveUntil: q.ActiveUntil, Status: q.Status, Cursor: q.Cursor,
 		PageSize: int32(pageSize),
@@ -155,12 +155,12 @@ func (r *Reader) ListBenchmarks(ctx context.Context, q BenchmarkQuery) (*Benchma
 			BenchmarkID: row.BenchmarkID, Name: row.CaseName, Tags: tags,
 			Repository: row.Repository, Unit: row.Unit, LessIsBetter: lessIsBetterPtr(row.Unit),
 			Status:        row.Status,
-			ChangePercent: row.ChangePercent, ChangeMachine: row.ChangeMachine,
-			LatestResultID: row.LatestResultID, LatestSVS: latestSVS,
+			ChangePercent: finiteFloatPtr(row.ChangePercent), ChangeMachine: row.ChangeMachine,
+			LatestResultID: row.LatestResultID, LatestSVS: finiteFloatPtr(latestSVS),
 			LatestSVSType: latestSVSType,
 			MachineNames:  row.MachineNames, LatestCommitSha: row.LatestCommitSha,
-			LatestCommitTimestamp: row.LatestCommitTimestamp,
-			LatestResultTimestamp: row.LatestResultTimestamp,
+			LatestCommitTimestamp: safeJSONTime(row.LatestCommitTimestamp),
+			LatestResultTimestamp: safeJSONTime(row.LatestResultTimestamp),
 			PointCount:            row.PointCount,
 			PreviewTracks:         preview,
 		})
@@ -207,6 +207,9 @@ func windowedPreview(data []byte, since *time.Time) ([]BenchmarkPreviewTrack, er
 		points := slices.DeleteFunc(track.Points, func(point BenchmarkPreviewPoint) bool {
 			return since != nil && point.CommitTimestamp.Before(*since)
 		})
+		for i := range points {
+			points[i].CommitTimestamp = safeJSONTime(points[i].CommitTimestamp)
+		}
 		if len(points) > 0 {
 			tracks = append(tracks, BenchmarkPreviewTrack{MachineName: track.MachineName, HistoryFingerprint: track.HistoryFingerprint, Points: points})
 		}
@@ -239,6 +242,9 @@ func trackPreview(members map[string][]storage.HistoryRow) []BenchmarkPreviewPoi
 	})
 	if len(points) > benchmarkPreviewLen {
 		points = points[len(points)-benchmarkPreviewLen:]
+	}
+	for i := range points {
+		points[i].CommitTimestamp = safeJSONTime(points[i].CommitTimestamp)
 	}
 	return points
 }

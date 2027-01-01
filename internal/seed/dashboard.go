@@ -3,8 +3,10 @@ package seed
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"go.kenn.io/benchdb/internal/commit"
@@ -50,19 +52,16 @@ var queryCommits = []struct {
 	{"Limit the threads of small queries", nil},
 }
 
+// queryReleases are the versions of the commits that were released. They have a Git
+// tag, and their runs have a run tag.
+var queryReleases = map[int]string{2: "1.8", 9: "1.9", 16: "1.10", 25: "2.0"}
+
 // queryUnmeasured is a commit without results, right before one that changes
 // some queries, so either of the two can be the cause.
 const queryUnmeasured = 8
 
 // querySeconds is each query's time on the first commit and the first machine.
 var querySeconds = []float64{4.2, 1.1, 2.6, 0.38, 3.3, 0.92, 5.7, 1.9}
-
-// demoReleases are the tagged commits of the query suite's project. One of them
-// has no results.
-var demoReleases = []struct {
-	version string
-	commit  int
-}{{"v1.2.0", 19}, {"v1.1.0", queryUnmeasured}, {"v1.0.0", 3}}
 
 // Provider stands in for GitHub where a demo server has no access to it.
 type Provider struct{ commit.LocalProvider }
@@ -72,9 +71,9 @@ func (Provider) Releases(_ context.Context, repository string) ([]commit.Release
 	if repository != queriesRepo {
 		return nil, nil
 	}
-	releases := make([]commit.Release, len(demoReleases))
-	for i, one := range demoReleases {
-		releases[i] = commit.Release{Version: one.version, Sha: querySha(one.commit), CommittedAt: queryDay(one.commit)}
+	releases := make([]commit.Release, 0, len(queryReleases))
+	for _, i := range slices.Backward(slices.Sorted(maps.Keys(queryReleases))) {
+		releases = append(releases, commit.Release{Version: "v" + queryReleases[i], Sha: querySha(i), CommittedAt: queryDay(i)})
 	}
 	return releases, nil
 }
@@ -83,8 +82,8 @@ func querySha(i int) string { return fmt.Sprintf("query-%02d", i+1) }
 
 func queryDay(i int) time.Time { return day(i - len(queryCommits) - 1) }
 
-// Dashboard adds a query suite in a project of its own, and the dashboard that
-// shows it. Its results are older than those of Run, which stay the newest.
+// Dashboard adds a query suite in a project of its own, and the dashboards that
+// show it. Its results are older than those of Run, which stay the newest.
 func Dashboard(ctx context.Context, store interface {
 	storage.Store
 	service.DashboardStore
@@ -102,13 +101,17 @@ func Dashboard(ctx context.Context, store interface {
 	noise := rand.New(rand.NewPCG(1, 2))
 	submit := func(i int, machine demoMachine, name string, seconds float64) error {
 		run := fmt.Sprintf("queries-%s-%s", querySha(i), machine.label)
+		var tags map[string]any
+		if version, released := queryReleases[i]; released {
+			tags = map[string]any{"version": version}
+		}
 		_, err := ingester.Submit(ctx, service.SubmitRequest{
 			Tags:        map[string]any{"name": name},
 			Context:     map[string]any{"threads": 8},
 			Info:        map[string]any{"scale": "small"},
 			MachineInfo: machineInfo(machine),
 			GitHub:      service.GitHubInfo{Commit: querySha(i), Repository: queriesRepo},
-			RunID:       run, RunName: new("nightly"), BatchID: run, Timestamp: queryDay(i),
+			RunID:       run, RunName: new("nightly"), RunTags: tags, BatchID: run, Timestamp: queryDay(i),
 			Stats: &service.StatsInput{Data: []*float64{&seconds}, Unit: "s"},
 		})
 		if err != nil {
@@ -148,14 +151,31 @@ func Dashboard(ctx context.Context, store interface {
 			}
 		}
 	}
-	_, err := service.NewDashboards(store).Put(ctx, service.Dashboard{
-		Name: "queries", Title: "Query suite", Repository: queriesRepo,
-		Description: "Each query of the demo suite, and the time that all of them take together.",
-		Machines:    []string{demoMachines[0].name, demoMachines[1].name},
-		Sections:    []service.DashboardSection{{Title: "Queries", Benchmarks: []string{"queries-q*"}, Total: "queries-total"}},
-	})
-	if err != nil {
-		return fmt.Errorf("seed dashboard: %w", err)
+	machines := []string{demoMachines[0].name, demoMachines[1].name}
+	for _, dashboard := range []service.Dashboard{
+		{
+			Name: "queries", Title: "Query suite", Repository: queriesRepo, Machines: machines,
+			Description: "Each query of the demo suite, and the time that all of them take together.",
+			Sections:    []service.DashboardSection{{Title: "Queries", Benchmarks: []string{"queries-q*"}, Total: "queries-total"}},
+		},
+		{
+			Name: "releases", Title: "Releases", Repository: queriesRepo, Machines: machines,
+			Description: "What each release of the demo project changed.",
+			Sections: []service.DashboardSection{
+				{
+					Title: "All queries together", Benchmarks: []string{"queries-total"},
+					Table: &service.DashboardTable{Rows: service.PropertyMachine, Columns: "run_tags.version"},
+				},
+				{
+					Title: "Each query", Benchmarks: []string{"queries-q*"},
+					Table: &service.DashboardTable{Rows: service.PropertyBenchmark, Columns: "run_tags.version"},
+				},
+			},
+		},
+	} {
+		if _, err := service.NewDashboards(store).Put(ctx, dashboard); err != nil {
+			return fmt.Errorf("seed dashboard %s: %w", dashboard.Name, err)
+		}
 	}
 	return nil
 }

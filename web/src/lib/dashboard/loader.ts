@@ -1,4 +1,4 @@
-import type { BenchmarkListItem, Dashboard, DashboardSection, Release, Trends } from "../api/benchdb";
+import type { BenchmarkListItem, Dashboard, DashboardSection, Release, Table, Trends } from "../api/benchdb";
 import type { createBenchDBClient } from "../api/client";
 import { findGroups, type BenchmarkGroup } from "./transform";
 
@@ -37,6 +37,13 @@ export async function loadSection(
     machines.map(async (hardware) =>
       checked(await client.getTrends({ repository, hardware, name, commits }, REPEATED), "failed to load results")),
   );
+}
+
+/** loadTable returns the table of a section. Without hardware, it has every machine with results. */
+export async function loadTable(client: Client, repository: string, section: DashboardSection, hardware: string[]): Promise<Table> {
+  const { rows, columns, commits } = section.table!;
+  const query = { repository, name: section.benchmarks, rows, columns, hardware, ...(commits !== undefined && { commits }) };
+  return checked(await client.getTable(query, REPEATED), "failed to load results");
 }
 
 export async function loadMachines(client: Client, repository: string): Promise<string[]> {

@@ -35,6 +35,12 @@
       "purpose": "See the history of every benchmark in a suite, what changed, and at which commit."
     },
     {
+      "id": "table",
+      "title": "Dashboard table",
+      "path": "/dashboards/releases",
+      "purpose": "Compare releases on every machine and for every benchmark, and see what got faster."
+    },
+    {
       "id": "result",
       "title": "Result",
       "path": "/results/:id",

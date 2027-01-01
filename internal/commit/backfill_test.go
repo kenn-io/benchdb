@@ -30,7 +30,7 @@ func (blockingBackfillStore) FirstMissingAncestor(ctx context.Context, _, _ stri
 	return "", ctx.Err()
 }
 
-func (blockingBackfillStore) GetOrCreateCommit(context.Context, storage.InsertCommitParams) (string, error) {
+func (blockingBackfillStore) UpsertDefaultBranchCommit(context.Context, storage.InsertCommitParams) (string, error) {
 	return "", nil
 }
 
@@ -43,8 +43,8 @@ func (s *recordingBackfillStore) FirstMissingAncestor(ctx context.Context, _, _ 
 	return "", ctx.Err()
 }
 
-func (s *recordingBackfillStore) GetOrCreateCommit(ctx context.Context, _ storage.InsertCommitParams) (string, error) {
-	s.calls = append(s.calls, "GetOrCreateCommit")
+func (s *recordingBackfillStore) UpsertDefaultBranchCommit(ctx context.Context, _ storage.InsertCommitParams) (string, error) {
+	s.calls = append(s.calls, "UpsertDefaultBranchCommit")
 	return "", ctx.Err()
 }
 
@@ -253,4 +253,30 @@ func TestBackfillerEnqueueAfterShutdownDropped(t *testing.T) {
 	b.Enqueue(backfillFrom("c1"))
 	b.Shutdown(shutdownCtx)
 	assert.Empty(t, store.calls, "post-shutdown enqueues are dropped before accessing the store")
+}
+
+func TestBackfillerPromotesOffBranchAncestorOntoDefaultBranch(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	store := db.NewStore(pool)
+	srv := githubtest.NewServer(t)
+	serveHistory(t, srv, 5, nil)
+	storeCommits(t, store, ctx, 1, 2)
+	// c3 was benchmarked in a merge queue before main fast-forwarded to it.
+	_, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
+		Sha: "c3", Repository: repoURL, Parent: new("c2"),
+		Branch: new("org:gh-readonly-queue/main/pr-1"), Timestamp: new(historyDate(3)),
+		ForkPointSha: new("c2"),
+	})
+	require.NoError(t, err)
+
+	b := commit.NewBackfiller(commit.NewGitHubClient("", srv.URL), store)
+	b.SetPageSize(2)
+	b.Enqueue(backfillFrom("c4"))
+	drain(t, b)
+
+	state, err := store.GetCommitState(ctx, "c3", repoURL)
+	require.NoError(t, err)
+	require.NotNil(t, state.ForkPointSha)
+	assert.Equal(t, "c3", *state.ForkPointSha, "c3 must be promoted onto main")
+	assert.Equal(t, []int{1, 2, 3, 4}, storedCommits(t, store, ctx, 5))
 }

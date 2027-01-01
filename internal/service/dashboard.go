@@ -45,6 +45,15 @@ type DashboardSection struct {
 	Title      string   `json:"title" yaml:"title" doc:"Heading of the group."`
 	Benchmarks []string `json:"benchmarks" yaml:"benchmarks" nullable:"false" doc:"Benchmark names. * stands for any text, as in suite-q*. Each benchmark gets a chart."`
 	Total      string   `json:"total,omitempty" yaml:"total,omitempty" doc:"The benchmark that sums up the group. It gets a large chart above the others."`
+	// Table replaces the charts.
+	Table *DashboardTable `json:"table,omitempty" yaml:"table,omitempty" doc:"Shows the newest results in a table instead of charts."`
+}
+
+// DashboardTable names the two properties that lay out a section's results.
+type DashboardTable struct {
+	Rows    string `json:"rows" yaml:"rows" doc:"The property that the rows have: benchmark, machine, commit, tags.NAME, or run_tags.NAME."`
+	Columns string `json:"columns" yaml:"columns" doc:"The property that the columns have. Commits and run tags go from old to new, and each cell shows its change from the column before."`
+	Commits int    `json:"commits,omitzero" yaml:"commits,omitempty" doc:"How many of the newest commits count. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100."`
 }
 
 // SavedDashboard is a dashboard with the time of its last change.
@@ -126,6 +135,17 @@ func (d *Dashboard) Normalize() error {
 		}
 		if strings.Contains(section.Total, "*") {
 			return invalid("section %q: total names one benchmark, so it cannot contain *", section.Title)
+		}
+		if table := section.Table; table != nil {
+			if section.Total != "" {
+				return invalid("section %q: a table shows no total; list that benchmark with the others", section.Title)
+			}
+			if err := checkTableProperties(table.Rows, table.Columns); err != nil {
+				return invalid("section %q: table: %v", section.Title, err)
+			}
+			if table.Commits < 0 || table.Commits > trendCommitsMax {
+				return invalid("section %q: table: commits must be between 1 and %d", section.Title, trendCommitsMax)
+			}
 		}
 	}
 	return nil

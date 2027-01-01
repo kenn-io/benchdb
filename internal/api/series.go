@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,11 +105,23 @@ func parseUTCBound(value, field string, dst **time.Time) error {
 // fingerprint is hex, so '|' never collides with the fingerprint bytes.
 const cursorSeparator = "|"
 
+// cursorUnixMicroPrefix marks a cursor timestamp encoded as signed Unix
+// microseconds when the ordering timestamp falls outside RFC 3339's [0, 9999]
+// year range.
+const cursorUnixMicroPrefix = "u:"
+
 // encodeCursor renders a structured cursor as the opaque token returned to clients:
-// base64(std) of "<RFC3339Nano>|<fingerprint>". The matching decodeCursor is the
-// only place the service-facing (timestamp, fingerprint) pair is reconstructed.
+// base64(std) of "<RFC3339Nano>|<fingerprint>", or "u:<unix_micros>|<fingerprint>"
+// when the timestamp falls outside RFC 3339's four-digit year range.
 func encodeCursor(c service.SeriesCursor) string {
-	raw := c.Ts.UTC().Format(time.RFC3339Nano) + cursorSeparator + c.Fp
+	utc := c.Ts.UTC()
+	var tsStr string
+	if y := utc.Year(); y < 0 || y > 9999 {
+		tsStr = cursorUnixMicroPrefix + strconv.FormatInt(utc.UnixMicro(), 10)
+	} else {
+		tsStr = utc.Format(time.RFC3339Nano)
+	}
+	raw := tsStr + cursorSeparator + c.Fp
 	return base64.StdEncoding.EncodeToString([]byte(raw))
 }
 
@@ -123,6 +136,13 @@ func decodeCursor(token string) (*service.SeriesCursor, error) {
 	tsStr, fp, found := strings.Cut(string(decoded), cursorSeparator)
 	if !found {
 		return nil, &cursorError{reason: "missing separator"}
+	}
+	if usStr, ok := strings.CutPrefix(tsStr, cursorUnixMicroPrefix); ok {
+		us, err := strconv.ParseInt(usStr, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		return &service.SeriesCursor{Ts: time.UnixMicro(us).UTC(), Fp: fp}, nil
 	}
 	ts, err := time.Parse(time.RFC3339Nano, tsStr)
 	if err != nil {
