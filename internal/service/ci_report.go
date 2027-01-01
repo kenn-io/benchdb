@@ -1598,7 +1598,7 @@ func ciReportCommitFromRun(row storage.CIReportRunRow) *Commit {
 		Sha:        derefString(row.CommitSha),
 		Repository: derefString(row.CommitRepository),
 		Message:    derefString(row.CommitMessage),
-		Timestamp:  row.CommitTimestamp,
+		Timestamp:  safeJSONTimePtr(row.CommitTimestamp),
 	}
 }
 
@@ -1608,7 +1608,7 @@ func ciReportCommitFromCommit(row storage.CIReportCommitRow) *Commit {
 		Sha:        row.CommitSha,
 		Repository: row.Repository,
 		Message:    row.Message,
-		Timestamp:  row.Timestamp,
+		Timestamp:  safeJSONTimePtr(row.Timestamp),
 	}
 }
 

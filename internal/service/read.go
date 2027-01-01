@@ -162,10 +162,10 @@ func zscoreStatsFrom(rs stats.RollingStats) *ZScoreStats {
 		IsStep:                   rs.IsStep,
 		IsOutlier:                rs.IsOutlier,
 		SegmentID:                rs.SegmentID,
-		RollingMeanExcludingThis: rs.RollingMeanExcludingThis,
-		RollingMean:              rs.RollingMean,
-		Residual:                 rs.Residual,
-		RollingStddev:            rs.RollingStddev,
+		RollingMeanExcludingThis: finiteFloatPtr(rs.RollingMeanExcludingThis),
+		RollingMean:              finiteFloatPtr(rs.RollingMean),
+		Residual:                 finiteFloatPtr(rs.Residual),
+		RollingStddev:            finiteFloatPtr(rs.RollingStddev),
 	}
 }
 
@@ -324,7 +324,7 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 		RunTags:            runTags,
 		RunReason:          row.RunReason,
 		BatchID:            row.BatchID,
-		Timestamp:          row.Timestamp,
+		Timestamp:          safeJSONTime(row.Timestamp),
 		CommitRepoURL:      row.CommitRepoUrl,
 		HistoryFingerprint: row.HistoryFingerprint,
 		Tags:               tags,
@@ -341,17 +341,23 @@ func (r *Reader) ResultDetail(ctx context.Context, id string) (*ResultDetail, er
 		LessIsBetter: lessIsBetterPtr(row.Unit),
 		TimeUnit:     row.TimeUnit,
 		Iterations:   row.Iterations,
-		Data:         row.Data,
-		Times:        row.Times,
+		Data:         finiteFloatPtrSlice(row.Data),
+		Times:        finiteFloatPtrSlice(row.Times),
 		Stats: Aggregates{
-			Mean: row.Mean, Min: row.Min, Max: row.Max, Median: row.Median,
-			Q1: row.Q1, Q3: row.Q3, Stdev: row.Stdev, Iqr: row.Iqr,
+			Mean:   finiteFloatPtr(row.Mean),
+			Min:    finiteFloatPtr(row.Min),
+			Max:    finiteFloatPtr(row.Max),
+			Median: finiteFloatPtr(row.Median),
+			Q1:     finiteFloatPtr(row.Q1),
+			Q3:     finiteFloatPtr(row.Q3),
+			Stdev:  finiteFloatPtr(row.Stdev),
+			Iqr:    finiteFloatPtr(row.Iqr),
 		},
 		Error:                 errObj,
 		OptionalBenchmarkInfo: obi,
 		Validation:            validation,
 		ChangeAnnotations:     ca,
-		SVS:                   svs,
+		SVS:                   finiteFloatPtr(svs),
 		SVSType:               svsType,
 	}, nil
 }
@@ -410,8 +416,8 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 		points = append(points, point)
 		samples = append(samples, HistorySample{
 			BenchmarkResultID: row.ID,
-			ResultTimestamp:   row.Timestamp,
-			Mean:              row.Mean,
+			ResultTimestamp:   safeJSONTime(row.Timestamp),
+			Mean:              finiteFloatPtr(row.Mean),
 			Data:              row.Data,
 			SVS:               svs,
 			SVSType:           svsType,
@@ -420,7 +426,7 @@ func historySamples(rows []storage.HistoryRow) ([]HistorySample, error) {
 			CommitHash:        row.CommitSha,
 			CommitRepository:  row.CommitRepository,
 			CommitMessage:     row.CommitMessage,
-			CommitTimestamp:   row.CommitTimestamp,
+			CommitTimestamp:   safeJSONTimePtr(row.CommitTimestamp),
 			RunTags:           runTags,
 			Info:              info,
 			ChangeAnnotations: changeAnnotations,
@@ -463,7 +469,7 @@ func commitFromRow(row storage.ResultDetailRow) *Commit {
 		Sha:             derefString(row.CommitSha),
 		Repository:      derefString(row.CommitRepository),
 		Message:         derefString(row.CommitMessage),
-		Timestamp:       row.CommitTimestamp,
+		Timestamp:       safeJSONTimePtr(row.CommitTimestamp),
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}
 }
@@ -519,10 +525,56 @@ func historySVS(unit *string, data []float64) (float64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	if math.IsNaN(v) {
-		return 0, "", fmt.Errorf("history sample has no single value summary (empty data)")
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, "", fmt.Errorf("history sample has no finite single value summary")
 	}
 	return v, svsType, nil
+}
+
+var (
+	minJSONTime = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxJSONTime = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+)
+
+// safeJSONTime clamps t to the RFC 3339 year range [0, 9999] so Go's JSON
+// encoder never fails on a pre-existing stored row whose timestamp predates
+// ingest validation.
+func safeJSONTime(t time.Time) time.Time {
+	u := t.UTC()
+	if y := u.Year(); y < 0 {
+		return minJSONTime
+	} else if y > 9999 {
+		return maxJSONTime
+	}
+	return u
+}
+
+func safeJSONTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	clamped := safeJSONTime(*t)
+	return &clamped
+}
+
+// finiteFloatPtr drops NaN and infinite values read from pre-existing rows so
+// JSON responses stay encodable instead of dropping the connection.
+func finiteFloatPtr(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	return v
+}
+
+func finiteFloatPtrSlice(xs []*float64) []*float64 {
+	if xs == nil {
+		return nil
+	}
+	out := make([]*float64, len(xs))
+	for i, v := range xs {
+		out[i] = finiteFloatPtr(v)
+	}
+	return out
 }
 
 // jsonObject decodes a jsonb column into a map, returning nil for a NULL

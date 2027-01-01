@@ -66,7 +66,7 @@ func (r *Reader) TrackHistory(ctx context.Context, q storage.TrackQuery, size in
 			return nil, err
 		}
 		page.Points = append(page.Points, TrackPoint{
-			CommitTimestamp: row.CommitTimestamp, ResultID: row.ResultID, RunID: row.RunID,
+			CommitTimestamp: safeJSONTime(row.CommitTimestamp), ResultID: row.ResultID, RunID: row.RunID,
 			Unit: row.Unit, Value: v, HardwareID: row.HardwareID, HistoryFingerprint: row.HistoryFingerprint, Context: tags,
 		})
 	}

@@ -223,8 +223,8 @@ func recentRunListItem(row storage.RecentRunRow) (RecentRunListItem, error) {
 		LatestResult:  row.LatestResultID,
 		Repository:    row.Repository,
 		CommitSHA:     row.CommitSha,
-		FirstResultAt: row.FirstResultAt,
-		LastResultAt:  row.LastResultAt,
+		FirstResultAt: safeJSONTime(row.FirstResultAt),
+		LastResultAt:  safeJSONTime(row.LastResultAt),
 		Commit:        recentRunCommit(row),
 	}, nil
 }
@@ -240,7 +240,7 @@ func recentRunCommit(row storage.RecentRunRow) *ListCommit {
 		AuthorName:   derefString(row.CommitAuthorName),
 		AuthorLogin:  row.CommitAuthorLogin,
 		AuthorAvatar: row.CommitAuthorAvatar,
-		Timestamp:    row.CommitTimestamp,
+		Timestamp:    safeJSONTimePtr(row.CommitTimestamp),
 
 		IsDefaultBranch: row.CommitIsDefaultBranch,
 	}
