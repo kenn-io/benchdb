@@ -126,7 +126,7 @@ func (r *Reader) ListBenchmarks(ctx context.Context, q BenchmarkQuery) (*Benchma
 		pageSize = listPageSizeMax
 	}
 	params := storage.BenchmarkListParams{
-		Q: q.Q, Hardware: q.Hardware, Repository: q.Repository,
+		Q: q.Q, Hardware: q.Hardware, Repository: repositoryFilter(q.Repository),
 		BenchmarkID: q.BenchmarkID, ActiveSince: q.ActiveSince,
 		ActiveUntil: q.ActiveUntil, Status: q.Status, Cursor: q.Cursor,
 		PageSize: int32(pageSize),

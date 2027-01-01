@@ -105,8 +105,8 @@
       runID: runID.trim(),
       batchID: batchID.trim(),
       runReason: runReason.trim(),
-      earliestTimestamp: datetimeLocalToUTC(earliestTimestamp),
-      latestTimestamp: datetimeLocalToUTC(latestTimestamp),
+      earliestTimestamp: editedTimestamp(earliestTimestamp, query.earliestTimestamp),
+      latestTimestamp: editedTimestamp(latestTimestamp, query.latestTimestamp),
     };
   }
 
@@ -134,8 +134,13 @@
     if (value.trim() === "") return "";
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return "";
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    // Whole minutes go without seconds.
+    return d.toISOString().slice(0, 19).replace(/:00$/, "");
+  }
+
+  /** A field that nobody changed keeps the exact time of the URL, which can have fractions of a second. */
+  function editedTimestamp(value: string, original: string): string {
+    return value === utcToDatetimeLocal(original) ? original : datetimeLocalToUTC(value);
   }
 
   function datetimeLocalToUTC(value: string): string {
@@ -235,11 +240,11 @@
         </label>
         <label class="filter-label">
           Earliest result time (UTC)
-          <input type="datetime-local" bind:value={earliestTimestamp} />
+          <input type="datetime-local" step="1" bind:value={earliestTimestamp} />
         </label>
         <label class="filter-label">
           Latest result time (UTC)
-          <input type="datetime-local" bind:value={latestTimestamp} />
+          <input type="datetime-local" step="1" bind:value={latestTimestamp} />
         </label>
         <div class="filter-actions">
           <button type="submit" class="button-pill">Apply exact filters</button>

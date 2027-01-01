@@ -37,7 +37,8 @@ run reason, the machines, the run ID, the latest batch, the result count, any
 benchmark errors, and when the last result arrived. With all projects shown, a
 Project column names each run's repository. A summary line above the table
 counts runs, results, machines, and errors. The search box finds runs by commit
-SHA or by any part of a commit URL.
+SHA or by any part of a commit URL. A GitHub address with a whole SHA in it, such
+as a commit inside a pull request, also works.
 
 Each pull-request run shows a verdict when its
 [CI report](ci-reporting.md) against the fork point finds something to act on,
