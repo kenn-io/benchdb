@@ -102,6 +102,7 @@ window. Statuses always use the full history.
 
 The table shows each benchmark's last value, point count, machines, status, and
 last commit. Click a column header to sort. Sorting covers loaded rows only.
+By value, benchmarks of one kind stay together: first times, then other units.
 On narrow screens the table drops to two lines per benchmark, and a **Sort**
 menu replaces the column headers.
 
