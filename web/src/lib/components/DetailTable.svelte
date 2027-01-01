@@ -1,5 +1,6 @@
 <script lang="ts">
   import { appURL } from "../base-path";
+  import { formatDateTime } from "../browse/transform";
   import { interceptNavClick } from "../router";
   import type { TableRow } from "../series/transform";
   import MeasurementValue from "./MeasurementValue.svelte";
@@ -12,25 +13,16 @@
   }: {
     rows: TableRow[];
     selectedResultId?: string | null;
-    onselect?: (row: TableRow) => void;
+    onselect?: (row: TableRow, keyboard: boolean) => void;
     onopen?: (row: TableRow) => void;
   } = $props();
-
-  function measuredAt(value: number): string {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(new Date(value));
-  }
 </script>
 
 <div class="detail-list">
   <table class="detail">
     <thead>
       <tr>
-        <th>measured</th>
+        <th>committed</th>
         <th>commit</th>
         {#if rows.some((row) => row.machineName)}<th>machine</th>{/if}
         <th>result value</th>
@@ -40,10 +32,12 @@
     </thead>
     <tbody>
       {#each rows as row (row.index)}
-        <!-- Rows are a pointer convenience for selection; the commit link is the
-             keyboard/screen-reader affordance and opens the result. -->
-        <tr class:selected={row.resultId === selectedResultId} onclick={() => onselect?.(row)}>
-          <td class="measured" data-label="measured">{measuredAt(row.chartMs)}</td>
+        <!-- A click anywhere in the row reaches the button's handler. A key
+             press on the button is a click too, with no pointer clicks counted. -->
+        <tr class:selected={row.resultId === selectedResultId} onclick={(e) => onselect?.(row, e.detail === 0)}>
+          <td class="committed" data-label="committed">
+            <button type="button" aria-pressed={row.resultId === selectedResultId}>{formatDateTime(row.chartMs)}</button>
+          </td>
           <td class="commit" data-label="commit">
             <span class="cell-value">
               <a
@@ -89,7 +83,8 @@
   .commit a, .msg { overflow-wrap: anywhere; }
   .msg { display: block; color: var(--c-text-faint); font-size: 0.72rem; }
   .num { font-variant-numeric: tabular-nums; }
-  .measured { white-space: nowrap; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
+  .committed { white-space: nowrap; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
+  .committed button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .flags { color: var(--c-text-muted); font-size: 0.78rem; }
   @media (max-width: 760px) {
     .detail, .detail thead, .detail tbody, .detail tr, .detail td {

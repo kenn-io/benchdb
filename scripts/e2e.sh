@@ -114,7 +114,7 @@ echo "==> Playwright keystone (result ${RESULT_ID})"
 (
   cd web || exit 1
   if [ -z "${BENCHDB_E2E_SKIP_BROWSER_INSTALL:-}" ]; then
-    bunx playwright install chromium >/dev/null
+    bun run e2e:install >/dev/null
   fi
   BENCHDB_E2E_BASE_URL="$BASE_URL" BENCHDB_E2E_RESULT_ID="$RESULT_ID" bun run test:e2e
 )

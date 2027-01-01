@@ -1,10 +1,12 @@
 import { getBenchDB } from "../api/benchdb";
 import type { AxiosInstance } from "axios";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HistorySample, ZScoreStats } from "../api/benchdb";
 import { DEFAULT_TREND_QUERY, type TrendQuery } from "../router";
+import { formatDate, formatDateTime } from "../browse/transform";
 import TrendPage from "./TrendPage.svelte";
 
 const GET = vi.fn();
@@ -289,6 +291,63 @@ describe("TrendPage", () => {
     expect(screen.queryByText(/no points in the selected range/i)).not.toBeInTheDocument();
   });
 
+  it("gives the dates of the results in the range", async () => {
+    mockResultEntry(["2024-01-01", "2024-03-01", "2024-03-20"].map((day, i) => sample(`r${i}`, `${day}T12:00:00Z`)));
+    const { rerender } = render(TrendPage, { props: {
+      source: RESULT_SOURCE,
+      query: { ...DEFAULT_TREND_QUERY, range: { mode: "custom", from: "2024-02-20", to: "2024-03-10" } },
+    } });
+    const summary = await screen.findByLabelText("Trend summary");
+    const day = (iso: string) => formatDate(`${iso}T12:00:00Z`);
+    expect(summary).toHaveTextContent(`1 machine result 1 commit ${day("2024-03-01")} – ${day("2024-03-01")}`);
+    await rerender({ query: ALL_TREND_QUERY });
+    expect(summary).toHaveTextContent(`${day("2024-01-01")} – ${day("2024-03-20")}`);
+  });
+
+  it("tells when a commit was made from when it was measured", async () => {
+    mockResultEntry([sample("r1", "2024-06-03T12:00:00Z", 1, { result_timestamp: "2024-11-01T12:00:00Z" })]);
+    render(TrendPage, { props: { source: RESULT_SOURCE, query: DEFAULT_TREND_QUERY } });
+    expect(await screen.findByRole("columnheader", { name: "committed" })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: formatDateTime(Date.UTC(2024, 5, 3, 12)) }));
+    const panel = screen.getByRole("region", { name: "Selected point" });
+    expect(within(panel).getByText("measured").nextElementSibling).toHaveTextContent(formatDateTime(Date.UTC(2024, 10, 1, 12)));
+  });
+
+  it("starts with a range that has the linked result", async () => {
+    const shown = async (linked: string, query: TrendQuery = DEFAULT_TREND_QUERY) => {
+      mockResultEntry([sample("r1", linked), sample("r2", "2024-12-01T12:00:00Z")]);
+      const { unmount } = render(TrendPage, { props: { source: RESULT_SOURCE, query } });
+      await screen.findByRole("table");
+      const range = screen.getByRole("button", { name: /all time|last \d+ days/i }).textContent!.trim();
+      const linkedRow = screen.queryByRole("link", { name: "sha-r1" }) !== null;
+      unmount();
+      return [range, linkedRow];
+    };
+    expect(await shown("2024-11-01T12:00:00Z")).toEqual(["Last 90 days", true]);
+    expect(await shown("2024-05-15T12:00:00Z")).toEqual(["Last 365 days", true]);
+    expect(await shown("2022-05-15T12:00:00Z")).toEqual(["All time", true]);
+    const chosen: TrendQuery = { ...DEFAULT_TREND_QUERY, range: { mode: "relative", days: 90 } };
+    expect(await shown("2024-05-15T12:00:00Z", chosen)).toEqual(["Last 90 days", false]);
+  });
+
+  it("selects a point and sets it as baseline with the keyboard", async () => {
+    mockResultEntry([sample("r1", "2024-01-07T12:00:00Z"), sample("r2", "2024-01-08T12:00:00Z")]);
+    render(TrendPage, { props: { source: RESULT_SOURCE, query: DEFAULT_TREND_QUERY } });
+    const point = await screen.findByRole("button", { name: formatDateTime(Date.UTC(2024, 0, 7, 12)) });
+    const user = userEvent.setup();
+    while (document.activeElement !== point) {
+      await user.tab();
+      expect(document.body).not.toHaveFocus();
+    }
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("region", { name: "Selected point" })).toHaveFocus();
+    expect(point).toHaveAttribute("aria-pressed", "true");
+    for (let stops = 0; stops < 3; stops++) await user.tab();
+    expect(screen.getByRole("button", { name: "set baseline" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("baseline: sha-r1")).toBeInTheDocument();
+  });
+
   it("writes control changes to the URL, preserving the entry path", async () => {
     mockResultEntry([sample("r1", "2024-01-07T12:00:00Z")]);
     render(TrendPage, {
@@ -447,6 +506,20 @@ describe("TrendPage", () => {
     expect(screen.getByRole("region", { name: /history export/i })).toHaveTextContent(
       "benchdb history export r2 --server https://benchdb.example --output history.csv",
     );
+  });
+
+  it.each([[true, "copied"], [false, "copying failed"]])("copies the export command over plain HTTP: %s", async (works, message) => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    let selection = "";
+    document.execCommand = vi.fn(() => {
+      selection = document.querySelector("textarea")!.value;
+      return works;
+    });
+    mockResultEntry([sample("r1", "2024-01-07T12:00:00Z")]);
+    render(TrendPage, { props: { source: RESULT_SOURCE, query: ALL_TREND_QUERY, baseUrl: "https://benchdb.example" } });
+    await fireEvent.click(await screen.findByRole("button", { name: /copy export command/i }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(selection).toBe("benchdb history export r1 --server https://benchdb.example --output history.csv");
   });
 
   it("ignores a stale clipboard completion after the selected point changes", async () => {

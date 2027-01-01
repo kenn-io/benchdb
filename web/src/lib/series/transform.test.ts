@@ -57,6 +57,24 @@ function sample(over: Partial<HistorySample> = {}): HistorySample {
   };
 }
 
+describe("toSeriesPoints repetitions", () => {
+  const values = Array.from({ length: 5_000 }, (_, i) => (i * 7_919) % 5_000);
+
+  it("draws a selection of many repetitions, with the lowest and the highest", () => {
+    const { measurements } = toSeriesPoints([sample({ data: values })])[0]!;
+    expect(measurements.length).toBe(200);
+    expect(Math.min(...measurements)).toBe(0);
+    expect(Math.max(...measurements)).toBe(4_999);
+    expect(measurements.filter((value) => value < 2_500).length).toBe(100);
+  });
+
+  it("draws fewer for each result of a long series, and every one of a few", () => {
+    const long = toSeriesPoints(Array.from({ length: 2_000 }, (_, i) => sample({ data: i === 0 ? values : [3, 1, 2] })));
+    expect(long[0]!.measurements.length).toBe(20);
+    expect(long[1]!.measurements).toEqual([3, 1, 2]);
+  });
+});
+
 describe("toSeriesPoints zscore stats", () => {
   it("derives z from residual over stddev and carries the engine fields", () => {
     const [p] = toSeriesPoints([sample({ zscorestats: zs({ residual: 0.2, rolling_stddev: 0.05 }) })]);

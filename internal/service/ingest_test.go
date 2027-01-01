@@ -255,7 +255,7 @@ func TestSubmitSplitsTags(t *testing.T) {
 
 	req := machineReq(samples(1, 2, 3), "s")
 	req.Tags = map[string]any{
-		"name": "mybench", "cols": 2, "flag": true,
+		"name": "mybench", "cols": 2, "flag": true, "seed": uint64(1700000000000000001),
 		"empty": "", "nullv": nil, "keep": "yes",
 	}
 	res, err := ing.Submit(ctx, req)
@@ -272,7 +272,7 @@ func TestSubmitSplitsTags(t *testing.T) {
 	err = json.Unmarshal(tagsJSON, &tags)
 	require.NoError(t, err)
 	// name removed; empty/null dropped; primitives stringified Python-style.
-	want := map[string]any{"cols": "2", "flag": "True", "keep": "yes"}
+	want := map[string]any{"cols": "2", "flag": "True", "keep": "yes", "seed": "1700000000000000001"}
 	require.Len(t, tags, len(want))
 	for k, w := range want {
 		assert.Equalf(t, w, tags[k], "tag %s", k)
