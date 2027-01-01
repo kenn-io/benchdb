@@ -61,11 +61,11 @@ export function shortNames(names: readonly string[]): Map<string, string> {
   return new Map(all.map((name) => [name, name.slice(start.length) || name]));
 }
 
-/** timesBest is how many times the best value of its row a cell takes, or null for the best one. */
+/** timesBest is a cell's value as a multiple of the best one in its row, or null for
+ * the best one: 3 for three times as long, and 0.25 for a quarter of the throughput. */
 export function timesBest(cell: TableCell): number | null {
   if (cell.best || cell.from_best_percent === null || cell.from_best_percent <= -100) return null;
-  const ratio = 1 + cell.from_best_percent / 100;
-  return cell.less_is_better ? ratio : 1 / ratio;
+  return 1 + cell.from_best_percent / 100;
 }
 
 /** behindBest is by how many percent a cell is worse than the best one of its

@@ -115,6 +115,13 @@ it("says how many times the best each machine takes, and names each table", asyn
   expect(screen.queryByText(/left out/)).toBeNull();
 });
 
+it("names the benchmark of a single table, and says that older versions are left out", async () => {
+  answer.data = { ...byVersion, older_commits: true };
+  show();
+  expect(await screen.findByRole("heading", { name: "suite-total" })).toBeInTheDocument();
+  expect(screen.getByText("Older versions, and rows without a newer result, are left out")).toBeInTheDocument();
+});
+
 it("shows why a table failed, and tries again", async () => {
   answer = { status: 422, data: { detail: "the table is too large" } };
   show();

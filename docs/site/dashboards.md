@@ -144,8 +144,9 @@ Each cell is the newest result for its row and column, and links to it.
   the result before it: green for better, red for worse, and no color below 3%.
   A change from 0 has no percentage, so the cell says **from 0**.
   The newest column also says how far it is behind the best one.
-- **Machines and tags** have no order in time. Each cell says how many times
-  the best result of its row it takes. Machines are compared as they are, each
+- **Machines and tags** have no order in time. Each cell gives its value as a
+  multiple of the best one in its row: **3× best** is three times as long, and
+  **0.25× best** is a quarter of the throughput. Machines are compared as they are, each
   with its own system and compiler. Between the values of a tag, only results
   with the same hardware and `context` as the newest one compare.
 - **"other setup"** stands in place of a change if the compiler or another part
@@ -176,8 +177,9 @@ their commits. Results without this tag stay out of the table.
 | `columns` | yes | See above. Rows and columns have to differ, and only one of them can be commits or a run tag. |
 | `commits` | no | How many of the newest commits to look at, at most 1000. Without it: 10 if rows or columns are commits, 500 with a run tag, and 100 otherwise. With a run tag, only commits that have it count. |
 
-A table can have 500 rows and 50 columns. If there are more versions, the newest
-50 stay, and rows without a result in them are left out.
+A table can have 500 rows and 50 columns. If there are more commits or versions
+than that, the newest ones stay, and rows or columns without a result in them are
+left out. The page says so below the table.
 [`benchdb table`](cli-reference.md#benchdb-table) prints the same table as JSON,
 for scripts and agents.
 

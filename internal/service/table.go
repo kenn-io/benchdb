@@ -170,13 +170,14 @@ func (r *Reader) Table(ctx context.Context, q TableQuery) (*Table, error) {
 	if len(byFingerprint) > r.trendSeriesLimit {
 		return nil, fmt.Errorf("%w: more than %d; use a longer name, a later start, or fewer commits", ErrTooManySeries, r.trendSeriesLimit)
 	}
-	out.OlderCommits = history.OlderCommits
 	var position map[string]int
 	out.Commits, position = trendCommits(history.Rows)
 	entries := tableEntries(listed, byFingerprint, position)
-	if out.Parts, err = layOut(q, machines, out.Commits, entries); err != nil {
+	parts, trimmed, err := layOut(q, machines, out.Commits, entries)
+	if err != nil {
 		return nil, err
 	}
+	out.Parts, out.OlderCommits = parts, history.OlderCommits || trimmed
 	return out, nil
 }
 
@@ -313,8 +314,22 @@ func (a *axis) ordered() []string {
 	return keys
 }
 
-// layOut puts entries, newest first, into parts, rows, and columns.
-func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []tableEntry) ([]TablePart, error) {
+// keepNewest drops the oldest keys of an axis of time beyond limit, and then the
+// keys of the other axis that have no cell left. It reports whether it did.
+func keepNewest(times, others []string, limit int, hasCell func(time, other string) bool) (newest, left []string, trimmed bool) {
+	if len(times) <= limit {
+		return times, others, false
+	}
+	newest = times[len(times)-limit:]
+	left = slices.DeleteFunc(others, func(other string) bool {
+		return !slices.ContainsFunc(newest, func(time string) bool { return hasCell(time, other) })
+	})
+	return newest, left, true
+}
+
+// layOut puts entries, newest first, into parts, rows, and columns. It reports
+// whether it left out old commits or versions that do not fit.
+func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []tableEntry) (out []TablePart, trimmed bool, err error) {
 	has := func(property string) bool { return q.Rows == property || q.Columns == property }
 	var used []string // tags that an axis shows, so labels need not repeat them
 	for _, property := range []string{q.Rows, q.Columns} {
@@ -380,7 +395,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 		}
 	}
 	if len(parts) > maxTableParts {
-		return nil, fmt.Errorf("%w: %d benchmarks and machines get a table each, and %d is the limit; use a longer name or make them the rows",
+		return nil, false, fmt.Errorf("%w: %d benchmarks and machines get a table each, and %d is the limit; use a longer name or make them the rows",
 			ErrTableTooLarge, len(parts), maxTableParts)
 	}
 
@@ -388,21 +403,24 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 		return cmp.Or(cmp.Compare(a.asked, b.asked), compareNatural(a.label, b.label), compareNatural(a.benchmark, b.benchmark),
 			cmp.Compare(a.rank, b.rank), compareNatural(a.machine, b.machine))
 	})
-	out := make([]TablePart, 0, len(keys))
+	out = make([]TablePart, 0, len(keys))
 	for _, key := range keys {
 		found := parts[key]
 		rows, columns := found.rows.ordered(), found.columns.ordered()
-		if len(columns) > maxTableColumns && overTime(q.Columns) {
-			columns = columns[len(columns)-maxTableColumns:]
-			rows = slices.DeleteFunc(rows, func(row string) bool {
-				return !slices.ContainsFunc(columns, func(column string) bool {
-					_, ok := found.cells[[2]string{row, column}]
-					return ok
-				})
-			})
+		hasCell := func(row, column string) bool {
+			_, ok := found.cells[[2]string{row, column}]
+			return ok
 		}
+		var cut bool
+		switch {
+		case overTime(q.Columns):
+			columns, rows, cut = keepNewest(columns, rows, maxTableColumns, func(column, row string) bool { return hasCell(row, column) })
+		case overTime(q.Rows):
+			rows, columns, cut = keepNewest(rows, columns, maxTableRows, hasCell)
+		}
+		trimmed = trimmed || cut
 		if len(rows) > maxTableRows || len(columns) > maxTableColumns {
-			return nil, fmt.Errorf("%w: %d rows and %d columns, and the limit is %d and %d; use a longer name or fewer commits",
+			return nil, false, fmt.Errorf("%w: %d rows and %d columns, and the limit is %d and %d; use a longer name or fewer commits",
 				ErrTableTooLarge, len(rows), len(columns), maxTableRows, maxTableColumns)
 		}
 		one := TablePart{Benchmark: key.label, Machine: key.machine, Columns: make([]TableHeader, len(columns)), Rows: make([]TableRow, 0, len(rows))}
@@ -426,7 +444,7 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 		}
 		out = append(out, one)
 	}
-	return out, nil
+	return out, trimmed, nil
 }
 
 // setupOf says what has to be the same for two cells of a row to compare. Over

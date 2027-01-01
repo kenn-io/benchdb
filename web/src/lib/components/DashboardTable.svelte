@@ -115,7 +115,7 @@
       {@const sort = sorts[i] ?? DEFAULT_SORT}
       {@const name = partLabel(part)}
       <div class="part">
-        {#if table.parts.length > 1}<h3>{name}</h3>{/if}
+        {#if table.parts.length > 1 || (part.benchmark !== undefined && name !== section.title)}<h3>{name}</h3>{/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="panel scroller" role="region" tabindex="0" aria-label={name === "" ? section.title : name} {@attach newestFirst}>
           <table>
@@ -174,7 +174,11 @@
       </div>
     {/each}
     </div>
-    {#if table.older_commits && ordered}<p class="older">Older {propertyLabel(table.columns).toLowerCase()}s are left out</p>{/if}
+    {#if table.older_commits && ordered}
+      <p class="older">Older {propertyLabel(table.columns).toLowerCase()}s, and rows without a newer result, are left out</p>
+    {:else if table.older_commits && isOrdered(table.rows)}
+      <p class="older">Older {propertyLabel(table.rows).toLowerCase()}s are left out</p>
+    {/if}
   {/if}
 </section>
 

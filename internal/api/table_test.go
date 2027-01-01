@@ -169,6 +169,7 @@ func TestTableKeepsTheNewestVersionsAndTheRowsInThem(t *testing.T) {
 	assert.Len(t, columns, 50)
 	assert.Equal(t, []string{"1", "50"}, []string{columns[0], columns[49]})
 	assert.Equal(t, []string{"current", "occasional"}, rowLabels(table.Parts[0]))
+	assert.True(t, table.OlderCommits, "the reader learns that a version is missing")
 }
 
 func TestTableTakesTheSetupThatMeasuredACommitLast(t *testing.T) {

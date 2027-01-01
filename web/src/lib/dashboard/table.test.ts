@@ -45,9 +45,9 @@ describe("sorting a table", () => {
 });
 
 describe("the distance from the best", () => {
-  it("is a multiple of the best, whichever direction is better", () => {
+  it("is a multiple of the best, below 1 where higher is better", () => {
     expect(timesBest(cell(0, 3, { from_best_percent: 200 }))).toBeCloseTo(3);
-    expect(timesBest(cell(0, 25, { from_best_percent: -75, less_is_better: false }))).toBeCloseTo(4);
+    expect(timesBest(cell(0, 25, { from_best_percent: -75, less_is_better: false }))).toBeCloseTo(0.25);
     expect(timesBest(cell(0, 0, { from_best_percent: -100, less_is_better: false }))).toBeNull();
     expect(timesBest(cell(0, 1, { best: true, from_best_percent: 0 }))).toBeNull();
   });
