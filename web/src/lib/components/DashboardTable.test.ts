@@ -74,6 +74,16 @@ it("compares every machine across the versions", async () => {
   expect(screen.queryByRole("group", { name: "Y axis" })).toBeNull();
 });
 
+it("shows a change from 0 without a percentage", async () => {
+  answer.data = { ...byVersion, parts: [{ benchmark: "suite-total", columns: versions, rows: [{ label: "bench-01", commit: null, cells: [
+    cell(0, 0, { unit: "B", best: true, from_best_percent: 0 }), cell(1, 64, { unit: "B", previous: 0, status: "regressed" }),
+  ] }] }] };
+  show();
+  const first = await screen.findByRole("row", { name: /16-core server/ });
+  expect(first).toHaveTextContent(/0 B.*best.*64 B.*▲.*from 0 regressed$/);
+  expect(first).not.toHaveTextContent("%");
+});
+
 it("sorts by a version when its heading is clicked", async () => {
   show();
   await screen.findByRole("table");

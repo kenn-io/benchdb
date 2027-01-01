@@ -152,10 +152,11 @@
                         <a href={appURL(href)} title={about(cell, part)} class:strong={cell.best} onclick={(event) => go(event, href)}>{formatMeasurement(cell.value, cell.unit)}</a>
                         <span class="notes">
                           {#if cell.best}<span class="best">best</span>{/if}
-                          {#if cell.change_percent !== null}
+                          {#if cell.change_percent !== null || cell.status === "improved" || cell.status === "regressed"}
+                            <!-- A change from 0 has no percentage. -->
                             <span class="change {cell.status}">
-                              {#if cell.status !== "unchanged"}<span aria-hidden="true">{cell.change_percent < 0 ? "▼" : "▲"}</span>{/if}
-                              {percent(cell.change_percent)}{#if cell.status !== "unchanged"}<span class="sr-only"> {cell.status}</span>{/if}
+                              {#if cell.status !== "unchanged"}<span aria-hidden="true">{(cell.change_percent ?? cell.value) < 0 ? "▼" : "▲"}</span>{/if}
+                              {cell.change_percent === null ? "from 0" : percent(cell.change_percent)}{#if cell.status !== "unchanged"}<span class="sr-only">{` ${cell.status}`}</span>{/if}
                             </span>
                           {:else if cell.status === "setup_changed"}<span class="change">other setup</span>
                           {/if}

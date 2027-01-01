@@ -224,7 +224,8 @@ benchdb table --server URL --repository https://github.com/org/repo \
 
 A row lists only the cells that have a result. `column` says where a cell
 belongs, `change_percent` and `status` compare it with the result before it, and
-`from_best_percent` with the best one in its row. It is the table that a
+`from_best_percent` with the best one in its row. A percentage is null if the
+value it compares with is 0. It is the table that a
 [dashboard](dashboards.md#compare-in-a-table) shows.
 
 ### `benchdb dashboards`

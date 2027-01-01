@@ -8946,7 +8946,7 @@ type TableCell struct {
 	// Best No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them.
 	Best bool `json:"best"`
 
-	// ChangePercent Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.
+	// ChangePercent Change since the previous column. Positive means a higher value. Null without one, if the setup changed in between, or if the previous value is 0.
 	ChangePercent *float64 `json:"change_percent"`
 
 	// Column Index into columns.
@@ -8955,7 +8955,7 @@ type TableCell struct {
 	// Commit Index into commits.
 	Commit int64 `json:"commit"`
 
-	// FromBestPercent Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one.
+	// FromBestPercent Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one, or if the best value is 0.
 	FromBestPercent *float64 `json:"from_best_percent"`
 	LessIsBetter    bool     `json:"less_is_better"`
 

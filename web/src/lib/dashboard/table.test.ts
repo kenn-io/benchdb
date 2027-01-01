@@ -45,6 +45,10 @@ describe("the distance from the best", () => {
 
   it("has no verdict below 3 percent", () => {
     expect(behindBest(cell(0, 1, { from_best_percent: 2.9 }))).toBeNull();
+    // 3% in seconds: 0.103 is that much more than 0.1, and 1.03 than 1.
+    for (const best of [0.1, 1]) {
+      expect(behindBest(cell(0, 1, { from_best_percent: ((best * 1.03 - best) / best) * 100 }))).toBeCloseTo(3);
+    }
     expect(behindBest(cell(0, 1, { from_best_percent: 6 }))).toBe(6);
     expect(behindBest(cell(0, 1, { from_best_percent: -6, less_is_better: false }))).toBe(6);
   });

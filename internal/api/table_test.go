@@ -18,7 +18,9 @@ import (
 
 func getTable(t *testing.T, tapi humatest.TestAPI, query url.Values) service.Table {
 	t.Helper()
-	query.Set("repository", defaultRepo)
+	if !query.Has("repository") {
+		query.Set("repository", defaultRepo)
+	}
 	resp := tapi.Get("/api/table?" + query.Encode())
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	var table service.Table
@@ -246,6 +248,54 @@ func TestTableOfHigherIsBetterTurnsAround(t *testing.T) {
 	assert.Equal(t, []string{"none", "improved", "regressed"}, []string{cells[0].Status, cells[1].Status, cells[2].Status})
 	assert.True(t, cells[1].Best)
 	assert.InDelta(t, -25, *cells[2].FromBestPercent, 1e-9)
+}
+
+func TestTableJudgesAChangeTheSameInEveryUnit(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	changes := map[string]struct {
+		unit   string
+		values [2]float64
+		status string
+	}{
+		"tenths":      {"s", [2]float64{0.1, 0.103}, "regressed"},
+		"seconds":     {"s", [2]float64{1, 1.03}, "regressed"},
+		"nanoseconds": {"ns", [2]float64{100_000_000, 103_000_000}, "regressed"},
+		"smaller":     {"s", [2]float64{1, 1.0299}, "unchanged"},
+		"faster":      {"s", [2]float64{0.1, 0.097}, "improved"},
+		"allocations": {"B", [2]float64{0, 64}, "regressed"},
+		"none":        {"B", [2]float64{0, 0}, "unchanged"},
+	}
+	for name, change := range changes {
+		for i, value := range change.values {
+			seedResult(t, tapi, seedOpts{name: name, unit: change.unit, sha: "c" + shaN(i), ts: day(i + 1), data: []float64{value}, runID: name + shaN(i)})
+		}
+	}
+	table := getTable(t, tapi, url.Values{"name": {"*"}, "rows": {"benchmark"}, "columns": {"commit"}})
+	require.Len(t, table.Parts, 1)
+	require.Len(t, table.Parts[0].Rows, len(changes))
+	for _, row := range table.Parts[0].Rows {
+		name, _, _ := strings.Cut(row.Label, " ")
+		before, after := row.Cells[0], row.Cells[1]
+		assert.Equal(t, changes[name].status, after.Status, name)
+		if name == "allocations" {
+			assert.Nil(t, after.ChangePercent, "a change from 0 has no percentage")
+			assert.Nil(t, after.FromBestPercent)
+			assert.True(t, before.Best)
+			assert.False(t, after.Best)
+			continue
+		}
+		assert.NotNil(t, after.ChangePercent, name)
+	}
+}
+
+func TestTableTakesEveryFormOfARepositoryAddress(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	seedResult(t, tapi, seedOpts{name: "bench", sha: "c1", ts: day(1), data: []float64{1}})
+	for _, repository := range []string{"git@github.com:org/repo", defaultRepo + "/", "https://user:secret@github.com/org/repo"} {
+		table := getTable(t, tapi, url.Values{"repository": {repository}, "name": {"bench"}, "rows": {"benchmark"}, "columns": {"machine"}})
+		assert.Len(t, table.Parts, 1, repository)
+		assert.Equal(t, defaultRepo, table.Repository, "the address as it is stored")
+	}
 }
 
 func TestTableRefusesWhatItCannotLayOut(t *testing.T) {

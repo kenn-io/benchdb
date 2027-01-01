@@ -142,6 +142,7 @@ Each cell is the newest result for its row and column, and links to it.
 
 - **Commits and run tags go from old to new.** Each cell shows its change from
   the result before it: green for better, red for worse, and no color below 3%.
+  A change from 0 has no percentage, so the cell says **from 0**.
   The newest column also says how far it is behind the best one.
 - **Machines and tags** have no order in time. Each cell says how many times
   the best result of its row it takes. Machines are compared as they are, each

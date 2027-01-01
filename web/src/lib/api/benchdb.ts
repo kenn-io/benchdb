@@ -1384,7 +1384,7 @@ export interface TableCell {
   /** No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them. */
   best: boolean;
   /**
-     * Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between.
+     * Change since the previous column. Positive means a higher value. Null without one, if the setup changed in between, or if the previous value is 0.
      * @nullable
      */
   change_percent: number | null;
@@ -1393,7 +1393,7 @@ export interface TableCell {
   /** Index into commits. */
   commit: number;
   /**
-     * Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one.
+     * Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one, or if the best value is 0.
      * @nullable
      */
   from_best_percent: number | null;

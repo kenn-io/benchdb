@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/storage"
 )
 
@@ -38,6 +39,10 @@ const (
 
 	// minChangePercent is the smallest change with a status, as for a lasting change.
 	minChangePercent = 3
+	// percentRounding is more than the error of a calculated percentage. Without
+	// it, a change of exactly 3 percent can have a status in nanoseconds and none
+	// in seconds, which have no exact float64.
+	percentRounding = 1e-9
 )
 
 // ErrTableTooLarge reports a table with too many rows, columns, or parts.
@@ -99,11 +104,11 @@ type TableCell struct {
 	Commit       int     `json:"commit" doc:"Index into commits."`
 
 	Previous      *int     `json:"previous" doc:"Column of the result before this one in the row, if the columns are commits or a run tag. Null for the first one."`
-	ChangePercent *float64 `json:"change_percent" doc:"Change since the previous column. Positive means a higher value. Null without one, or if the setup changed in between."`
+	ChangePercent *float64 `json:"change_percent" doc:"Change since the previous column. Positive means a higher value. Null without one, if the setup changed in between, or if the previous value is 0."`
 	Status        string   `json:"status" enum:"regressed,improved,unchanged,setup_changed,none" doc:"What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column."`
 
 	Best            bool     `json:"best" doc:"No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them."`
-	FromBestPercent *float64 `json:"from_best_percent" doc:"Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one."`
+	FromBestPercent *float64 `json:"from_best_percent" doc:"Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one, or if the best value is 0."`
 
 	setup string // cells with the same one compare
 	age   int    // 0 is the newest result of the table
@@ -130,6 +135,7 @@ func (r *Reader) Table(ctx context.Context, q TableQuery) (*Table, error) {
 	if err := checkTableProperties(q.Rows, q.Columns); err != nil {
 		return nil, err
 	}
+	q.Repository = commit.NormalizeRepoURL(q.Repository) // as results store it
 	out := &Table{Repository: q.Repository, Rows: q.Rows, Columns: q.Columns, Commits: []TrendCommit{}, Parts: []TablePart{}}
 	machines := q.Machines
 	if len(machines) == 0 {
@@ -455,8 +461,8 @@ func compareCells(cells []TableCell, ordered bool) {
 			cell.Previous = new(before.Column)
 			cell.Status = "setup_changed"
 			if before.setup == cell.setup {
-				change := changePercent(before.Value, cell.Value)
-				cell.ChangePercent, cell.Status = &change, changeStatus(change, cell.LessIsBetter)
+				cell.ChangePercent = changePercent(before.Value, cell.Value)
+				cell.Status = changeStatus(before.Value, cell.Value, cell.LessIsBetter)
 			}
 		}
 		if cell.Unit == newest.Unit && cell.setup == newest.setup {
@@ -474,22 +480,29 @@ func compareCells(cells []TableCell, ordered bool) {
 	}).Value
 	for _, cell := range comparable {
 		cell.Best = cell.Value == best
-		cell.FromBestPercent = new(changePercent(best, cell.Value))
+		cell.FromBestPercent = changePercent(best, cell.Value)
 	}
 }
 
-func changePercent(before, after float64) float64 {
-	if before == after {
-		return 0
-	}
-	return clampInf((after - before) / math.Abs(before) * 100)
-}
-
-func changeStatus(percent float64, lessIsBetter bool) string {
+// changePercent returns nil for a change from 0, which has no size in percent.
+func changePercent(before, after float64) *float64 {
 	switch {
-	case math.Abs(percent) < minChangePercent:
+	case before == after:
+		return new(0.0)
+	case before == 0:
+		return nil
+	default:
+		return new(clampInf((after - before) / math.Abs(before) * 100))
+	}
+}
+
+// changeStatus says what a change means. Every change from 0 counts.
+func changeStatus(before, after float64, lessIsBetter bool) string {
+	percent := changePercent(before, after)
+	switch {
+	case percent != nil && math.Abs(*percent) < minChangePercent-percentRounding:
 		return "unchanged"
-	case (percent < 0) == lessIsBetter:
+	case (after < before) == lessIsBetter:
 		return statusImproved
 	default:
 		return statusRegressed
