@@ -54,6 +54,9 @@ function lookbackIndication(lookback: NonNullable<LookbackAnalysis>): string {
   if (fromBaseline !== null && Math.abs(fromBaseline) < lookback.baseline_z_threshold) {
     return `outside the band, but within ${lookback.baseline_z_threshold}σ of its baseline (z ${fromBaseline.toFixed(2)})`;
   }
+  if (fromBaseline !== null && Math.sign(fromBaseline) !== Math.sign(lookback.z_score)) {
+    return `outside the band, but ${fromBaseline > 0 ? "better" : "worse"} than its baseline (z ${fromBaseline.toFixed(2)})`;
+  }
   return "outside the band, but within 2% of its baseline";
 }
 

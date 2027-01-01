@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"math"
+
+	"go.kenn.io/benchdb/internal/stats"
 )
 
 // TolerancePolicy is stored in optional_benchmark_info.tolerance. Absolute is
@@ -90,7 +92,7 @@ func resolveTolerance(info map[string]any, unit string) (TolerancePolicy, error)
 func (p TolerancePolicy) evaluate(reference, measured float64) *ChangeTolerance {
 	minimum := math.Max(*p.Absolute, math.Abs(reference)*(*p.RelativePercent/100))
 	delta := measured - reference
-	within := math.Abs(delta) <= minimum
+	within := !stats.Differs(measured, reference, minimum)
 	if math.IsInf(delta, 0) { // half the difference always fits
 		within = math.Abs(measured/2-reference/2) <= math.Max(*p.Absolute/2, math.Abs(reference)/2*(*p.RelativePercent/100))
 	}

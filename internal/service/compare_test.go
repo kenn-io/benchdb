@@ -109,7 +109,8 @@ func TestLookbackWorseThanHistoryUsesTheUnroundedScoreStrictly(t *testing.T) {
 	}
 
 	assert.False(t, analyze(rounded).WorseThanHistory, "the real score %v does not exceed %v", exact, rounded)
-	assert.True(t, analyze(exact-1e-9).WorseThanHistory)
+	assert.False(t, analyze(exact).WorseThanHistory, "a score at the threshold does not cross it")
+	assert.True(t, analyze(exact-1e-6).WorseThanHistory)
 }
 
 // TestCompareAcrossSeriesUsesTheBaselineWindow compares a result from a new
