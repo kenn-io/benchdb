@@ -128,7 +128,7 @@ lasting changes. This lists the changes since `v1.1.0` on one machine:
 
 ```bash
 since=$(benchdb releases --repository "$REPOSITORY" |
-  jq -r '.releases[] | select(.version == "v1.1.0").committed_at')
+  jq -r 'first(.releases[] | select(.version == "v1.1.0").committed_at) // error("no release v1.1.0")') &&
 benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' |
   jq --arg since "$since" '.commits as $commits | .series[]
     | {name, steps: [.steps[] | select($commits[.previous_commit].timestamp >= $since)
@@ -136,10 +136,11 @@ benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' |
     | select(.steps != [])'
 ```
 
-A change lies between two measured commits, `previous_commit` and `commit`. If the
-release is between them, the change can be older than the release, and this list
-leaves it out. Do not pass the release to `--since` instead: a change needs
-four results before it, so the first ones after the release would be missed.
+It stops if the server does not know the release. A change lies between two
+measured commits, `previous_commit` and `commit`. If the release is between
+them, the change can be older than the release, and this list leaves it out. Do
+not pass the release to `--since` instead: a change needs four results before
+it, so the first ones after the release would be missed.
 
 ## When sources disagree
 

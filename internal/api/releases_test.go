@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"testing"
@@ -58,7 +60,13 @@ func TestListReleases(t *testing.T) {
 	assert.Contains(t, raw, `"releases":[]`)
 
 	failure = errors.New("token abc may not read this")
-	code, _, raw = list(source, defaultRepo)
+	var logged bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	code, _, raw = list(source, "https://user:secret@github.com/org/repo")
 	assert.Equal(t, http.StatusBadGateway, code)
 	assert.NotContains(t, raw, "abc")
+	assert.Contains(t, logged.String(), defaultRepo)
+	assert.NotContains(t, logged.String(), "secret")
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/service"
 )
 
@@ -24,7 +25,7 @@ func (h *ReadHandler) getReleases(ctx context.Context, in *ListReleasesInput) (*
 	list, err := h.reader.ListReleases(ctx, in.Repository)
 	if errors.Is(err, service.ErrReleasesUnavailable) {
 		// The cause can name what the server's credentials may not read.
-		slog.WarnContext(ctx, "list releases", "repository", in.Repository, "error", err)
+		slog.WarnContext(ctx, "list releases", "repository", commit.NormalizeRepoURL(in.Repository), "error", err)
 		return nil, huma.Error502BadGateway(service.ErrReleasesUnavailable.Error() + "; try again in a minute")
 	}
 	if err != nil {

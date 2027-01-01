@@ -149,8 +149,9 @@
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();
     const place = event.clientX - box.left;
     // A pixel can hold several commits, and the line marks one of them.
-    const release = releases.find((mark) => Math.abs(x(mark.at) - place) <= REACH);
-    if (release !== undefined) return release.at;
+    const away = (mark: ReleaseMark) => Math.abs(x(mark.at) - place);
+    const release = [...releases].sort((a, b) => away(a) - away(b))[0];
+    if (release !== undefined && away(release) <= REACH) return release.at;
     const at = Math.floor(((place - LEFT) / (box.width - LEFT)) * commits.length);
     return Math.max(0, Math.min(commits.length - 1, at));
   }

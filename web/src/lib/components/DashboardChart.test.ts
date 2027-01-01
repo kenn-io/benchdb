@@ -18,13 +18,16 @@ it("picks the release whose line is clicked where a pixel holds several commits"
   const onpick = vi.fn();
   render(DashboardChart, { props: {
     row, commits, color: "blue", height: 120, cursor: null, baseAt: null, onpoint: vi.fn(), onpick,
-    releases: [{ at: 250, releases: [{ version: "v1.0", sha: "c250", measured: true }] }],
+    releases: [250, 253].map((at) => ({ at, releases: [{ version: `v1.${at}`, sha: `c${at}`, measured: true }] })),
   } });
   const clickAt = async (clientX: number) => {
     await fireEvent.click(screen.getByRole("img"), { clientX });
     return onpick.mock.lastCall![0];
   };
-  expect(await clickAt(206)).toBe(250);
+  // Their lines are at 204.3 and 206.1.
   expect(await clickAt(202)).toBe(250);
+  expect(await clickAt(205)).toBe(250);
+  expect(await clickAt(206)).toBe(253);
+  expect(await clickAt(208)).toBe(253);
   expect(await clickAt(210)).toBe(260);
 });
