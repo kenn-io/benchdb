@@ -351,6 +351,9 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, query []byte, rota
 	}
 
 	switch {
+	case resp.StatusCode == http.StatusOK && query != nil && quotaError(body):
+		retryable, ferr := c.handleRateLimit(resp, position, rotations)
+		return nil, retryable, ferr
 	case resp.StatusCode == http.StatusOK:
 		return body, false, nil
 	case resp.StatusCode == http.StatusForbidden && bytes.Contains(body, []byte("Resource not accessible")):
@@ -370,6 +373,25 @@ func (c *GitHubClient) attempt(ctx context.Context, u string, query []byte, rota
 	default:
 		return nil, false, fmt.Errorf("unexpected github response %d for %s: %.150s", resp.StatusCode, u, string(body))
 	}
+}
+
+// quotaError reports whether the answer to a query is that the token has no
+// quota left, which GitHub says with the status 200.
+func quotaError(body []byte) bool {
+	var answer struct {
+		Errors []struct {
+			Type string `json:"type"`
+		} `json:"errors"`
+	}
+	if !bytes.Contains(body, []byte("RATE_LIMIT")) || json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	for _, one := range answer.Errors {
+		if strings.HasPrefix(one.Type, "RATE_LIMIT") { // RATE_LIMITED or RATE_LIMIT
+			return true
+		}
+	}
+	return false
 }
 
 // token returns the current auth token, or "" when unauthenticated, and the

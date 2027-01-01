@@ -51,7 +51,8 @@
       if (mine !== token) return;
       [dashboard, offered] = [loaded, machines];
       // The charts do not wait for the marks, and are complete without them.
-      releases = await loadReleases(client, loaded.repository).then((found) => (mine === token ? found : releases), () => []);
+      const found = await loadReleases(client, loaded.repository).catch(() => []);
+      if (mine === token) releases = found;
     } catch (err) {
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
     }

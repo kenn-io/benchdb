@@ -38,6 +38,8 @@
   const DATE_WIDTH = 52;
   const LABEL_GAP = 3;
   const LABEL_CHARACTER = 5.8;
+  /** How close to a release's line the pointer means the release. */
+  const REACH = 3;
 
   const values = $derived(row.pieces.flatMap((piece) => piece.points.map((point) => point.value)));
   const ratio = $derived(span !== null && span > 0 && values.length > 0 && values.every((value) => value > 0));
@@ -145,7 +147,11 @@
 
   function commitAt(event: MouseEvent): number {
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();
-    const at = Math.floor(((event.clientX - box.left - LEFT) / (box.width - LEFT)) * commits.length);
+    const place = event.clientX - box.left;
+    // A pixel can hold several commits, and the line marks one of them.
+    const release = releases.find((mark) => Math.abs(x(mark.at) - place) <= REACH);
+    if (release !== undefined) return release.at;
+    const at = Math.floor(((place - LEFT) / (box.width - LEFT)) * commits.length);
     return Math.max(0, Math.min(commits.length - 1, at));
   }
 </script>
@@ -207,7 +213,7 @@
   .break { stroke: var(--c-step-marker); stroke-dasharray: 3 3; }
   .base { stroke: var(--c-accent); }
   .release line { stroke: var(--c-text-faint); opacity: 0.6; }
-  .release .reach { stroke: transparent; stroke-width: 9; }
+  .release .reach { stroke: transparent; stroke-width: 6; }
   .version { fill: var(--c-text-muted); stroke: var(--c-surface); stroke-width: 3; paint-order: stroke; }
   .cursor { stroke: var(--c-text-muted); }
   .point { fill: var(--line); stroke: var(--c-surface); stroke-width: 1.5; }

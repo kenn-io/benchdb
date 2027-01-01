@@ -205,8 +205,8 @@ The charts mark every release of the project with a thin line and its version.
 
 A release is a Git tag that is only a version number: `v2.1.0`, `2.1`, or
 `2026.12.23`. Candidates such as `v2.1.0-rc1` and other tags do not count.
-BenchDB reads the newest 500 tags from GitHub and looks for new ones every ten
-minutes while someone uses the page. This needs the server's
+BenchDB reads the newest 500 tags from GitHub. A new release shows up within ten
+minutes, when you load the page. This needs the server's
 [GitHub credentials](operations.md). Without them, for a project that is not on
 GitHub, and for a private one that the operator did not allow, there are no
 lines and no switch.

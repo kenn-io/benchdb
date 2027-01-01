@@ -89,7 +89,7 @@ func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	var fail atomic.Bool
 	provider, srv := releaseProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
-			_, _ = fmt.Fprint(w, `{"errors":[{"type":"RATE_LIMIT","message":"API rate limit exceeded"}]}`)
+			_, _ = fmt.Fprint(w, `{"data":null,"errors":[{"type":"INTERNAL","message":"something went wrong"}]}`)
 			return
 		}
 		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag("v1.0", "c1", "2026-01-01T00:00:00Z")))
@@ -116,7 +116,7 @@ func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	expect(2)
 
 	_, err := list("org/other")
-	require.ErrorContains(t, err, "API rate limit exceeded")
+	require.ErrorContains(t, err, "something went wrong")
 	_, err = list("org/other")
 	require.Error(t, err)
 	assert.Len(t, srv.Requests(), 3, "a failure is not repeated at once")
@@ -126,4 +126,25 @@ func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	found, err := list("org/other")
 	require.NoError(t, err)
 	assert.Equal(t, 1, found)
+}
+
+func TestReleasesUseTheNextTokenWhenOneHasNoQuotaLeft(t *testing.T) {
+	srv := githubtest.NewServer(t)
+	srv.Mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer spent-token" {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			_, _ = fmt.Fprint(w, `{"errors":[{"type":"RATE_LIMIT","message":"API rate limit already exceeded"}]}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag("v1.0", "c1", "2026-01-01T00:00:00Z")))
+	})
+	list := func(tokens string) (int, error) {
+		releases, err := commit.NewGitHubProvider(commit.NewGitHubClient(tokens, srv.URL), 5*time.Second, nil).Releases(t.Context(), "https://github.com/org/repo")
+		return len(releases), err
+	}
+	found, err := list("spent-token,good-token")
+	require.NoError(t, err)
+	assert.Equal(t, 1, found)
+	_, err = list("spent-token")
+	require.ErrorContains(t, err, "quota exhausted")
 }
