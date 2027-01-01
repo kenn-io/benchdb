@@ -488,6 +488,7 @@ func resultListRowsFromRows(rows []SelectBenchmarkResultsRow) []storage.ResultLi
 			Data:                  r.Data,
 			Error:                 r.Error,
 			HistoryFingerprint:    r.HistoryFingerprint,
+			CommitRepoUrl:         r.CommitRepoUrl,
 			CaseName:              r.CaseName,
 			CaseTags:              r.CaseTags,
 			CommitSha:             r.CommitSha,

@@ -303,7 +303,8 @@ export interface TrendTooltip {
 
 const metadataDisplayLimit = 6;
 
-function metadataValue(value: unknown): string {
+/** metadataValue renders one value of run tags or info, which can be nested. */
+export function metadataValue(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === null || typeof value === "number" || typeof value === "boolean") {
     return String(value);

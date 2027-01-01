@@ -68,7 +68,7 @@ describe("BatchPage", () => {
     expect(screen.getAllByRole("link", { name: /run-b/i })[0]).toHaveAttribute("href", "/runs/run-b");
     expect(screen.getByRole("link", { name: "Open CI report for run run-b" })).toHaveAttribute(
       "href",
-      "/ci/report?repository=https%3A%2F%2Fgithub.com%2Fapache%2Farrow&commit_sha=abcdef123456&run_ids=run-b&baseline=fork_point",
+      "/ci/report?repository=https%3A%2F%2Fgithub.com%2Fapache%2Farrow&commit_sha=abcdef123456&run_ids=run-b&baseline=parent",
     );
     expect(screen.getAllByRole("link", { name: /tpch/i })[0]).toHaveAttribute("href", "/results/r3");
     expect(screen.getAllByText("query_id TPCH-09").length).toBeGreaterThan(0);
@@ -103,10 +103,12 @@ describe("BatchPage", () => {
 
     render(BatchPage, { props: { batchId: "batch-a" } });
     await waitFor(() => screen.getByText("result r1"));
+    expect(screen.getByLabelText("Batch summary")).toHaveTextContent("First 1 result 1 run 0 errors");
 
     await fireEvent.click(screen.getByRole("button", { name: /load more/i }));
     await waitFor(() => expect(screen.getByText("result r2")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
+    expect(screen.getByLabelText("Batch summary")).toHaveTextContent(/^2 results 2 runs/);
     const batchContext = screen.getByText("repository").closest("section");
     expect(batchContext).not.toBeNull();
     expect(within(batchContext!).getByText("https://github.com/apache/arrow")).toBeInTheDocument();

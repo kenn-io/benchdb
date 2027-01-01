@@ -2096,6 +2096,9 @@ components:
           type: object
         commit:
           $ref: "#/components/schemas/ListCommit"
+        commit_repo_url:
+          description: The repository that the submitter named, also when the result has no commit.
+          type: string
         has_error:
           type: boolean
         history_fingerprint:
@@ -2138,6 +2141,7 @@ components:
         - history_fingerprint
         - case_name
         - case_tags
+        - commit_repo_url
         - commit
         - has_error
       type: object

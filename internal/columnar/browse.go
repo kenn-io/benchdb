@@ -23,12 +23,12 @@ AND ($3::VARCHAR IS NULL OR run_reason=$3) AND ($4::TIMESTAMP IS NULL OR "timest
 AND ($5::TIMESTAMP IS NULL OR "timestamp"<=$5) AND ($6::VARCHAR IS NULL OR id<$6)
 ORDER BY id DESC LIMIT $7`
 	return readReferenced(ctx, s, scope, page, `SELECT br.id,br.run_id,br.run_reason,br.run_tags,br.batch_id,br."timestamp",
-br.unit,br.data,br.error,br.history_fingerprint,cs.name,cs.tags,c.sha,c.repository,c.message,
+br.unit,br.data,br.error,br.history_fingerprint,br.commit_repo_url,cs.name,cs.tags,c.sha,c.repository,c.message,
 c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
 FROM @results br JOIN @case cs ON cs.id=br.case_id LEFT JOIN @commit c ON c.id=br.commit_id
 ORDER BY br.id DESC`, []any{p.RunID, p.BatchID, p.RunReason, p.Earliest, p.Latest, p.Cursor, p.PageSize}, func(row rowScanner) (out storage.ResultListRow, err error) {
 		err = row.Scan(&out.ID, &out.RunID, &out.RunReason, &out.RunTags, &out.BatchID, &out.Timestamp,
-			&out.Unit, nullableFloats{&out.Data}, &out.Error, &out.HistoryFingerprint, &out.CaseName,
+			&out.Unit, nullableFloats{&out.Data}, &out.Error, &out.HistoryFingerprint, &out.CommitRepoUrl, &out.CaseName,
 			&out.CaseTags, &out.CommitSha, &out.CommitRepository, &out.CommitMessage, &out.CommitAuthorName,
 			&out.CommitAuthorLogin, &out.CommitAuthorAvatar, &out.CommitTimestamp, &out.CommitIsDefaultBranch)
 		return

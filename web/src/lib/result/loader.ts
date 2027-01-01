@@ -4,6 +4,7 @@ import { formatDate, tagsText } from "../browse/transform";
 import { formatMeasurement } from "../format";
 import {
   baselineOverrideOf,
+  metadataValue,
   orderSamplesForChart,
   toSeriesPoints,
   type BaselineOverride,
@@ -59,6 +60,7 @@ export interface ResultViewModel {
   timesCountText: string | null;
   historyExportHref: string;
   beginsDistributionChange: boolean;
+  excludedFromHistory: boolean;
   /** selectedBaseline is the baseline fixed from this result, if any. */
   selectedBaseline: BaselineOverride | null;
   jsonBlocks: JSONBlock[];
@@ -147,6 +149,7 @@ export function resultViewModelFromDetail(
     timesCountText: valueCountText(d.times, 1),
     historyExportHref: `/api/history/${encodeURIComponent(d.id)}`,
     beginsDistributionChange: changeAnnotations["begins_distribution_change"] === true,
+    excludedFromHistory: changeAnnotations["exclude_from_history"] === true,
     selectedBaseline: baselineOverrideOf(changeAnnotations),
     jsonBlocks: [
       { label: "tags", value: jsonText(d.tags) },
@@ -183,7 +186,7 @@ function formatRepositoryLabel(repository: string): string | null {
 function compactTagsText(tags: Record<string, unknown>): string {
   return Object.keys(tags)
     .sort()
-    .map((k) => `${k}=${compactTagValue(String(tags[k]))}`)
+    .map((k) => `${k}=${compactTagValue(metadataValue(tags[k]))}`)
     .join(" · ");
 }
 

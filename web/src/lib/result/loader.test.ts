@@ -101,6 +101,11 @@ describe("loadResult", () => {
     expect(vm.runTagsText).toBe("name=commit:2315161817ad…5921e05a");
   });
 
+  it("shows nested run tags", async () => {
+    const vm = await loadResult(fakeClient({ ...detail, run_tags: { matrix: { os: "linux" }, attempt: 2 } }), "r1");
+    expect(vm.runTagsText).toBe('attempt=2 · matrix={"os":"linux"}');
+  });
+
   it("renders an errored result with a dash SVS and the error payload", async () => {
     const vm = await loadResult(
       fakeClient({ ...detail, single_value_summary: null, error: { stack: "trace" } }),

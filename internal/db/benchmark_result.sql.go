@@ -364,6 +364,7 @@ SELECT
   br.data,
   br.error,
   br.history_fingerprint,
+  br.commit_repo_url,
   cs.name AS case_name,
   cs.tags AS case_tags,
   c.sha AS commit_sha,
@@ -408,6 +409,7 @@ type SelectBenchmarkResultsRow struct {
 	Data                  []*float64
 	Error                 []byte
 	HistoryFingerprint    string
+	CommitRepoUrl         string
 	CaseName              string
 	CaseTags              []byte
 	CommitSha             *string
@@ -454,6 +456,7 @@ func (q *Queries) SelectBenchmarkResults(ctx context.Context, arg SelectBenchmar
 			&i.Data,
 			&i.Error,
 			&i.HistoryFingerprint,
+			&i.CommitRepoUrl,
 			&i.CaseName,
 			&i.CaseTags,
 			&i.CommitSha,

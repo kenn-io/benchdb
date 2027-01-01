@@ -128,13 +128,13 @@ describe("RunPage", () => {
       .toHaveAttribute("href", "https://github.com/apache/arrow/commit/abcdef123456");
     expect(screen.getByRole("link", { name: "Open CI report for run run-a" })).toHaveAttribute(
       "href",
-      "/ci/report?repository=https%3A%2F%2Fgithub.com%2Fapache%2Farrow&commit_sha=abcdef123456&run_ids=run-a&baseline=fork_point",
+      "/ci/report?repository=https%3A%2F%2Fgithub.com%2Fapache%2Farrow&commit_sha=abcdef123456&run_ids=run-a&baseline=parent",
     );
 
     const summary = await screen.findByLabelText("CI report summary");
     expect(summary).toHaveTextContent("lookback regression detected");
     expect(GET).toHaveBeenCalledWith("/api/ci/report", { params: {
-      repository: "https://github.com/apache/arrow", commit_sha: "abcdef123456", run_ids: "run-a", baseline: "fork_point",
+      repository: "https://github.com/apache/arrow", commit_sha: "abcdef123456", run_ids: "run-a", baseline: "parent",
     } });
     const comparisons = screen.getByRole("region", { name: "Run run-a" });
     expect(within(comparisons).getByText("+50.0% worse")).toBeInTheDocument();

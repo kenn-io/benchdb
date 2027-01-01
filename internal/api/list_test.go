@@ -71,6 +71,15 @@ func TestListResultsMarksOffBranchCommit(t *testing.T) {
 	}
 }
 
+func TestListResultsNamesTheRepositoryOfAResultWithoutACommit(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	seedResult(t, tapi, seedOpts{ts: day(1), data: []float64{10}})
+	page := listResults(t, tapi, "")
+	require.Len(t, page.Results, 1)
+	assert.Nil(t, page.Results[0].Commit)
+	assert.Equal(t, defaultRepo, page.Results[0].CommitRepoURL)
+}
+
 func TestRecentRunsMarkDefaultBranchCommits(t *testing.T) {
 	tapi, pool, ctx := seedAPI(t)
 	seedResult(t, tapi, seedOpts{sha: "main-sha", ts: day(1), data: []float64{10}, runID: "main-run"})
