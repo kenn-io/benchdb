@@ -55,6 +55,13 @@ describe("lookbackText", () => {
     expect(lookbackText(lookback({ z_score: -6.3, baseline_z_score: -9 }))).toBe(
       "z -6.30 vs threshold 5 — outside the band, but within 2% of its baseline",
     );
+    // The baseline was an even slower run, so the contender did not make anything slower.
+    expect(lookbackText(lookback({ z_score: -6.3, baseline_z_score: 4 }))).toBe(
+      "z -6.30 vs threshold 5 — outside the band, but better than its baseline (z 4.00)",
+    );
+    expect(lookbackText(lookback({ z_score: 6.3, baseline_z_score: -4 }))).toBe(
+      "z 6.30 vs threshold 5 — outside the band, but worse than its baseline (z -4.00)",
+    );
   });
 
   it("renders n/a for a null verdict, never a fake zero", () => {

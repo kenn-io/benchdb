@@ -145,6 +145,30 @@ describe("ResultsPage", () => {
     );
   });
 
+  it("keeps the exact times of a link when another filter changes", async () => {
+    GET.mockResolvedValue({ status: 200, data: { results: [], next_page_cursor: null } });
+    render(ResultsPage, { props: { query: {
+      ...DEFAULT_RESULT_LIST_QUERY, earliestTimestamp: "2026-12-01T10:00:00Z", latestTimestamp: "2026-12-01T10:00:45.250Z",
+    } } });
+    await waitFor(() => screen.getByText(/no benchmark results match/i));
+    expect(screen.getByText("2026-12-01 10:00:45 UTC")).toBeInTheDocument();
+    if (screen.queryByLabelText(/run reason/i) === null) {
+      await fireEvent.click(screen.getByRole("button", { name: /exact result filters/i }));
+    }
+    // A click, unlike a submit event, also checks the fields as a browser does.
+    const apply = () => fireEvent.click(screen.getByRole("button", { name: /apply exact filters/i }));
+    const sent = () => new URLSearchParams(window.location.search);
+
+    await fireEvent.input(screen.getByLabelText(/run reason/i), { target: { value: "nightly" } });
+    await apply();
+    expect(sent().get("earliest_timestamp")).toBe("2026-12-01T10:00:00Z");
+    expect(sent().get("latest_timestamp")).toBe("2026-12-01T10:00:45.250Z");
+
+    await fireEvent.input(screen.getByLabelText(/latest result time/i), { target: { value: "2026-12-01T10:00:50" } });
+    await apply();
+    expect(sent().get("latest_timestamp")).toBe("2026-12-01T10:00:50Z");
+  });
+
   it("shows active result filters with clearable deep-link hrefs", async () => {
     GET.mockResolvedValueOnce({ status: 200,  data: { results: [], next_page_cursor: null } });
     render(ResultsPage, {

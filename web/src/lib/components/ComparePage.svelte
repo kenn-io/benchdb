@@ -11,7 +11,7 @@
 
   import { createBenchDBClient } from "../api/client";
   import { listSeries } from "../browse/loader";
-  import type { BrowseRow } from "../browse/transform";
+  import { mergeRows, type BrowseRow } from "../browse/transform";
   import {
     comparableTracks,
     defaultPair,
@@ -21,6 +21,7 @@
   } from "../compare/benchmark-picker";
   import { loadCompare, NotComparableError, type CompareViewModel } from "../compare/loader";
   import { lookbackText, pairwiseText, toleranceText } from "../compare/transform";
+  import { repositoryLabel } from "../repository";
   import { loadTrend } from "../series/loader";
   import {
     DEFAULT_BROWSE_QUERY,
@@ -56,6 +57,11 @@
   let seriesResults = $state<BrowseRow[]>([]);
   let seriesLoading = $state(false);
   let seriesError = $state<string | null>(null);
+  let nextCursor = $state<string | null>(null);
+  let moreLoading = $state(false);
+  let moreError = $state<string | null>(null);
+  /** Benchmarks of different projects can have the same name. */
+  let manyRepositories = $derived(new Set(seriesResults.map((row) => row.repository)).size > 1);
   let selectedSeries = $state<BrowseRow | null>(null);
   let comparisonTracks = $state<ComparableTrack[]>([]);
   let selectedTrackID = $state("");
@@ -73,6 +79,7 @@
 
   let reqToken = 0;
   let searchToken = 0;
+  let searchedFor = "";
   let commitToken = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -126,19 +133,41 @@
     const token = ++searchToken;
     seriesLoading = true;
     seriesError = null;
+    moreLoading = false;
+    moreError = null;
+    searchedFor = q;
     listSeries(client, { ...DEFAULT_BROWSE_QUERY, q })
       .then((page) => {
         if (token !== searchToken) return;
         seriesResults = page.rows;
+        nextCursor = page.nextCursor;
       })
       .catch((err: unknown) => {
         if (token !== searchToken) return;
         seriesError = err instanceof Error ? err.message : String(err);
         seriesResults = [];
+        nextCursor = null;
       })
       .finally(() => {
         if (token === searchToken) seriesLoading = false;
       });
+  }
+
+  async function loadMore() {
+    if (nextCursor === null || moreLoading) return;
+    const token = searchToken;
+    moreLoading = true;
+    moreError = null;
+    try {
+      const page = await listSeries(client, { ...DEFAULT_BROWSE_QUERY, q: searchedFor }, nextCursor);
+      if (token !== searchToken) return;
+      seriesResults = mergeRows(seriesResults, page.rows);
+      nextCursor = page.nextCursor;
+    } catch (err) {
+      if (token === searchToken) moreError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (token === searchToken) moreLoading = false;
+    }
   }
 
   function onSearchInput(value: string) {
@@ -249,6 +278,12 @@
     return value !== null && Number.isFinite(value) && value > 0 ? value : null;
   }
 
+  function metaText(row: BrowseRow, ...more: string[]): string {
+    return [manyRepositories ? repositoryLabel(row.repository) : "", row.paramsText, countText(row.machineNames.length, "machine"), ...more]
+      .filter((part) => part !== "")
+      .join(" · ");
+  }
+
   function countText(n: number, noun: string): string {
     return `${n.toLocaleString()} ${n === 1 ? noun : `${noun}s`}`;
   }
@@ -303,16 +338,18 @@
                 <li>
                   <button type="button" class="series-option" onclick={() => selectSeries(row)}>
                     <span class="series-name">{row.name}</span>
-                    <span class="series-meta">
-                      {[row.paramsText, countText(row.machineNames.length, "machine"), countText(row.pointCount, "point"), `latest ${row.svsText}`, row.commitDateText]
-                        .filter((part) => part !== "")
-                        .join(" · ")}
-                    </span>
+                    <span class="series-meta">{metaText(row, countText(row.pointCount, "point"), `latest ${row.svsText}`, row.commitDateText)}</span>
                   </button>
                 </li>
               {/each}
             </ul>
           </div>
+          {#if moreError !== null}<p class="error" role="alert">Failed to load more: {moreError}</p>{/if}
+          {#if nextCursor !== null}
+            <button type="button" class="button-pill more" onclick={loadMore} disabled={moreLoading || seriesLoading}>
+              {moreLoading ? "Loading…" : "Load more"}
+            </button>
+          {/if}
         {/if}
       </section>
     {:else}
@@ -321,11 +358,7 @@
           <span class="step-num done" aria-hidden="true">✓</span>
           <div>
             <h2>{selectedSeries.name}</h2>
-            <p class="series-meta">
-              {[selectedSeries.paramsText, countText(selectedSeries.machineNames.length, "machine")]
-                .filter((part) => part !== "")
-                .join(" · ")}
-            </p>
+            <p class="series-meta">{metaText(selectedSeries)}</p>
           </div>
         </div>
         <button type="button" class="button-pill" onclick={clearSeries}>Change benchmark</button>
@@ -658,6 +691,7 @@
   .step-head h2 {
     margin: 0;
     font-size: 0.98rem;
+    overflow-wrap: anywhere;
   }
   .step-head .series-meta {
     margin: 1px 0 0;
@@ -743,6 +777,11 @@
   .series-name {
     font-weight: 700;
     font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+  .more {
+    width: fit-content;
+    margin-top: 12px;
   }
   .series-meta {
     color: var(--c-text-muted);
@@ -865,6 +904,10 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .compare-subtitle span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .header-actions {
     display: flex;

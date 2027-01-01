@@ -23,12 +23,12 @@ AND ($3::VARCHAR IS NULL OR run_reason=$3) AND ($4::TIMESTAMP IS NULL OR "timest
 AND ($5::TIMESTAMP IS NULL OR "timestamp"<=$5) AND ($6::VARCHAR IS NULL OR id<$6)
 ORDER BY id DESC LIMIT $7`
 	return readReferenced(ctx, s, scope, page, `SELECT br.id,br.run_id,br.run_reason,br.run_tags,br.batch_id,br."timestamp",
-br.unit,br.data,br.error,br.history_fingerprint,cs.name,cs.tags,c.sha,c.repository,c.message,
+br.unit,br.data,br.error,br.history_fingerprint,br.commit_repo_url,cs.name,cs.tags,c.sha,c.repository,c.message,
 c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
 FROM @results br JOIN @case cs ON cs.id=br.case_id LEFT JOIN @commit c ON c.id=br.commit_id
 ORDER BY br.id DESC`, []any{p.RunID, p.BatchID, p.RunReason, p.Earliest, p.Latest, p.Cursor, p.PageSize}, func(row rowScanner) (out storage.ResultListRow, err error) {
 		err = row.Scan(&out.ID, &out.RunID, &out.RunReason, &out.RunTags, &out.BatchID, &out.Timestamp,
-			&out.Unit, nullableFloats{&out.Data}, &out.Error, &out.HistoryFingerprint, &out.CaseName,
+			&out.Unit, nullableFloats{&out.Data}, &out.Error, &out.HistoryFingerprint, &out.CommitRepoUrl, &out.CaseName,
 			&out.CaseTags, &out.CommitSha, &out.CommitRepository, &out.CommitMessage, &out.CommitAuthorName,
 			&out.CommitAuthorLogin, &out.CommitAuthorAvatar, &out.CommitTimestamp, &out.CommitIsDefaultBranch)
 		return
@@ -66,9 +66,8 @@ WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND run_id IN (SELECT unnest($
 // the search. Matching commits come from PostgreSQL; their archived results
 // are found through commit membership.
 func searchedRuns(ctx context.Context, snapshot *ReadSnapshot, p storage.RecentRunsParams) ([]string, error) {
-	pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(p.Search) + "%"
 	commits, err := collectRows(ctx, snapshot, `SELECT id FROM "commit" c
-WHERE (rtrim(c.repository,'/')||'/commit/'||c.sha) ILIKE $1 ESCAPE '!'`, []any{pattern}, scanString)
+WHERE (rtrim(c.repository,'/')||'/commit/'||c.sha) ILIKE $1 ESCAPE '!'`, []any{storage.ContainsPattern(p.Search)}, scanString)
 	if err != nil || len(commits) == 0 {
 		return nil, err
 	}
@@ -147,7 +146,7 @@ func scanRecentRun(row rowScanner) (out storage.RecentRunRow, err error) {
 const seriesWindowCandidatesSQL = `WITH matching AS (
 SELECT sc.* FROM archive_series_catalog sc
 JOIN "case" cs ON cs.id=sc.case_id JOIN hardware hw ON hw.id=sc.hardware_id
-WHERE ($3::VARCHAR IS NULL OR cs.name ILIKE '%'||$3||'%' OR cs.tags ILIKE '%'||$3||'%')
+WHERE ($3::VARCHAR IS NULL OR cs.name ILIKE $3 ESCAPE '!' OR replace(cs.tags::VARCHAR, '\\', chr(1)) ILIKE $6 ESCAPE '!')
 AND ($4::VARCHAR IS NULL OR hw.name=$4) AND ($5::VARCHAR IS NULL OR sc.commit_repo_url=$5))
 SELECT DISTINCT history_fingerprint FROM matching
 WHERE point_count>0 AND ($1::TIMESTAMP IS NULL OR commit_timestamp>=$1)
@@ -167,8 +166,9 @@ func seriesPageScope(ctx context.Context, snapshot *ReadSnapshot, p storage.Seri
 	if err := snapshot.staleSeries(ctx); err != nil {
 		return queryScope{}, err
 	}
+	name, tags := storage.SearchPatterns(p.Q)
 	fingerprints, err := collectRows(ctx, snapshot, seriesWindowCandidatesSQL,
-		[]any{p.ActiveSince, p.ActiveUntil, p.Q, p.Hardware, p.Repository}, scanString)
+		[]any{p.ActiveSince, p.ActiveUntil, name, p.Hardware, p.Repository, tags}, scanString)
 	return queryScope{Fingerprints: fingerprints}, err
 }
 
@@ -185,8 +185,9 @@ func (s *Store) SelectSeriesPage(ctx context.Context, p storage.SeriesListParams
 		if err := q.selectFacts(ctx, scope); err != nil {
 			return err
 		}
-		page, err := collectRows(ctx, q, seriesPageSQL(p), []any{p.Q, p.Hardware, p.Repository, p.Fingerprint,
-			p.ActiveSince, p.ActiveUntil, p.CursorTs, p.CursorFp, p.PageSize}, func(row rowScanner) (out seriesPageEntry, err error) {
+		name, tags := storage.SearchPatterns(p.Q)
+		page, err := collectRows(ctx, q, seriesPageSQL(p), []any{name, p.Hardware, p.Repository, p.Fingerprint,
+			p.ActiveSince, p.ActiveUntil, p.CursorTs, p.CursorFp, p.PageSize, tags}, func(row rowScanner) (out seriesPageEntry, err error) {
 			err = row.Scan(&out.fingerprint, &out.id, &out.commitTimestamp)
 			return
 		})
@@ -241,7 +242,7 @@ WHERE ` + historyMembership
 // seriesPageSQL selects a page of series whose members match the filters:
 // each series' fingerprint, newest matching member, and its commit time.
 func seriesPageSQL(p storage.SeriesListParams) string {
-	filters := `($1::VARCHAR IS NULL OR cs.name ILIKE '%'||$1||'%' OR cs.tags ILIKE '%'||$1||'%')
+	filters := `($1::VARCHAR IS NULL OR cs.name ILIKE $1 ESCAPE '!' OR replace(cs.tags::VARCHAR, '\\', chr(1)) ILIKE $10 ESCAPE '!')
 AND ($2::VARCHAR IS NULL OR m.machine_name=$2) AND ($3::VARCHAR IS NULL OR m.commit_repo_url=$3)`
 	cursor := `($7::TIMESTAMP IS NULL OR (m.commit_timestamp,m.history_fingerprint)<($7::TIMESTAMP,$8::VARCHAR))`
 	memberFilter, pageFilter := filters, cursor

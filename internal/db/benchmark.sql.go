@@ -21,12 +21,12 @@ WITH scoped AS (
   -- are never deleted. So only the name search needs to read cases.
   WHERE ($1::text IS NULL OR EXISTS (
       SELECT 1 FROM "case" cs WHERE cs.id = v.case_id
-        AND (cs.name ILIKE '%' || $1::text || '%' OR cs.tags::text ILIKE '%' || $1::text || '%')))
-    AND ($2::text IS NULL OR v.machine_name = $2::text)
-    AND ($3::text IS NULL OR v.repository = $3::text)
-    AND ($4::text IS NULL OR v.benchmark_id = $4::text)
-    AND ($5::timestamp IS NULL OR v.latest_commit_timestamp >= $5::timestamp)
-    AND ($6::timestamp IS NULL OR v.latest_commit_timestamp <= $6::timestamp)
+        AND (cs.name ILIKE $1::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE $2::text ESCAPE '!')))
+    AND ($3::text IS NULL OR v.machine_name = $3::text)
+    AND ($4::text IS NULL OR v.repository = $4::text)
+    AND ($5::text IS NULL OR v.benchmark_id = $5::text)
+    AND ($6::timestamp IS NULL OR v.latest_commit_timestamp >= $6::timestamp)
+    AND ($7::timestamp IS NULL OR v.latest_commit_timestamp <= $7::timestamp)
 ),
 benchmark AS (
   SELECT
@@ -41,7 +41,8 @@ ORDER BY b.status_rank
 `
 
 type CountBenchmarkStatusesParams struct {
-	Q           *string
+	NamePattern *string
+	TagsPattern *string
 	Hardware    *string
 	Repository  *string
 	BenchmarkID *string
@@ -58,7 +59,8 @@ type CountBenchmarkStatusesRow struct {
 // status filter and cursor.
 func (q *Queries) CountBenchmarkStatuses(ctx context.Context, arg CountBenchmarkStatusesParams) ([]CountBenchmarkStatusesRow, error) {
 	rows, err := q.db.Query(ctx, countBenchmarkStatuses,
-		arg.Q,
+		arg.NamePattern,
+		arg.TagsPattern,
 		arg.Hardware,
 		arg.Repository,
 		arg.BenchmarkID,
@@ -131,19 +133,19 @@ WITH scoped AS (
     CASE v.status WHEN 'regressed' THEN 0 WHEN 'improved' THEN 1 WHEN 'stable' THEN 2 ELSE 3 END AS status_rank
   FROM benchmark_verdict v
   JOIN "case" cs ON cs.id = v.case_id
-  WHERE ($3::text IS NULL OR cs.name ILIKE '%' || $3::text || '%' OR cs.tags::text ILIKE '%' || $3::text || '%')
-    AND ($4::text IS NULL OR v.machine_name = $4::text)
-    AND ($5::text IS NULL OR v.repository = $5::text)
-    AND ($6::text IS NULL OR v.benchmark_id = $6::text)
+  WHERE ($3::text IS NULL OR cs.name ILIKE $3::text ESCAPE '!' OR replace(cs.tags::text, '\\', chr(1)) ILIKE $4::text ESCAPE '!')
+    AND ($5::text IS NULL OR v.machine_name = $5::text)
+    AND ($6::text IS NULL OR v.repository = $6::text)
+    AND ($7::text IS NULL OR v.benchmark_id = $7::text)
     AND ($1::timestamp IS NULL OR v.latest_commit_timestamp >= $1::timestamp)
     AND ($2::timestamp IS NULL OR v.latest_commit_timestamp <= $2::timestamp)
     -- A benchmark ranks regressed, improved or stable only when one of its
     -- tracks has that status, so a filter on those statuses reads only such
     -- benchmarks and every track of each. Insufficient also covers tracks
     -- without one unit, so that filter reads every benchmark.
-    AND ($7::integer IS NULL OR $7::integer = 3 OR v.benchmark_id IN (
+    AND ($8::integer IS NULL OR $8::integer = 3 OR v.benchmark_id IN (
       SELECT r.benchmark_id FROM benchmark_verdict r
-      WHERE r.status = (ARRAY['regressed', 'improved', 'stable'])[$7::integer + 1]))
+      WHERE r.status = (ARRAY['regressed', 'improved', 'stable'])[$8::integer + 1]))
 ),
 benchmark AS (
   SELECT
@@ -163,14 +165,14 @@ benchmark AS (
 page AS (
   SELECT b.benchmark_id, b.repository, b.case_name, b.case_tags, b.unit, b.status_rank, b.machine_names
   FROM benchmark b
-  WHERE ($7::integer IS NULL OR b.status_rank = $7::integer)
+  WHERE ($8::integer IS NULL OR b.status_rank = $8::integer)
     AND (
-      $8::integer IS NULL
+      $9::integer IS NULL
       OR (b.status_rank, b.case_name COLLATE "C", b.benchmark_id COLLATE "C")
-         > ($8::integer, $9::text, $10::text)
+         > ($9::integer, $10::text, $11::text)
     )
   ORDER BY b.status_rank, b.case_name COLLATE "C", b.benchmark_id COLLATE "C"
-  LIMIT $11
+  LIMIT $12
 ),
 tracks AS MATERIALIZED (
   SELECT s.benchmark_id, s.machine_name, s.repository, s.point_count, s.unit, s.change_percent, s.status_fingerprint, s.latest_result_id, s.latest_result_timestamp, s.latest_commit_sha, s.latest_commit_timestamp, s.case_name, s.case_tags, s.status_rank, v.preview_points
@@ -248,7 +250,8 @@ ORDER BY p.status_rank, p.case_name COLLATE "C", p.benchmark_id COLLATE "C"
 type SelectBenchmarkPageParams struct {
 	ActiveSince *time.Time
 	ActiveUntil *time.Time
-	Q           *string
+	NamePattern *string
+	TagsPattern *string
 	Hardware    *string
 	Repository  *string
 	BenchmarkID *string
@@ -297,7 +300,8 @@ func (q *Queries) SelectBenchmarkPage(ctx context.Context, arg SelectBenchmarkPa
 	rows, err := q.db.Query(ctx, selectBenchmarkPage,
 		arg.ActiveSince,
 		arg.ActiveUntil,
-		arg.Q,
+		arg.NamePattern,
+		arg.TagsPattern,
 		arg.Hardware,
 		arg.Repository,
 		arg.BenchmarkID,

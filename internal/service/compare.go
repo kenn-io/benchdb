@@ -324,8 +324,8 @@ func movedFromBaseline(in lookbackInput, stddev *float64) (regressed, improved b
 		return false, false, z
 	}
 	large := stats.ExceedsMinimumChange(in.contSVS, in.baseSVS)
-	regressed = large && -*z >= stats.BaselineSigmaThreshold
-	improved = large && *z >= stats.BaselineSigmaThreshold
+	regressed = large && stats.AtLeastSigma(-*z, stats.BaselineSigmaThreshold)
+	improved = large && stats.AtLeastSigma(*z, stats.BaselineSigmaThreshold)
 	return regressed, improved, z
 }
 

@@ -125,10 +125,15 @@ export interface SortSpec {
 
 const SORT_ACCESSORS: Record<SortKey, (r: BrowseRow) => string | number | null> = {
   name: (r) => r.name,
-  svs: (r) => r.latestSVS,
+  svs: (r) => (r.latestSVS !== null && r.unit === "ns" ? r.latestSVS / 1e9 : r.latestSVS),
   points: (r) => r.pointCount,
   commit: (r) => r.commitTimestampMs,
 };
+
+/** unitGroup is the same for rows whose values compare. Times sort before any unit's name. */
+function unitGroup(row: BrowseRow): string {
+  return row.unit === "s" || row.unit === "ns" ? "" : (row.unit ?? "none");
+}
 
 const STATUS_ATTENTION: Record<SeriesStatus, number> = {
   regressed: 0,
@@ -140,7 +145,9 @@ const STATUS_ATTENTION: Record<SeriesStatus, number> = {
 /** sortRows orders the LOADED rows client-side. The default (null) puts
  * regressions first, then improvements, then the rest, each by name, so
  * related benchmarks such as `*-wall-time` and `*-cpu-time` stay together.
- * A null SVS sorts last in both directions. Pure: returns a copy. */
+ * A null SVS sorts last in both directions. Sorting by value keeps units
+ * together, times first, because a time and a size have no order. Pure: returns
+ * a copy. */
 export function sortRows(rows: BrowseRow[], sort: SortSpec | null): BrowseRow[] {
   if (sort === null) {
     return [...rows].sort((a, b) =>
@@ -154,6 +161,10 @@ export function sortRows(rows: BrowseRow[], sort: SortSpec | null): BrowseRow[] 
     const bv = get(b);
     if (av === null) return bv === null ? 0 : 1;
     if (bv === null) return -1;
+    if (sort.key === "svs") {
+      const units = unitGroup(a).localeCompare(unitGroup(b));
+      if (units !== 0) return units;
+    }
     if (typeof av === "string" && typeof bv === "string") return dir * av.localeCompare(bv);
     return dir * ((av as number) - (bv as number));
   });

@@ -72,9 +72,13 @@ describe("measurement formatting", () => {
     expect(clipboardMeasurementValue(52_651_400)).toBe("52651400");
   });
 
+  it("scales bytes per second like bytes", () => {
+    expect(formatMeasurement(1_849_000_000, "B/s")).toBe("1.849 GB/s");
+    expect(formatMeasurement(512, "B/s")).toBe("512 B/s");
+  });
+
   it("leaves other units unscaled", () => {
     expect(formatMeasurement(0.00007772, "i/s")).toBe("0.00007772 i/s");
-    expect(formatMeasurement(1_849_000_000, "B/s")).toBe("1,849,000,000 B/s");
     expect(formatMeasurement(0.005213, null)).toBe("0.005213");
   });
 });

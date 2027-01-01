@@ -86,6 +86,7 @@ SELECT
   br.data,
   br.error,
   br.history_fingerprint,
+  br.commit_repo_url,
   cs.name AS case_name,
   cs.tags AS case_tags,
   c.sha AS commit_sha,
