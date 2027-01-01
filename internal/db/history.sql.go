@@ -428,13 +428,14 @@ WITH members AS (
     WHERE dc.id = br.commit_id
       AND dc.sha = dc.fork_point_sha
       AND dc."timestamp" IS NOT NULL
-      AND ($2::timestamp IS NULL OR dc."timestamp" >= $2)
-      AND ($3::timestamp IS NULL OR dc."timestamp" <= $3)
+      AND ($3::timestamp IS NULL OR dc."timestamp" >= $3)
+      AND ($4::timestamp IS NULL OR dc."timestamp" <= $4)
     OFFSET 0
   ) c ON true
-  WHERE br.history_fingerprint = ANY($4::text[])
+  WHERE br.history_fingerprint = ANY($5::text[])
     AND br.error IS NULL
     AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+    AND ($1::text = '' OR jsonb_typeof(br.run_tags->$1::text) IN ('string', 'number', 'boolean'))
 ), ranked AS (
   SELECT id, history_fingerprint, sha, message, commit_timestamp,
     dense_rank() OVER (ORDER BY commit_timestamp DESC, sha COLLATE "C" DESC) AS newest
@@ -442,9 +443,9 @@ WITH members AS (
 ), kept AS (
   SELECT DISTINCT history_fingerprint
   FROM ranked
-  WHERE newest <= $1::bigint
+  WHERE newest <= $2::bigint
   ORDER BY history_fingerprint
-  LIMIT $5::bigint
+  LIMIT $6::bigint
 )
 SELECT
   br.id,
@@ -454,15 +455,18 @@ SELECT
   r.sha AS commit_sha,
   r.message AS commit_message,
   r.commit_timestamp,
-  EXISTS (SELECT 1 FROM ranked o WHERE o.newest > $1::bigint) AS older_commits
+  br."timestamp",
+  (CASE WHEN $1::text = '' THEN '' ELSE COALESCE(br.run_tags->>$1::text, '') END)::text AS run_tag,
+  EXISTS (SELECT 1 FROM ranked o WHERE o.newest > $2::bigint) AS older_commits
 FROM ranked r
 JOIN benchmark_result_local br ON br.id = r.id
-WHERE r.newest <= $1::bigint
+WHERE r.newest <= $2::bigint
   AND r.history_fingerprint IN (SELECT history_fingerprint FROM kept)
 ORDER BY br.history_fingerprint, r.commit_timestamp, br.id
 `
 
 type SelectTrendRowsParams struct {
+	RunTag              string
 	Commits             int64
 	Since               *time.Time
 	Until               *time.Time
@@ -478,6 +482,8 @@ type SelectTrendRowsRow struct {
 	CommitSha          string
 	CommitMessage      string
 	CommitTimestamp    *time.Time
+	Timestamp          time.Time
+	RunTag             string
 	OlderCommits       bool
 }
 
@@ -488,6 +494,7 @@ type SelectTrendRowsRow struct {
 // more commits.
 func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams) ([]SelectTrendRowsRow, error) {
 	rows, err := q.db.Query(ctx, selectTrendRows,
+		arg.RunTag,
 		arg.Commits,
 		arg.Since,
 		arg.Until,
@@ -509,6 +516,8 @@ func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams
 			&i.CommitSha,
 			&i.CommitMessage,
 			&i.CommitTimestamp,
+			&i.Timestamp,
+			&i.RunTag,
 			&i.OlderCommits,
 		); err != nil {
 			return nil, err
@@ -522,14 +531,14 @@ func (q *Queries) SelectTrendRows(ctx context.Context, arg SelectTrendRowsParams
 }
 
 const selectTrendSeries = `-- name: SelectTrendSeries :many
-SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, hw.hash AS hardware_hash, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
 FROM benchmark_result_local br
 JOIN hardware hw ON hw.id = br.hardware_id
 JOIN "case" cs ON cs.id = br.case_id
 JOIN context ctx ON ctx.id = br.context_id
 JOIN commit c ON c.id = br.commit_id
 WHERE br.commit_repo_url = $1
-  AND hw.name = $2
+  AND ($2::text[] IS NULL OR hw.name = ANY($2::text[]))
   AND br.error IS NULL
   AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
   AND c.sha = c.fork_point_sha
@@ -541,24 +550,26 @@ ORDER BY br.history_fingerprint
 
 type SelectTrendSeriesParams struct {
 	Repository string
-	Hardware   string
+	Machines   []string
 	Since      *time.Time
 	Until      *time.Time
 }
 
 type SelectTrendSeriesRow struct {
 	HistoryFingerprint string
+	HardwareName       string
+	HardwareHash       string
 	CaseName           string
 	CaseTags           []byte
 	ContextTags        []byte
 }
 
-// The series with a history member on the machine within the time bounds. It
-// reads no measurements.
+// The series with a history member on the machines, or on any without a list,
+// within the time bounds. It reads no measurements.
 func (q *Queries) SelectTrendSeries(ctx context.Context, arg SelectTrendSeriesParams) ([]SelectTrendSeriesRow, error) {
 	rows, err := q.db.Query(ctx, selectTrendSeries,
 		arg.Repository,
-		arg.Hardware,
+		arg.Machines,
 		arg.Since,
 		arg.Until,
 	)
@@ -571,6 +582,8 @@ func (q *Queries) SelectTrendSeries(ctx context.Context, arg SelectTrendSeriesPa
 		var i SelectTrendSeriesRow
 		if err := rows.Scan(
 			&i.HistoryFingerprint,
+			&i.HardwareName,
+			&i.HardwareHash,
 			&i.CaseName,
 			&i.CaseTags,
 			&i.ContextTags,

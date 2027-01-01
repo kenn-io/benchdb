@@ -2248,6 +2248,47 @@ func TestTrendsCommandSendsItsFlagsAndPrintsTheAnswer(t *testing.T) {
 	assert.JSONEq(t, `{"repository":"https://github.com/org/repo","hardware":"bench-01","older_commits":true,"commits":[],"series":[]}`, stdout.String())
 }
 
+func TestTableCommandUsageErrorsExitTwo(t *testing.T) {
+	complete := []string{"table", "--server", "http://h", "--repository", "r", "--name", "suite-*", "--rows", "machine", "--columns", "commit"}
+	tests := map[string][]string{"positional arg": append(slices.Clone(complete), "unexpected")}
+	for i := 1; i < len(complete); i += 2 {
+		tests["missing "+complete[i]] = slices.Concat(complete[:i], complete[i+2:])
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			assert.Equal(t, 2, run(args, &stdout, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), "Usage:")
+		})
+	}
+}
+
+func TestTableCommandSendsItsFlagsAndPrintsTheAnswer(t *testing.T) {
+	const answer = `{"repository":"https://github.com/org/repo","rows":"machine","columns":"run_tags.version","older_commits":false,
+"commits":[{"sha":"abc","timestamp":"2026-01-01T00:00:00Z","title":"Release 1.0"}],
+"parts":[{"benchmark":"suite-total","columns":[{"label":"0.9","commit":null},{"label":"1.0","commit":0}],"rows":[{"label":"bench-01","commit":null,"cells":[
+{"column":1,"value":2.5,"unit":"s","less_is_better":true,"result_id":"r1","commit":0,"previous":null,"change_percent":null,"status":"none","best":false,"from_best_percent":null}]}]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/table", r.URL.Path)
+		assert.Equal(t, url.Values{
+			"repository": {"https://github.com/org/repo"}, "hardware": {"bench-02", "bench-01"}, "name": {"total", "suite-*"},
+			"rows": {"machine"}, "columns": {"run_tags.version"}, "since": {"2026-01-01T00:00:00Z"}, "commits": {"50"},
+		}, r.URL.Query())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"table", "--server", srv.URL, "--repository", "https://github.com/org/repo", "--hardware", "bench-02", "--hardware", "bench-01",
+		"--name", "total", "--name", "suite-*", "--rows", "machine", "--columns", "run_tags.version", "--since", "2026-01-01T00:00:00Z", "--commits", "50",
+	}, &stdout, &stderr)
+	require.Equal(t, 0, code, stderr.String())
+	assert.JSONEq(t, answer, stdout.String(), "a column without a result has no cell, so nobody reads a zero")
+}
+
 func TestHistoryExportCommandUsageErrorsExitTwo(t *testing.T) {
 	tests := []struct {
 		name string

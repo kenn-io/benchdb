@@ -1185,6 +1185,9 @@ components:
           items:
             type: string
           type: array
+        table:
+          $ref: "#/components/schemas/DashboardTable"
+          description: Shows the newest results in a table instead of charts.
         title:
           description: Heading of the group.
           type: string
@@ -1194,6 +1197,23 @@ components:
       required:
         - title
         - benchmarks
+      type: object
+    DashboardTable:
+      additionalProperties: false
+      properties:
+        columns:
+          description: The property that the columns have. Commits and run tags go from old to new, and each cell shows its change from the column before.
+          type: string
+        commits:
+          description: How many of the newest commits count. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100.
+          format: int64
+          type: integer
+        rows:
+          description: "The property that the rows have: benchmark, machine, commit, tags.NAME, or run_tags.NAME."
+          type: string
+      required:
+        - rows
+        - columns
       type: object
     ErrorDetail:
       additionalProperties: false
@@ -2709,6 +2729,168 @@ components:
         - github
         - run_id
         - timestamp
+      type: object
+    Table:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/Table.json
+          format: uri
+          readOnly: true
+          type: string
+        columns:
+          description: The property that the columns have, as in the request.
+          type: string
+        commits:
+          description: The commits that the table looked at, oldest first.
+          items:
+            $ref: "#/components/schemas/TrendCommit"
+          type: array
+        older_commits:
+          description: Older commits in the requested range were left out.
+          type: boolean
+        parts:
+          description: One table for each benchmark, unless rows or columns are benchmarks, and for each machine, unless they are machines.
+          items:
+            $ref: "#/components/schemas/TablePart"
+          type: array
+        repository:
+          type: string
+        rows:
+          description: The property that the rows have, as in the request.
+          type: string
+      required:
+        - repository
+        - rows
+        - columns
+        - older_commits
+        - commits
+        - parts
+      type: object
+    TableCell:
+      additionalProperties: false
+      properties:
+        best:
+          description: No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them.
+          type: boolean
+        change_percent:
+          description: Change since the previous column. Positive means a higher value. Null without one, if the setup changed in between, or if the previous value is 0.
+          format: double
+          type:
+            - number
+            - "null"
+        column:
+          description: Index into columns.
+          format: int64
+          type: integer
+        commit:
+          description: Index into commits.
+          format: int64
+          type: integer
+        from_best_percent:
+          description: Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one, or if the best value is 0.
+          format: double
+          type:
+            - number
+            - "null"
+        less_is_better:
+          type: boolean
+        previous:
+          description: Column of the result before this one in the row, if the columns are commits or a run tag. Null for the first one.
+          format: int64
+          type:
+            - integer
+            - "null"
+        result_id:
+          type: string
+        status:
+          description: "What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time."
+          enum:
+            - regressed
+            - improved
+            - unchanged
+            - setup_changed
+            - none
+          type: string
+        unit:
+          type: string
+        value:
+          description: Single value summary. Of several results for the commit, the middle one. Times are in seconds, also if they were submitted in nanoseconds.
+          format: double
+          type: number
+      required:
+        - column
+        - value
+        - unit
+        - less_is_better
+        - result_id
+        - commit
+        - previous
+        - change_percent
+        - status
+        - best
+        - from_best_percent
+      type: object
+    TableHeader:
+      additionalProperties: false
+      properties:
+        commit:
+          description: "For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else."
+          format: int64
+          type:
+            - integer
+            - "null"
+        label:
+          type: string
+      required:
+        - label
+        - commit
+      type: object
+    TablePart:
+      additionalProperties: false
+      properties:
+        benchmark:
+          description: The benchmark of all cells, with its tags. Empty if rows or columns are benchmarks.
+          type: string
+        columns:
+          description: Commits and run tags from old to new, benchmarks and machines in the order of the request, everything else by name.
+          items:
+            $ref: "#/components/schemas/TableHeader"
+          type: array
+        machine:
+          description: The machine of all cells. Empty if rows or columns are machines.
+          type: string
+        rows:
+          description: Ordered like the columns.
+          items:
+            $ref: "#/components/schemas/TableRow"
+          type: array
+      required:
+        - columns
+        - rows
+      type: object
+    TableRow:
+      additionalProperties: false
+      properties:
+        cells:
+          description: The columns that have a result, from left to right.
+          items:
+            $ref: "#/components/schemas/TableCell"
+          type: array
+        commit:
+          description: "For a commit or a run tag, the newest commit with it: an index into commits. Null for everything else."
+          format: int64
+          type:
+            - integer
+            - "null"
+        label:
+          type: string
+      required:
+        - cells
+        - label
+        - commit
       type: object
     TokenView:
       additionalProperties: false
@@ -4617,6 +4799,99 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Service Unavailable
       summary: Storage usage and maintenance status
+  /api/table:
+    get:
+      operationId: get-table
+      parameters:
+        - description: Repository URL.
+          explode: false
+          in: query
+          name: repository
+          required: true
+          schema:
+            description: Repository URL.
+            minLength: 1
+            type: string
+        - description: Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+          explode: true
+          in: query
+          name: name
+          required: true
+          schema:
+            description: Benchmark name. * stands for any text, as in suite-*. Repeat it for several names.
+            items:
+              type: string
+            maxItems: 50
+            minItems: 1
+            type:
+              - array
+              - "null"
+        - description: "The property that the rows have: benchmark, machine, commit, tags.NAME for a tag of the benchmark, or run_tags.NAME for a tag of the run, such as run_tags.version."
+          explode: false
+          in: query
+          name: rows
+          required: true
+          schema:
+            description: "The property that the rows have: benchmark, machine, commit, tags.NAME for a tag of the benchmark, or run_tags.NAME for a tag of the run, such as run_tags.version."
+            type: string
+        - description: The property that the columns have. The same choices as for rows.
+          explode: false
+          in: query
+          name: columns
+          required: true
+          schema:
+            description: The property that the columns have. The same choices as for rows.
+            type: string
+        - description: Hardware name, in the order in which the table shows them. Repeat it for several. Without any, every machine with results counts.
+          explode: true
+          in: query
+          name: hardware
+          schema:
+            description: Hardware name, in the order in which the table shows them. Repeat it for several. Without any, every machine with results counts.
+            items:
+              type: string
+            maxItems: 20
+            type:
+              - array
+              - "null"
+        - description: Only commits at or after this instant, RFC3339.
+          explode: false
+          in: query
+          name: since
+          schema:
+            description: Only commits at or after this instant, RFC3339.
+            type: string
+        - description: Only commits at or before this instant, RFC3339.
+          explode: false
+          in: query
+          name: until
+          schema:
+            description: Only commits at or before this instant, RFC3339.
+            type: string
+        - description: Look at this many of the newest commits. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100. With a run tag, only commits with this tag count.
+          explode: false
+          in: query
+          name: commits
+          schema:
+            description: Look at this many of the newest commits. Defaults to 10 if rows or columns are commits, to 500 with a run tag, and else to 100. With a run tag, only commits with this tag count.
+            format: int64
+            maximum: 1000
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Table"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: Lay out the newest results of a group of benchmarks by two of their properties, such as machine and version
   /api/tokens:
     get:
       operationId: list-tokens

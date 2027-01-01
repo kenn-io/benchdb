@@ -14,6 +14,12 @@ func Differs(value, reference, limit float64) bool {
 	return math.Abs(value-reference) > limit+rounding*math.Max(math.Abs(value), math.Abs(reference))
 }
 
+// AtLeastPercent reports whether a change of this many percent, up or down, is at
+// or above limit.
+func AtLeastPercent(percent, limit float64) bool {
+	return math.Abs(percent) >= limit*(1-rounding)
+}
+
 // AtLeastSigma reports whether z is at or above a number of standard deviations.
 func AtLeastSigma(z, sigma float64) bool {
 	return z >= sigma*(1-sigmaRounding)

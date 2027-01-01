@@ -127,16 +127,16 @@ WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
 ORDER BY br.history_fingerprint, c."timestamp", br.id;
 
 -- name: SelectTrendSeries :many
--- The series with a history member on the machine within the time bounds. It
--- reads no measurements.
-SELECT DISTINCT br.history_fingerprint, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
+-- The series with a history member on the machines, or on any without a list,
+-- within the time bounds. It reads no measurements.
+SELECT DISTINCT br.history_fingerprint, hw.name AS hardware_name, hw.hash AS hardware_hash, cs.name AS case_name, cs.tags AS case_tags, ctx.tags AS context_tags
 FROM benchmark_result_local br
 JOIN hardware hw ON hw.id = br.hardware_id
 JOIN "case" cs ON cs.id = br.case_id
 JOIN context ctx ON ctx.id = br.context_id
 JOIN commit c ON c.id = br.commit_id
 WHERE br.commit_repo_url = sqlc.arg('repository')
-  AND hw.name = sqlc.arg('hardware')
+  AND (sqlc.narg('machines')::text[] IS NULL OR hw.name = ANY(sqlc.narg('machines')::text[]))
   AND br.error IS NULL
   AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
   AND c.sha = c.fork_point_sha
@@ -167,6 +167,7 @@ WITH members AS (
   WHERE br.history_fingerprint = ANY(sqlc.arg('history_fingerprints')::text[])
     AND br.error IS NULL
     AND (br.change_annotations->'exclude_from_history') IS DISTINCT FROM 'true'::jsonb
+    AND (sqlc.arg('run_tag')::text = '' OR jsonb_typeof(br.run_tags->sqlc.arg('run_tag')::text) IN ('string', 'number', 'boolean'))
 ), ranked AS (
   SELECT id, history_fingerprint, sha, message, commit_timestamp,
     dense_rank() OVER (ORDER BY commit_timestamp DESC, sha COLLATE "C" DESC) AS newest
@@ -186,6 +187,8 @@ SELECT
   r.sha AS commit_sha,
   r.message AS commit_message,
   r.commit_timestamp,
+  br."timestamp",
+  (CASE WHEN sqlc.arg('run_tag')::text = '' THEN '' ELSE COALESCE(br.run_tags->>sqlc.arg('run_tag')::text, '') END)::text AS run_tag,
   EXISTS (SELECT 1 FROM ranked o WHERE o.newest > sqlc.arg('commits')::bigint) AS older_commits
 FROM ranked r
 JOIN benchmark_result_local br ON br.id = r.id

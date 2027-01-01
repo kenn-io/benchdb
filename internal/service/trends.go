@@ -96,7 +96,7 @@ func (r *Reader) Trends(ctx context.Context, q TrendQuery) (*Trends, error) {
 	commits = min(commits, trendCommitsMax)
 	q.Repository = commit.NormalizeRepoURL(q.Repository)
 
-	listed, err := r.trendSeries(ctx, q)
+	listed, err := r.trendSeries(ctx, q, []string{q.Hardware})
 	if err != nil {
 		return nil, err
 	}
@@ -172,23 +172,33 @@ func (r *Reader) countCandidates(ctx context.Context, trends *Trends) error {
 	return nil
 }
 
-// trendSeries lists the series whose benchmark name matches one of the query's.
-func (r *Reader) trendSeries(ctx context.Context, q TrendQuery) ([]storage.TrendSeriesRow, error) {
-	patterns := make([]string, len(q.Names))
-	for i, name := range q.Names {
-		patterns[i] = strings.ReplaceAll(regexp.QuoteMeta(name), `\*`, ".*")
-	}
-	name, err := regexp.Compile(`(?s)\A(?:` + strings.Join(patterns, "|") + `)\z`)
+// trendSeries lists the series on machines, or on any without a list, whose
+// benchmark name matches one of the query's.
+func (r *Reader) trendSeries(ctx context.Context, q TrendQuery, machines []string) ([]storage.TrendSeriesRow, error) {
+	name, err := namePattern(q.Names...)
 	if err != nil {
-		return nil, fmt.Errorf("compile benchmark names: %w", err)
+		return nil, err
 	}
 	series, err := r.store.SelectTrendSeries(ctx, storage.TrendSeriesParams{
-		Repository: q.Repository, Hardware: q.Hardware, Since: q.Since, Until: q.Until,
+		Repository: q.Repository, Machines: machines, Since: q.Since, Until: q.Until,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list trend series: %w", err)
 	}
 	return slices.DeleteFunc(series, func(row storage.TrendSeriesRow) bool { return !name.MatchString(row.CaseName) }), nil
+}
+
+// namePattern matches the names of benchmarks, in which * stands for any text.
+func namePattern(names ...string) (*regexp.Regexp, error) {
+	patterns := make([]string, len(names))
+	for i, name := range names {
+		patterns[i] = strings.ReplaceAll(regexp.QuoteMeta(name), `\*`, ".*")
+	}
+	pattern, err := regexp.Compile(`(?s)\A(?:` + strings.Join(patterns, "|") + `)\z`)
+	if err != nil {
+		return nil, fmt.Errorf("compile benchmark names: %w", err)
+	}
+	return pattern, nil
 }
 
 // trendCommits returns the commits of the rows, oldest first, and their indexes.

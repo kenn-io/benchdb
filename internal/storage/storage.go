@@ -111,7 +111,7 @@ type Store interface {
 	SelectTrendSeries(ctx context.Context, p TrendSeriesParams) ([]TrendSeriesRow, error)
 	// SelectTrendRows returns the requested fingerprints' history members at
 	// their newest commits, ordered by fingerprint and then commit time. Rows
-	// carry only the measurements and the commit.
+	// carry only the measurements, their time, the commit, and the run tag.
 	SelectTrendRows(ctx context.Context, p TrendRowsParams) (TrendRows, error)
 	// CountCommitsBetween counts, for each range, the commits after its earlier
 	// one, up to and including its later one. It leaves out a range whose
@@ -728,6 +728,8 @@ type HistoryRow struct {
 	CommitRepository      string
 	CommitMessage         string
 	CommitTimestamp       *time.Time
+	// RunTag is the value of the run tag that TrendRowsParams asks for.
+	RunTag string
 }
 
 // CompareResultRow is the per-result input to the compare endpoint: SVS inputs,
@@ -856,9 +858,11 @@ type SeriesMembersParams struct {
 }
 
 // TrendSeriesParams selects the series of one repository on one machine.
+// TrendSeriesParams selects series of one repository. Without Machines, every
+// machine counts.
 type TrendSeriesParams struct {
 	Repository string
-	Hardware   string
+	Machines   []string
 	Since      *time.Time
 	Until      *time.Time
 }
@@ -866,6 +870,8 @@ type TrendSeriesParams struct {
 // TrendSeriesRow names a series: its benchmark and the context it ran in.
 type TrendSeriesRow struct {
 	HistoryFingerprint string
+	HardwareName       string
+	HardwareHash       string
 	CaseName           string
 	CaseTags           []byte
 	ContextTags        []byte
@@ -874,8 +880,11 @@ type TrendSeriesRow struct {
 // TrendRowsParams selects history members on one shared commit axis: the newest
 // Commits commits, within the time bounds, at which any fingerprint has a member.
 // Of the fingerprints with a member there, only the first Series are read.
+// With a RunTag, only results that have a text, number, or boolean under this run
+// tag count, for the commits too.
 type TrendRowsParams struct {
 	Fingerprints []string
+	RunTag       string
 	Since        *time.Time
 	Until        *time.Time
 	Commits      int

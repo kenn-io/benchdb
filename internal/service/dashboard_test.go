@@ -59,7 +59,17 @@ func TestDashboardNormalizeNamesTheField(t *testing.T) {
 		"section title twice":   {func(d *Dashboard) { d.Sections = append(d.Sections, d.Sections[0]) }, `the title "Queries"`},
 		"section without names": {func(d *Dashboard) { d.Sections[0].Benchmarks = nil }, `section "Queries": benchmarks`},
 		"empty benchmark name":  {func(d *Dashboard) { d.Sections[0].Benchmarks = []string{""} }, "a benchmark name is empty"},
-		"total with a star":     {func(d *Dashboard) { d.Sections[0].Total = "db-*" }, "total names one benchmark"},
+		"total beside a table": {func(d *Dashboard) {
+			d.Sections[0].Total, d.Sections[0].Table = "db-total", &DashboardTable{Rows: "machine", Columns: "commit"}
+		}, "a table shows no total"},
+		"table without columns": {func(d *Dashboard) { d.Sections[0].Total, d.Sections[0].Table = "", &DashboardTable{Rows: "machine"} }, "table: columns must be benchmark, machine"},
+		"table over time twice": {func(d *Dashboard) {
+			d.Sections[0].Total, d.Sections[0].Table = "", &DashboardTable{Rows: "commit", Columns: "run_tags.version"}
+		}, "cannot both be commits"},
+		"table of many commits": {func(d *Dashboard) {
+			d.Sections[0].Total, d.Sections[0].Table = "", &DashboardTable{Rows: "machine", Columns: "commit", Commits: 1001}
+		}, "table: commits must be between 1 and 1000"},
+		"total with a star": {func(d *Dashboard) { d.Sections[0].Total = "db-*" }, "total names one benchmark"},
 	} {
 		d := validDashboard()
 		tt.change(&d)

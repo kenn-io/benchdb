@@ -5,6 +5,9 @@ export type ChangeStatus = "improved" | "regressed" | "";
 /** A change smaller than this many percent is shown without a verdict. It is the
  * smallest step the server reports. */
 export const MIN_CHANGE_PERCENT = 3;
+/** The share by which a calculated percentage can miss a limit that it is exactly
+ * at, so 3% has the same verdict in seconds as in nanoseconds. As on the server. */
+const ROUNDING = 1e-12;
 /** A level is the median of this many results, the fewest that make a step. */
 const LEVEL_RESULTS = 4;
 /** Without a named total, the benchmark with this label sums up its section. */
@@ -123,7 +126,7 @@ function median(values: readonly number[]): number {
 }
 
 export function changeStatus(changePercent: number, lessIsBetter: boolean | null): ChangeStatus {
-  if (lessIsBetter === null || Math.abs(changePercent) < MIN_CHANGE_PERCENT) return "";
+  if (lessIsBetter === null || Math.abs(changePercent) < MIN_CHANGE_PERCENT * (1 - ROUNDING)) return "";
   return changePercent < 0 === lessIsBetter ? "improved" : "regressed";
 }
 

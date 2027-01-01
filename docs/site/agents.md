@@ -2,7 +2,7 @@
 type: Guide
 title: Agent and automation guide
 description: Choose interfaces and data rules for scripts and agents that submit results or operate BenchDB.
-generated: {by: claude-code/claude-opus-5-5, at: "2026-10-15T01:51:59Z"}
+generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:00:00Z"}
 ---
 # Agent and automation guide
 
@@ -109,6 +109,7 @@ new run with a new `run_id` and finalize it. See
 | Finalize or read a saved CI report | `POST /api/ci/reports/{run_id}`, `GET /api/ci/reports/{run_id}` (add `?evaluation=0` for the latest evaluation) |
 | List series | `benchdb series list` |
 | Find what moved in a group of benchmarks on one machine, by how much, and at which commit | `benchdb trends`, field `steps` |
+| Compare releases, machines, or variants of a group of benchmarks | `benchdb table`, fields `change_percent`, `status`, and `best` |
 | Show a group of benchmarks to people on one page | A YAML file and `benchdb dashboards apply`. See [Dashboards](dashboards.md) |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |
