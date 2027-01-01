@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import base64
-import importlib
 import re
 import shutil
 import struct
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -26,11 +26,7 @@ CHARSET_META = '<meta charset="utf-8">'
 
 
 def load_toml(path: Path) -> dict[str, Any]:
-    try:
-        toml = importlib.import_module("tomllib")
-    except ModuleNotFoundError:
-        toml = importlib.import_module("tomli")
-    return toml.loads(path.read_text(encoding="utf-8"))
+    return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
 def published_markdown_pages(config: dict[str, Any]) -> list[Path]:

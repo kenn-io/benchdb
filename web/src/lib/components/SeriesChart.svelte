@@ -27,6 +27,7 @@
     type TrendTooltip,
   } from "../series/transform";
   import { axisSize, axisTickLabels } from "../series/chart-format";
+  import { formatDateTime } from "../browse/transform";
   import { formatMeasurement } from "../format";
   import { resolvedTheme } from "../theme.svelte";
 
@@ -586,16 +587,12 @@
     }
   }
 
-  function pointTime(p: SeriesPoint): string {
-    return new Date(p.chartMs).toISOString().slice(0, 16).replace("T", " ");
-  }
-
   function pointRef(p: SeriesPoint): string {
-    return `${p.commitHash.slice(0, 10)} (${pointTime(p)})`;
+    return `${p.commitHash.slice(0, 10)} (${formatDateTime(p.chartMs)})`;
   }
 
   function pointLabel(p: SeriesPoint): string {
-    return `${p.commitHash.slice(0, 10)} · ${pointTime(p)} · ${formatMeasurement(p.svs, p.unit)}`;
+    return `${p.commitHash.slice(0, 10)} · ${formatDateTime(p.chartMs)} · ${formatMeasurement(p.svs, p.unit)}`;
   }
 
   function resetZoom(event: MouseEvent) {
@@ -613,7 +610,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <!-- The chart is a pointer-driven visualization; keyboard-accessible selection and
-     navigation are provided by the DetailTable rows/links that share state. -->
+     navigation are provided by the DetailTable buttons and links that share state. -->
 <div class="chart-wrap" class:clickable={onopen !== undefined} bind:this={chartWrap} onclick={selectAtCursor}>
   <div class="chart-heading">
     <div class="legend" aria-hidden="true">

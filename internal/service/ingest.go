@@ -76,6 +76,9 @@ func (i *Ingester) Submit(ctx context.Context, req SubmitRequest) (*Result, erro
 	if err := validateNoNUL(req); err != nil {
 		return nil, err
 	}
+	if err := validateJSONNumbers("context", map[string]any(req.Context)); err != nil {
+		return nil, err
+	}
 	if err := validateChangeAnnotations(req.ChangeAnnotations); err != nil {
 		return nil, err
 	}
@@ -225,8 +228,15 @@ func canonicalSubmissionPayloadSHA256(req SubmitRequest) (string, error) {
 			return errors.ErrUnsupported
 		}
 		raw, err := dec.ReadValue()
-		*out = raw.Clone()
-		return err
+		if err != nil {
+			return err
+		}
+		if f, ok := exactFloat64JSONNumber(string(raw), false); ok {
+			*out = f
+			return nil
+		}
+		*out = jsontext.Value(canonicalJSONNumber(string(raw)))
+		return nil
 	}))); err != nil {
 		return "", fmt.Errorf("normalize submission payload: %w", err)
 	}
@@ -805,15 +815,233 @@ func stringifyTagValue(key string, v any) (string, bool, error) {
 		return strconv.FormatInt(int64(x), 10), false, nil
 	case int64:
 		return strconv.FormatInt(x, 10), false, nil
+	case uint:
+		return strconv.FormatUint(uint64(x), 10), false, nil
+	case uint32:
+		return strconv.FormatUint(uint64(x), 10), false, nil
+	case uint64:
+		return strconv.FormatUint(x, 10), false, nil
 	case float32:
 		return formatNumber(float64(x)), false, nil
 	case float64:
 		return formatNumber(x), false, nil
+	case jsontext.Value:
+		return formatTagJSONNumber(string(x)), false, nil
 	default:
 		return "", false, &ValidationError{
 			Message: fmt.Sprintf("tags: bad value type for key `%s`, JSON object and array is not allowed", key),
 		}
 	}
+}
+
+// PostgreSQL jsonb stores numbers as numeric, which supports exponents in
+// roughly [-16383, 131071] and up to 131072 significant digits.
+const (
+	pgNumericMinExp    = -16383
+	pgNumericMaxExp    = 131071
+	pgNumericMaxDigits = 131072
+	maxSafeJSONInt     = "9007199254740992" // 2^53
+)
+
+type parsedJSONNumber struct {
+	neg    bool
+	digits string // significant decimal digits without leading or trailing zeros; "" means zero
+	exp    int64  // value == (-1)^neg * digits * 10^exp
+	sciExp int64  // exponent when written as d0.d1...e<sciExp>
+	rawExp int64  // parsedExp - len(fracPart); PostgreSQL jsonb rejects -rawExp > 16383 even for zero
+}
+
+func parseJSONNumber(raw string) (parsedJSONNumber, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return parsedJSONNumber{}, false
+	}
+	var neg bool
+	if s[0] == '-' {
+		neg = true
+		s = s[1:]
+	}
+	mantissa := s
+	var exp int64
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		parsedExp, err := strconv.ParseInt(s[idx+1:], 10, 64)
+		if err != nil {
+			return parsedJSONNumber{}, false
+		}
+		exp = parsedExp
+	}
+	intPart, fracPart, hasDot := strings.Cut(mantissa, ".")
+	if intPart == "" || (hasDot && fracPart == "") {
+		return parsedJSONNumber{}, false
+	}
+	allDigits := intPart + fracPart
+	for i := range len(allDigits) {
+		if allDigits[i] < '0' || allDigits[i] > '9' {
+			return parsedJSONNumber{}, false
+		}
+	}
+	if hasDot {
+		fracLen := int64(len(fracPart))
+		if exp < math.MinInt64+fracLen {
+			return parsedJSONNumber{}, false
+		}
+		exp -= fracLen
+	}
+	rawExp := exp
+	trimmed := strings.TrimLeft(allDigits, "0")
+	if trimmed == "" {
+		return parsedJSONNumber{neg: neg, rawExp: rawExp}, true
+	}
+	withoutTrailing := strings.TrimRight(trimmed, "0")
+	trailingZeros := int64(len(trimmed) - len(withoutTrailing))
+	if exp > math.MaxInt64-trailingZeros {
+		return parsedJSONNumber{}, false
+	}
+	exp += trailingZeros
+	sigShift := int64(len(withoutTrailing)) - 1
+	if exp > math.MaxInt64-sigShift {
+		return parsedJSONNumber{}, false
+	}
+	sciExp := exp + sigShift
+	return parsedJSONNumber{
+		neg:    neg,
+		digits: withoutTrailing,
+		exp:    exp,
+		sciExp: sciExp,
+		rawExp: rawExp,
+	}, true
+}
+
+func exceedsSafeJSONInt(n parsedJSONNumber) bool {
+	if n.digits == "" || n.exp < 0 {
+		return false
+	}
+	intDigits := int64(len(n.digits)) + n.exp
+	if intDigits != int64(len(maxSafeJSONInt)) {
+		return intDigits > int64(len(maxSafeJSONInt))
+	}
+	return n.digits+strings.Repeat("0", int(n.exp)) > maxSafeJSONInt
+}
+
+// exactFloat64JSONNumber returns the float64 representation of raw when it
+// round-trips without losing decimal precision. When preserveLargeInts is true,
+// integers above 2^53 are excluded so tag values keep their exact digits.
+func exactFloat64JSONNumber(raw string, preserveLargeInts bool) (float64, bool) {
+	n, ok := parseJSONNumber(raw)
+	if !ok {
+		return 0, false
+	}
+	if n.digits == "" {
+		if n.neg && !preserveLargeInts {
+			return math.Copysign(0, -1), true
+		}
+		return 0, true
+	}
+	if preserveLargeInts && exceedsSafeJSONInt(n) {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	if canonicalJSONNumber(strconv.FormatFloat(f, 'g', -1, 64)) != canonicalJSONNumber(raw) {
+		return 0, false
+	}
+	return f, true
+}
+
+// formatTagJSONNumber keeps existing float64 tag formatting for numbers that
+// float64 represents losslessly (preserving existing benchmark histories),
+// while rendering integers above 2^53 and higher-precision decimals with exact
+// decimal digits so distinct benchmarks never collapse.
+func formatTagJSONNumber(raw string) string {
+	if f, ok := exactFloat64JSONNumber(raw, true); ok {
+		return formatNumber(f)
+	}
+	return canonicalJSONNumber(raw)
+}
+
+// canonicalJSONNumber renders a JSON number token without routing through
+// float64, so equivalent forms (2, 2.0, 2e0) normalize identically while
+// adjacent integers above 2^53 and high-precision decimals stay distinct.
+func canonicalJSONNumber(raw string) string {
+	n, ok := parseJSONNumber(raw)
+	if !ok {
+		return strings.TrimSpace(raw)
+	}
+	if n.digits == "" {
+		return "0"
+	}
+	sign := ""
+	if n.neg {
+		sign = "-"
+	}
+	// Exact integer when non-negative exponent fits in a bounded decimal width.
+	if n.exp >= 0 && n.exp <= 100 && int64(len(n.digits))+n.exp <= 100 {
+		return sign + n.digits + strings.Repeat("0", int(n.exp))
+	}
+	// Exact fixed decimal for ordinary fractional numbers.
+	if n.exp < 0 && n.exp >= -100 && n.sciExp >= -4 && n.sciExp < 15 && int64(len(n.digits))-n.exp <= 100 {
+		if n.sciExp >= 0 {
+			dot := int(n.sciExp) + 1
+			return sign + n.digits[:dot] + "." + n.digits[dot:]
+		}
+		return sign + "0." + strings.Repeat("0", int(-n.sciExp-1)) + n.digits
+	}
+	// Exact scientific notation for very large, very small, or wide numbers.
+	mantissa := n.digits[:1]
+	if len(n.digits) > 1 {
+		mantissa += "." + n.digits[1:]
+	}
+	expSign := "+"
+	var absExp uint64
+	if n.sciExp < 0 {
+		expSign = "-"
+		absExp = uint64(-(n.sciExp + 1)) + 1
+	} else {
+		absExp = uint64(n.sciExp)
+	}
+	expDigits := strconv.FormatUint(absExp, 10)
+	if len(expDigits) < 2 {
+		expDigits = "0" + expDigits
+	}
+	return sign + mantissa + "e" + expSign + expDigits
+}
+
+// validateJSONNumbers rejects raw JSON numbers whose magnitude or precision
+// exceeds what PostgreSQL jsonb numeric can store.
+func validateJSONNumbers(path string, value any) error {
+	switch v := value.(type) {
+	case jsontext.Value:
+		n, ok := parseJSONNumber(string(v))
+		if !ok {
+			return &ValidationError{Message: path + " contains a number outside the supported range"}
+		}
+		if n.rawExp < pgNumericMinExp || n.rawExp > pgNumericMaxExp {
+			return &ValidationError{Message: path + " contains a number outside the supported range"}
+		}
+		if n.digits != "" && (n.sciExp < pgNumericMinExp || n.sciExp > pgNumericMaxExp || len(n.digits) > pgNumericMaxDigits) {
+			return &ValidationError{Message: path + " contains a number outside the supported range"}
+		}
+	case []any:
+		for i, item := range v {
+			if err := validateJSONNumbers(fmt.Sprintf("%s[%d]", path, i), item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			child := key
+			if path != "" {
+				child = path + "." + key
+			}
+			if err := validateJSONNumbers(child, v[key]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // formatNumber renders a JSON number as a tag string. Whole values format as
