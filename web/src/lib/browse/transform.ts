@@ -1,5 +1,5 @@
 import type { BenchmarkListItem } from "../api/benchdb";
-import { formatMeasurement, formatNumber, inBaseUnit, unitGroup } from "../format";
+import { formatMeasurement, formatNumber } from "../format";
 import { repositoryLabel } from "../repository";
 import type { BrowseWindow } from "../router";
 
@@ -125,10 +125,15 @@ export interface SortSpec {
 
 const SORT_ACCESSORS: Record<SortKey, (r: BrowseRow) => string | number | null> = {
   name: (r) => r.name,
-  svs: (r) => (r.latestSVS === null ? null : inBaseUnit(r.latestSVS, r.unit)),
+  svs: (r) => (r.latestSVS !== null && r.unit === "ns" ? r.latestSVS / 1e9 : r.latestSVS),
   points: (r) => r.pointCount,
   commit: (r) => r.commitTimestampMs,
 };
+
+/** unitGroup is the same for rows whose values compare. Times sort before any unit's name. */
+function unitGroup(row: BrowseRow): string {
+  return row.unit === "s" || row.unit === "ns" ? "" : (row.unit ?? "none");
+}
 
 const STATUS_ATTENTION: Record<SeriesStatus, number> = {
   regressed: 0,
@@ -157,7 +162,7 @@ export function sortRows(rows: BrowseRow[], sort: SortSpec | null): BrowseRow[] 
     if (av === null) return bv === null ? 0 : 1;
     if (bv === null) return -1;
     if (sort.key === "svs") {
-      const units = unitGroup(a.unit).localeCompare(unitGroup(b.unit));
+      const units = unitGroup(a).localeCompare(unitGroup(b));
       if (units !== 0) return units;
     }
     if (typeof av === "string" && typeof bv === "string") return dir * av.localeCompare(bv);

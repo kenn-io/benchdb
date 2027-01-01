@@ -1,5 +1,4 @@
 import type { TableCell, TableRow } from "../api/benchdb";
-import { inBaseUnit, unitGroup } from "../format";
 import { changeStatus } from "./transform";
 
 /** Which column orders the rows, and whether its best value comes first. */
@@ -30,14 +29,23 @@ export function sortRows(rows: readonly TableRow[], { column, reversed }: TableS
   const rank = (row: TableRow) => {
     const cell = cellAt(row, column);
     if (cell === undefined) return null;
-    const value = inBaseUnit(cell.value, cell.unit);
-    return { unit: unitGroup(cell.unit), worse: cell.less_is_better ? value : -value };
+    return { unit: cell.unit === "s" ? "" : cell.unit, worse: cell.less_is_better ? cell.value : -cell.value };
   };
   return [...rows].sort((a, b) => {
     const [x, y] = [rank(a), rank(b)];
     if (x === null || y === null) return Number(x === null) - Number(y === null);
     return x.unit.localeCompare(y.unit) || (reversed ? y.worse - x.worse : x.worse - y.worse);
   });
+}
+
+/** orderOf is how a sorted column runs from top to bottom: "other" if lower values
+ * are better in some of its rows and higher ones in others. */
+export function orderOf(rows: readonly TableRow[], sort: TableSort, column: number | null): "ascending" | "descending" | "other" | undefined {
+  if (sort.column !== column || (column === null && !sort.reversed)) return undefined;
+  if (column === null) return "descending";
+  const lowerIsBetter = new Set(rows.flatMap((row) => cellAt(row, column)?.less_is_better ?? []));
+  if (lowerIsBetter.size > 1) return "other";
+  return lowerIsBetter.has(false) === sort.reversed ? "ascending" : "descending";
 }
 
 /** isOrdered reports whether a property goes from old to new. */

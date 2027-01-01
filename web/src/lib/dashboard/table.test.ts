@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TableCell, TableRow } from "../api/benchdb";
-import { behindBest, DEFAULT_SORT, nextSort, shortNames, sortRows, timesBest } from "./table";
+import { behindBest, DEFAULT_SORT, nextSort, orderOf, shortNames, sortRows, timesBest } from "./table";
 
 function cell(column: number, value: number, more: Partial<TableCell> = {}): TableCell {
   return {
@@ -23,13 +23,21 @@ describe("sorting a table", () => {
     expect(labels(sortRows(rows, nextSort(second, 0)))).toEqual(["a", "b", "c", "d"]);
   });
 
-  it("compares seconds with nanoseconds, and keeps times apart from sizes", () => {
-    const mixed = [
-      row("500 µs", cell(0, 500_000, { unit: "ns" })), row("5 B", cell(0, 5, { unit: "B" })), row("2 s", cell(0, 2)),
-      row("3 B", cell(0, 3, { unit: "B" })), row("40 ns", cell(0, 40, { unit: "ns" })), row("none"),
-    ];
-    expect(labels(sortRows(mixed, { column: 0, reversed: false }))).toEqual(["40 ns", "500 µs", "2 s", "3 B", "5 B", "none"]);
-    expect(labels(sortRows(mixed, { column: 0, reversed: true }))).toEqual(["2 s", "500 µs", "40 ns", "5 B", "3 B", "none"]);
+  it("keeps times apart from sizes", () => {
+    const mixed = [row("5 B", cell(0, 5, { unit: "B" })), row("4 s", cell(0, 4)), row("3 B", cell(0, 3, { unit: "B" })), row("6 s", cell(0, 6)), row("none")];
+    expect(labels(sortRows(mixed, { column: 0, reversed: false }))).toEqual(["4 s", "6 s", "3 B", "5 B", "none"]);
+    expect(labels(sortRows(mixed, { column: 0, reversed: true }))).toEqual(["6 s", "4 s", "5 B", "3 B", "none"]);
+  });
+
+  it("says which way the values run, as the best one can be the lowest or the highest", () => {
+    const rate = (value: number) => row("rate", cell(0, value, { less_is_better: false }));
+    const [first, second] = [{ column: 0, reversed: false }, { column: 0, reversed: true }];
+    expect([first, second].map((sort) => orderOf(rows, sort, 0))).toEqual(["ascending", "descending"]);
+    expect([first, second].map((sort) => orderOf([rate(1), rate(5)], sort, 0))).toEqual(["descending", "ascending"]);
+    expect(orderOf([...rows, rate(1)], first, 0)).toBe("other");
+    expect(orderOf(rows, first, 1)).toBeUndefined();
+    expect(orderOf(rows, DEFAULT_SORT, null)).toBeUndefined();
+    expect(orderOf(rows, nextSort(DEFAULT_SORT, null), null)).toBe("descending");
   });
 
   it("takes the highest value for the best where higher is better", () => {
@@ -55,8 +63,8 @@ describe("the distance from the best", () => {
   it("has no verdict below 3 percent", () => {
     expect(behindBest(cell(0, 1, { from_best_percent: 2.9 }))).toBeNull();
     // 3% in seconds: 0.103 is that much more than 0.1, and 1.03 than 1.
-    for (const best of [0.1, 1]) {
-      expect(behindBest(cell(0, 1, { from_best_percent: ((best * 1.03 - best) / best) * 100 }))).toBeCloseTo(3);
+    for (const [best, value] of [[0.1, 0.103], [1, 1.03]] as const) {
+      expect(behindBest(cell(0, 1, { from_best_percent: ((value - best) / best) * 100 }))).toBeCloseTo(3);
     }
     // One byte less than 3% of a terabyte.
     expect(behindBest(cell(0, 1, { from_best_percent: ((1.03e12 - 1 - 1e12) / 1e12) * 100 }))).toBeNull();

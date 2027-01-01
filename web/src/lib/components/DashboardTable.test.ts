@@ -112,7 +112,7 @@ it("says how many times the best each machine takes, and names each table", asyn
   expect(screen.getByRole("heading", { name: "write" })).toBeInTheDocument();
   expect(screen.getAllByText("3× best")).toHaveLength(2);
   expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ commits: 20 }) }));
-  expect(screen.queryByText(/left out/)).toBeNull();
+  expect(screen.getByText("Results from before the newest 2 commits are left out")).toBeInTheDocument();
 });
 
 it("names the benchmark of a single table, and says that older versions are left out", async () => {
@@ -120,6 +120,21 @@ it("names the benchmark of a single table, and says that older versions are left
   show();
   expect(await screen.findByRole("heading", { name: "suite-total" })).toBeInTheDocument();
   expect(screen.getByText("Older versions, and rows without a newer result, are left out")).toBeInTheDocument();
+});
+
+it("marks the numbers of one machine as old while another one loads", async () => {
+  definition.sections = [{ title: "Releases", benchmarks: ["suite-*"], table: { rows: "benchmark", columns: "run_tags.version" } }];
+  const of = (machine: string): Table => ({ ...byVersion, rows: "benchmark", parts: byVersion.parts.map(({ columns, rows }) => ({ machine, columns, rows })) });
+  answer.data = of("bench-02");
+  const { rerender } = render(DashboardPage, { route: matchRoute("/dashboards/db", "?hardware=bench-02") as DashboardRoute });
+  expect(await screen.findByRole("heading", { name: "bench-02" })).toBeInTheDocument();
+  let finish = (_: unknown) => {};
+  GET.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  await rerender({ route: matchRoute("/dashboards/db", "?hardware=bench-03") as DashboardRoute });
+  expect(screen.getByRole("heading", { name: "bench-02" }).closest(".stale")).not.toBeNull();
+  finish({ status: 200, data: of("bench-03") });
+  expect((await screen.findByRole("heading", { name: "bench-03" })).closest(".stale")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "bench-02" })).toBeNull();
 });
 
 it("shows why a table failed, and tries again", async () => {
@@ -134,12 +149,22 @@ it("shows why a table failed, and tries again", async () => {
 it("asks for every machine when the dashboard lists none", async () => {
   delete definition.machines;
   delete definition.machine_labels;
-  const everyMachine = Array.from({ length: 30 }, (_, i) => `bench-${i}`);
+  // New machines are in the table before they are in this list.
   GET.mockImplementation(async (path: string) =>
-    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: everyMachine } : definition });
+    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: [] } : definition });
   show();
   await screen.findByRole("table");
   expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ hardware: [] }) }));
+});
+
+it("shows a comparison of machines beside a section that has no machine yet", async () => {
+  delete definition.machines;
+  definition.sections!.push({ title: "History", benchmarks: ["suite-total"] });
+  GET.mockImplementation(async (path: string) =>
+    path === "/api/table" ? answer : { status: 200, data: path === "/api/machines" ? { machines: [] } : definition });
+  show();
+  expect(await screen.findByRole("table")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "History" })).getByText("No results")).toBeInTheDocument();
 });
 
 it("opens a table of one machine with one that has results for it", async () => {
@@ -154,7 +179,7 @@ it("opens a table of one machine with one that has results for it", async () => 
   });
   show();
   expect(await screen.findByRole("table")).toBeInTheDocument();
-  expect(screen.getByText("release-runner")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "release-runner" })).toBeInTheDocument();
 });
 
 it("shows a table for each benchmark, even if two have the same label", async () => {

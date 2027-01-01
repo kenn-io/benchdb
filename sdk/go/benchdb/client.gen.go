@@ -5182,7 +5182,7 @@ func (s StorageStatusBackend) Validate() error {
 	}
 }
 
-// TableCellStatus What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+// TableCellStatus What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time.
 type TableCellStatus string
 
 const (
@@ -8969,11 +8969,11 @@ type TableCell struct {
 	Previous *int64 `json:"previous"`
 	ResultID string `json:"result_id" validate:"required"`
 
-	// Status What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+	// Status What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time.
 	Status TableCellStatus `json:"status" validate:"required"`
 	Unit   string          `json:"unit" validate:"required"`
 
-	// Value Single value summary. Of several results for the commit, the middle one.
+	// Value Single value summary. Of several results for the commit, the middle one. Times are in seconds, also if they were submitted in nanoseconds.
 	Value float64 `json:"value"`
 }
 

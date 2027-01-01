@@ -6,7 +6,7 @@
   import { percent } from "../dashboard/cursor";
   import { loadTable, type Client } from "../dashboard/loader";
   import {
-    behindBest, cellAt, DEFAULT_SORT, isOrdered, nextSort, propertyLabel, shortNames, sortRows, timesBest, type TableSort,
+    behindBest, cellAt, DEFAULT_SORT, isOrdered, nextSort, orderOf, propertyLabel, shortNames, sortRows, timesBest, type TableSort,
   } from "../dashboard/table";
   import { githubLink } from "../dashboard/transform";
   import { formatMeasurement, formatNumber, relativeTime } from "../format";
@@ -69,11 +69,7 @@
     const benchmark = part.benchmark === undefined ? [] : [names.get(part.benchmark)!];
     return [...benchmark, ...(part.machine === undefined ? [] : [labelOf(part.machine)])].join(" on ");
   }
-  const ARROWS = { ascending: "↑", descending: "↓", none: "" };
-  function direction(sort: TableSort, column: number | null): "ascending" | "descending" | undefined {
-    if (sort.column !== column || (column === null && !sort.reversed)) return undefined;
-    return sort.reversed ? "descending" : "ascending";
-  }
+  const ARROWS = { ascending: "↑", descending: "↓", other: "↕", none: "" };
   /** What a pointer or a screen reader learns about a cell beyond what it shows. */
   function about(cell: TableCell, part: TablePart): string {
     const commit = table!.commits[cell.commit]!;
@@ -93,8 +89,10 @@
 </script>
 
 {#snippet sortable(label: string, sort: TableSort, column: number | null, i: number)}
-  <button type="button" class="sort" onclick={() => (sorts = { ...sorts, [i]: nextSort(sort, column) })}>
-    {label}<span class="arrow" aria-hidden="true">{ARROWS[direction(sort, column) ?? "none"]}</span>
+  {@const order = orderOf(table!.parts[i]!.rows, sort, column)}
+  <button type="button" class="sort" title={order === undefined || column === null ? undefined : sort.reversed ? "Worst first" : "Best first"}
+    onclick={() => (sorts = { ...sorts, [i]: nextSort(sort, column) })}>
+    {label}<span class="arrow" aria-hidden="true">{ARROWS[order ?? "none"]}</span>
   </button>
 {/snippet}
 
@@ -110,22 +108,22 @@
   {:else if table.parts.length === 0}
     <div class="panel state-panel empty-panel"><p>No results</p></div>
   {:else}
-    <div class="parts">
+    <div class="parts" class:stale={loading}>
     {#each table.parts as part, i (part)}
       {@const sort = sorts[i] ?? DEFAULT_SORT}
       {@const name = partLabel(part)}
       <div class="part">
-        {#if table.parts.length > 1 || (part.benchmark !== undefined && name !== section.title)}<h3>{name}</h3>{/if}
+        {#if name !== "" && name !== section.title}<h3>{name}</h3>{/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="panel scroller" role="region" tabindex="0" aria-label={name === "" ? section.title : name} {@attach newestFirst}>
           <table>
             <thead>
               <tr>
-                <th scope="col" aria-sort={direction(sort, null)}>{@render sortable(propertyLabel(table.rows), sort, null, i)}</th>
+                <th scope="col" aria-sort={orderOf(part.rows, sort, null)}>{@render sortable(propertyLabel(table.rows), sort, null, i)}</th>
                 {#each part.columns as column, at (at)}
                   {@const commit = column.commit === null ? null : table.commits[column.commit]!}
                   {@const href = commit === null ? null : githubLink(repository, "commit", commit.sha)}
-                  <th scope="col" class="number" aria-sort={direction(sort, at)} title={commit?.title}>
+                  <th scope="col" class="number" aria-sort={orderOf(part.rows, sort, at)} title={commit?.title}>
                     {@render sortable(headerLabel(column, table.columns), sort, at, i)}
                     {#if commit !== null}
                       <span class="when">
@@ -178,6 +176,8 @@
       <p class="older">Older {propertyLabel(table.columns).toLowerCase()}s, and rows without a newer result, are left out</p>
     {:else if table.older_commits && isOrdered(table.rows)}
       <p class="older">Older {propertyLabel(table.rows).toLowerCase()}s are left out</p>
+    {:else if table.older_commits}
+      <p class="older">Results from before the newest {table.commits.length === 1 ? "commit" : `${table.commits.length} commits`} are left out</p>
     {/if}
   {/if}
 </section>
@@ -187,6 +187,7 @@
   h2 { margin: 10px 0 0; font-size: 1.1rem; }
   h3 { margin: 0 0 6px; font-size: 0.9rem; font-weight: 650; overflow-wrap: anywhere; }
   .parts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 18px; min-width: 0; }
+  .parts.stale { opacity: 0.5; }
   .part { min-width: 0; max-width: 100%; }
   .scroller { width: fit-content; max-width: 100%; padding: 0; overflow-x: auto; }
   .scroller:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }

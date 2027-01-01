@@ -2652,7 +2652,7 @@ components:
         result_id:
           type: string
         status:
-          description: "What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column."
+          description: "What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time."
           enum:
             - regressed
             - improved
@@ -2663,7 +2663,7 @@ components:
         unit:
           type: string
         value:
-          description: Single value summary. Of several results for the commit, the middle one.
+          description: Single value summary. Of several results for the commit, the middle one. Times are in seconds, also if they were submitted in nanoseconds.
           format: double
           type: number
       required:

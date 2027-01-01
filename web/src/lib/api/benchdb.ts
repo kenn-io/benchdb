@@ -1369,7 +1369,7 @@ export interface TableHeader {
 }
 
 /**
- * What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column.
+ * What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time.
  */
 export type TableCellStatus = typeof TableCellStatus[keyof typeof TableCellStatus];
 
@@ -1406,10 +1406,10 @@ export interface TableCell {
      */
   previous: number | null;
   result_id: string;
-  /** What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column. */
+  /** What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time. */
   status: TableCellStatus;
   unit: string;
-  /** Single value summary. Of several results for the commit, the middle one. */
+  /** Single value summary. Of several results for the commit, the middle one. Times are in seconds, also if they were submitted in nanoseconds. */
   value: number;
 }
 

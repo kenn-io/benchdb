@@ -2,7 +2,7 @@
   import { tick, untrack } from "svelte";
   import { PageHeader, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
 
-  import type { Dashboard, DashboardTable as DashboardTableDefinition } from "../api/benchdb";
+  import type { Dashboard, DashboardSection as DashboardSectionDefinition } from "../api/benchdb";
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
@@ -46,7 +46,7 @@
       const loaded = name !== null
         ? await loadDashboard(client, name)
         : { name: "", title: group!.benchmarks.join(", "), repository: group!.repository, sections: [{ title: "Benchmarks", benchmarks: group!.benchmarks }] };
-      const machines = loaded.machines?.length ? loaded.machines : await withResults(loaded);
+      const machines = loaded.machines?.length ? loaded.machines : loaded.sections.every(comparesMachines) ? [] : await withResults(loaded);
       if (mine === token) [dashboard, offered] = [loaded, machines];
     } catch (err) {
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
@@ -54,14 +54,14 @@
   }
 
   /** A table with machines on one side compares all of them, whatever the page has selected. */
-  const comparesMachines = (table: DashboardTableDefinition | undefined) => table?.rows === "machine" || table?.columns === "machine";
+  const comparesMachines = ({ table }: DashboardSectionDefinition) => table?.rows === "machine" || table?.columns === "machine";
 
   /** Without machines in the definition, the first one that has results comes first. */
   async function withResults(loaded: Dashboard): Promise<string[]> {
     const machines = await loadMachines(client, loaded.repository);
     for (const machine of view.machines.length > 0 ? [] : machines) {
       // A section that fails here shows its error and a way to try again on the page.
-      const sections = await Promise.allSettled(loaded.sections.filter((section) => !comparesMachines(section.table)).map(async (section) =>
+      const sections = await Promise.allSettled(loaded.sections.filter((section) => !comparesMachines(section)).map(async (section) =>
         section.table !== undefined
           ? (await loadTable(client, loaded.repository, section, [machine])).parts.length > 0
           : (await loadSection(client, loaded.repository, section, [machine], 1))[0]!.series.length > 0));
@@ -72,7 +72,7 @@
 
   const machines = $derived((view.machines.length > 0 ? view.machines : offered.slice(0, 1)).slice(0, MAX_MACHINES));
   const hasCharts = $derived(dashboard?.sections.some((section) => section.table === undefined) ?? false);
-  const usesMachine = $derived(dashboard?.sections.some((section) => !comparesMachines(section.table)) ?? false);
+  const usesMachine = $derived(dashboard?.sections.some((section) => !comparesMachines(section)) ?? false);
   const commits = $derived(view.commits ?? dashboard?.commits ?? DEFAULT_COMMITS);
 
   // The commit under the pointer, or the one that a click holds in every chart.
@@ -153,7 +153,7 @@
     </section>
   {:else if dashboard === null}
     <section class="panel state-panel loading-panel" aria-live="polite"><p>Loading…</p></section>
-  {:else if machines.length === 0}
+  {:else if machines.length === 0 && !dashboard.sections.some(comparesMachines)}
     <section class="panel state-panel empty-panel"><h2>No results in {repositoryLabel(dashboard.repository)}</h2></section>
   {:else}
     {#if dashboard.sections.length > 1 || usesMachine || hasCharts}<div class="panel controls">
@@ -164,7 +164,7 @@
           {/each}
         </nav>
       {/if}
-      {#if usesMachine}
+      {#if usesMachine && machines.length > 0}
         <SelectDropdown value={machines[0]!} options={machineOptions} title="Machine"
           onchange={(name) => change({ machines: [name, ...machines.slice(1).filter((other) => other !== name)] })} />
         {#if machineOptions.length > 1}
@@ -193,8 +193,12 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="sections" bind:this={sections} onpointerleave={() => !held && (cursor = null)}>
       {#each dashboard.sections as section (section.title)}
-        {#if section.table !== undefined}
-          <DashboardTable {client} repository={dashboard.repository} {section} machines={comparesMachines(section.table) ? (dashboard.machines ?? []) : machines} {labelOf} />
+        {#if comparesMachines(section)}
+          <DashboardTable {client} repository={dashboard.repository} {section} machines={dashboard.machines ?? []} {labelOf} />
+        {:else if machines.length === 0}
+          <section class="without-machine" aria-label={section.title}><h2>{section.title}</h2><div class="panel state-panel empty-panel"><p>No results</p></div></section>
+        {:else if section.table !== undefined}
+          <DashboardTable {client} repository={dashboard.repository} {section} {machines} {labelOf} />
         {:else}
           <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
         {/if}
@@ -237,6 +241,7 @@
 </main>
 
 <style>
+  .without-machine h2 { margin: 10px 0; font-size: 1.1rem; }
   .dashboard-page { gap: 12px; }
   .description { max-width: 80ch; margin: -4px 0 0; color: var(--c-text-muted); }
   .controls { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }

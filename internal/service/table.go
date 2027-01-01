@@ -91,7 +91,7 @@ type TableRow struct {
 // compares it with: the column before it and the best one in its row.
 type TableCell struct {
 	Column       int     `json:"column" doc:"Index into columns."`
-	Value        float64 `json:"value" doc:"Single value summary. Of several results for the commit, the middle one."`
+	Value        float64 `json:"value" doc:"Single value summary. Of several results for the commit, the middle one. Times are in seconds, also if they were submitted in nanoseconds."`
 	Unit         string  `json:"unit"`
 	LessIsBetter bool    `json:"less_is_better"`
 	ResultID     string  `json:"result_id"`
@@ -99,7 +99,7 @@ type TableCell struct {
 
 	Previous      *int     `json:"previous" doc:"Column of the result before this one in the row, if the columns are commits or a run tag. Null for the first one."`
 	ChangePercent *float64 `json:"change_percent" doc:"Change since the previous column. Positive means a higher value. Null without one, if the setup changed in between, or if the previous value is 0."`
-	Status        string   `json:"status" enum:"regressed,improved,unchanged,setup_changed,none" doc:"What the change means. unchanged: less than 3 percent. setup_changed: the context or the hardware is not that of the previous column, so the two do not compare. none: there is no previous column."`
+	Status        string   `json:"status" enum:"regressed,improved,unchanged,setup_changed,none" doc:"What the change means. unchanged: less than 3 percent. setup_changed: the context, the hardware, or the unit is not that of the previous column, or of the newest result in the row if the columns have no order in time, so the two do not compare. none: there is no previous column, or the columns have no order in time."`
 
 	Best            bool     `json:"best" doc:"No comparable cell in the row is better. Over time, cells of the same history series compare, between tags those with the same hardware and context, and between machines all of them."`
 	FromBestPercent *float64 `json:"from_best_percent" doc:"Difference from the best comparable cell in the row. Positive means a higher value. Null if the row has no second one, or if the best value is 0."`
@@ -154,7 +154,10 @@ func (r *Reader) Table(ctx context.Context, q TableQuery) (*Table, error) {
 		if err := json.Unmarshal(row.CaseTags, &entry.tags); err != nil {
 			return nil, fmt.Errorf("decode benchmark tags: %w", err)
 		}
-		listed[row.HistoryFingerprint] = entry
+		// Without a tag that is an axis it has no place, and must not use up the limits.
+		if hasTag(entry.tags, q.Rows) && hasTag(entry.tags, q.Columns) {
+			listed[row.HistoryFingerprint] = entry
+		}
 	}
 	if len(listed) == 0 {
 		return out, nil
@@ -206,6 +209,13 @@ func checkTableProperties(rows, columns string) error {
 	return nil
 }
 
+// hasTag reports whether tags include the property, if that is a tag of the benchmark.
+func hasTag(tags map[string]any, property string) bool {
+	name, isTag := strings.CutPrefix(property, propertyTag)
+	_, ok := tags[name]
+	return ok || !isTag
+}
+
 // overTime reports whether a property puts results in the order of their commits.
 func overTime(property string) bool {
 	return property == PropertyCommit || strings.HasPrefix(property, propertyRunTag)
@@ -234,27 +244,29 @@ func tableCommits(q TableQuery) int {
 	}
 }
 
-// tableEntries keeps the middle result of each series for each commit and value of the run tag.
+// tableEntries keeps the middle result of each series for each commit, value of
+// the run tag, and unit. All times are in seconds from here on, so results in
+// nanoseconds compare with them.
 func tableEntries(listed map[string]tableEntry, rows map[string][]storage.HistoryRow, position map[string]int) []tableEntry {
 	type place struct {
 		commit int
 		runTag string
+		unit   string
 	}
 	var out []tableEntry
 	for _, fingerprint := range slices.Sorted(maps.Keys(rows)) {
-		unit, less := seriesIdentityUnit(rows[fingerprint])
-		if unit == nil || less == nil {
-			continue // Values in different units share no scale.
-		}
 		points := make(map[place][]TrendPoint)
 		measured := make(map[place]time.Time)
 		for _, row := range rows[fingerprint] {
 			at, known := position[row.CommitSha]
 			value, _, err := historySVS(row.Unit, row.Data)
-			if err != nil || !known {
+			if err != nil || !known || lessIsBetterPtr(row.Unit) == nil {
 				continue
 			}
-			where := place{commit: at, runTag: row.RunTag}
+			where := place{commit: at, runTag: row.RunTag, unit: *row.Unit}
+			if where.unit == "ns" {
+				where.unit, value = "s", value/1e9
+			}
 			points[where] = append(points[where], TrendPoint{Commit: at, Value: value, ResultID: row.ID})
 			if row.Timestamp.After(measured[where]) {
 				measured[where] = row.Timestamp
@@ -262,7 +274,8 @@ func tableEntries(listed map[string]tableEntry, rows map[string][]storage.Histor
 		}
 		for where, same := range points {
 			entry := listed[fingerprint]
-			entry.point, entry.unit, entry.less = middlePointPerCommit(same, *less)[0], *unit, *less
+			entry.unit, entry.less = where.unit, *lessIsBetterPtr(&where.unit)
+			entry.point = middlePointPerCommit(same, entry.less)[0]
 			entry.runTag, entry.measuredAt = where.runTag, measured[where]
 			out = append(out, entry)
 		}
@@ -283,22 +296,21 @@ type axis struct {
 	ranks    map[string]int         // by key, the place in the request
 }
 
-// keyOf returns the entry's place on the axis, or false if it has none there.
-func (a *axis) keyOf(entry tableEntry, commits []TrendCommit, used []string) (key, label string, ok bool) {
+// keyOf returns the entry's place on the axis and what people call it.
+func (a *axis) keyOf(entry tableEntry, commits []TrendCommit, used []string) (key, label string) {
 	switch {
 	case a.property == PropertyBenchmark:
-		return benchmarkKey(entry, used), benchmarkLabel(entry, used), true
+		return benchmarkKey(entry, used), benchmarkLabel(entry, used)
 	case a.property == PropertyMachine:
-		return entry.machine, entry.machine, true
+		return entry.machine, entry.machine
 	case a.property == PropertyCommit:
 		sha := commits[entry.point.Commit].Sha
-		return sha, sha[:min(len(sha), 8)], true
+		return sha, sha[:min(len(sha), 8)]
 	case strings.HasPrefix(a.property, propertyRunTag):
-		return entry.runTag, entry.runTag, true
+		return entry.runTag, entry.runTag
 	default:
-		value, found := entry.tags[strings.TrimPrefix(a.property, propertyTag)]
-		label = tagText(value)
-		return label, label, found
+		label = tagText(entry.tags[strings.TrimPrefix(a.property, propertyTag)])
+		return label, label
 	}
 }
 
@@ -365,13 +377,10 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 				columns: axis{property: q.Columns, headers: make(map[string]TableHeader), ranks: make(map[string]int)},
 				cells:   make(map[[2]string]tableEntry),
 			}
+			parts[key] = found
 		}
-		row, rowLabel, inRows := found.rows.keyOf(entry, commits, used)
-		column, columnLabel, inColumns := found.columns.keyOf(entry, commits, used)
-		if !inRows || !inColumns {
-			continue
-		}
-		parts[key] = found
+		row, rowLabel := found.rows.keyOf(entry, commits, used)
+		column, columnLabel := found.columns.keyOf(entry, commits, used)
 		for _, side := range []struct {
 			axis       *axis
 			key, label string
@@ -447,18 +456,18 @@ func layOut(q TableQuery, machines []string, commits []TrendCommit, entries []ta
 	return out, trimmed, nil
 }
 
-// setupOf says what has to be the same for two cells of a row to compare. Over
-// time it is the history series: the same benchmark, machine, and context.
-// Between the values of a tag it is all of that but the tag. Machines are
-// compared as they are, each with its own compiler, so nothing has to be the same.
+// setupOf says what has to be the same for two cells of a row to compare: always
+// the unit. Over time it is also the history series: the same benchmark, machine,
+// and context. Between the values of a tag it is all of that but the tag. Machines
+// are compared as they are, each with its own compiler.
 func setupOf(entry tableEntry, columns string) string {
 	switch {
 	case overTime(columns):
-		return entry.fingerprint
+		return entry.unit + "\x00" + entry.fingerprint
 	case columns == PropertyMachine:
-		return ""
+		return entry.unit
 	default:
-		return entry.setup
+		return entry.unit + "\x00" + entry.setup
 	}
 }
 
@@ -468,6 +477,9 @@ func compareCells(cells []TableCell, ordered bool) {
 	var comparable []*TableCell
 	for i := range cells {
 		cell := &cells[i]
+		if !ordered && cell.setup != newest.setup {
+			cell.Status = "setup_changed"
+		}
 		if ordered && i > 0 {
 			before := cells[i-1]
 			cell.Previous = new(before.Column)
@@ -477,7 +489,7 @@ func compareCells(cells []TableCell, ordered bool) {
 				cell.Status = changeStatus(before.Value, cell.Value, cell.LessIsBetter)
 			}
 		}
-		if cell.Unit == newest.Unit && cell.setup == newest.setup {
+		if cell.setup == newest.setup {
 			comparable = append(comparable, cell)
 		}
 	}

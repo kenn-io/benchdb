@@ -227,6 +227,7 @@ func TestTableComparesTagsWhereNothingElseDiffers(t *testing.T) {
 	for _, other := range cells[2:] {
 		assert.False(t, other.Best)
 		assert.Nil(t, other.FromBestPercent, "faster, but with another setup than the newest results")
+		assert.Equal(t, "setup_changed", other.Status)
 	}
 }
 
@@ -288,6 +289,44 @@ func TestTableJudgesAChangeTheSameInEveryUnit(t *testing.T) {
 		assert.True(t, before.Best)
 		assert.Equal(t, name == "zero", after.Best)
 	}
+}
+
+func TestTableComparesSecondsWithNanoseconds(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	for i, result := range []struct {
+		machine, unit string
+		value         float64
+	}{{"faster", "ns", 500_000_000}, {"fast", "s", 1}, {"slow", "s", 2}} {
+		seedResult(t, tapi, seedOpts{name: "query", machine: result.machine, unit: result.unit, sha: "c" + shaN(i), ts: day(i + 1), data: []float64{result.value}, runID: result.machine})
+	}
+	cells := getTable(t, tapi, url.Values{
+		"name": {"query"}, "rows": {"benchmark"}, "columns": {"machine"}, "hardware": {"faster", "fast", "slow"},
+	}).Parts[0].Rows[0].Cells
+	require.Len(t, cells, 3)
+	assert.InDelta(t, 0.5, cells[0].Value, 1e-12)
+	assert.Equal(t, "s", cells[0].Unit)
+	assert.Equal(t, []bool{true, false, false}, []bool{cells[0].Best, cells[1].Best, cells[2].Best})
+	assert.InDelta(t, 300, *cells[2].FromBestPercent, 1e-9)
+
+	// A benchmark can change its unit. Its time still compares, and its size does not.
+	for i, result := range []seedOpts{{unit: "s", data: []float64{1}}, {unit: "ns", data: []float64{900_000_000}}, {unit: "B", data: []float64{7}}} {
+		result.name, result.sha, result.ts, result.runID = "changed", "d"+shaN(i), day(i+1), "changed"+shaN(i)
+		seedResult(t, tapi, result)
+	}
+	cells = getTable(t, tapi, url.Values{"name": {"changed"}, "rows": {"benchmark"}, "columns": {"commit"}}).Parts[0].Rows[0].Cells
+	require.Len(t, cells, 3)
+	assert.Equal(t, []string{"none", "improved", "setup_changed"}, []string{cells[0].Status, cells[1].Status, cells[2].Status})
+	assert.InDelta(t, -10, *cells[1].ChangePercent, 1e-9)
+	assert.Equal(t, "B", cells[2].Unit)
+}
+
+func TestTableLooksOnlyAtCommitsWithTheTag(t *testing.T) {
+	tapi, _, _ := seedAPI(t)
+	tagged := seedResult(t, tapi, seedOpts{name: "read-column", tags: map[string]any{"codec": "zstd"}, sha: "c1", ts: day(1), data: []float64{1}, runID: "r1"})
+	seedResult(t, tapi, seedOpts{name: "read-all", sha: "c2", ts: day(2), data: []float64{1}, runID: "r2"})
+	table := getTable(t, tapi, url.Values{"name": {"read-*"}, "rows": {"tags.codec"}, "columns": {"commit"}, "commits": {"1"}})
+	require.Len(t, table.Parts, 1)
+	assert.Equal(t, tagged, table.Parts[0].Rows[0].Cells[0].ResultID)
 }
 
 func TestTableTakesEveryFormOfARepositoryAddress(t *testing.T) {

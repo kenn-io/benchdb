@@ -146,12 +146,13 @@ Each cell is the newest result for its row and column, and links to it.
   The newest column also says how far it is behind the best one.
 - **Machines and tags** have no order in time. Each cell gives its value as a
   multiple of the best one in its row: **3× best** is three times as long, and
-  **0.25× best** is a quarter of the throughput. Machines are compared as they are, each
-  with its own system and compiler. Between the values of a tag, only results
-  with the same hardware and `context` as the newest one compare.
-- **"other setup"** stands in place of a change if the compiler or another part
-  of the `context` changed in between. Such results are
-  [not comparable](regression-analysis.md).
+  **0.25× best** is a quarter of the throughput. Machines are compared as they
+  are, each with its own system and compiler. Between the values of a tag, only
+  results with the same hardware and `context` as the newest one compare.
+- **"other setup"** marks a result that does not compare, because the hardware,
+  the unit, or a part of the `context` such as the compiler is another one. See
+  [How the history is calculated](regression-analysis.md#how-the-history-is-calculated).
+- **Times** submitted in seconds and in nanoseconds compare with each other.
 - **What the rows and columns leave open** gets a table of its own. With several
   benchmarks, the first section above has one table for each of them.
 - A click on a column's heading sorts by it: the best first, then the worst.
@@ -179,7 +180,7 @@ their commits. Results without this tag stay out of the table.
 
 A table can have 500 rows and 50 columns. If there are more commits or versions
 than that, the newest ones stay, and rows or columns without a result in them are
-left out. The page says so below the table.
+left out. The page says below a table when it does not show older results.
 [`benchdb table`](cli-reference.md#benchdb-table) prints the same table as JSON,
 for scripts and agents.
 
