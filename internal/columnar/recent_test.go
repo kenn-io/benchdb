@@ -130,7 +130,7 @@ func TestRecentRunCandidatesShareManifestSnapshot(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		assert.Equal(t, []recentCandidate{{runID: want[0].RunID, at: want[0].LastResultAt}}, before,
+		assert.Equal(t, []recentCandidate{{runID: want[0].RunID, repository: want[0].Repository, at: want[0].LastResultAt}}, before,
 			"the first postgres_query must use the earlier manifest snapshot")
 		after, err := postgresRecentCandidates(ctx, tx, nil, 1, pg.RecentRunBatchSize())
 		assert.Equal(t, before, after, "postgres_query must retain the manifest's PostgreSQL snapshot")
@@ -192,6 +192,14 @@ CASE WHEN id=ANY($1::text[]) THEN '-infinity'::timestamptz ELSE '2100-01-01'::ti
 		expected[i], err = pg.SelectRecentRuns(ctx, query)
 		require.NoError(t, err)
 	}
+	var sharedRepos []string
+	for _, row := range expected[0] {
+		if row.RunID == "shared" {
+			sharedRepos = append(sharedRepos, row.Repository)
+		}
+	}
+	assert.Equal(t, []string{base.CommitRepoUrl, "https://example.test/other"}, sharedRepos,
+		"one run spanning two repositories lists both repositories")
 	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1, Settle: time.Nanosecond})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, e.Close()) })

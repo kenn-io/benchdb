@@ -41,7 +41,7 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 	}
 	out = []storage.RecentRunRow{}
 	err = s.pinned(ctx, func(ctx context.Context, snapshot *ReadSnapshot) error {
-		var matching []string
+		var matching []runRepoKey
 		if p.Search != "" {
 			var err error
 			if matching, err = searchedRuns(ctx, snapshot, p); err != nil || len(matching) == 0 {
@@ -52,20 +52,20 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 		if err != nil || len(selected) == 0 {
 			return err
 		}
-		if err := snapshot.selectFacts(ctx, queryScope{RunIDs: selected}); err != nil {
+		if err := snapshot.selectFacts(ctx, queryScope{RunIDs: uniqueRunIDs(selected)}); err != nil {
 			return err
 		}
 		out, err = summarizeRuns(ctx, snapshot, `SELECT `+recentColumns+` FROM benchmark_result
-WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND run_id IN (SELECT unnest($2::VARCHAR[]))`, p.Repository, selected)
+WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND `+runRepoPredicate(selected), p.Repository)
 		return err
 	})
 	return
 }
 
-// searchedRuns returns the runs with a result at a commit whose URL matches
-// the search. Matching commits come from PostgreSQL; their archived results
-// are found through commit membership.
-func searchedRuns(ctx context.Context, snapshot *ReadSnapshot, p storage.RecentRunsParams) ([]string, error) {
+// searchedRuns returns the (run_id, repository) pairs with a result at a commit
+// whose URL matches the search. Matching commits come from PostgreSQL; their
+// archived results are found through commit membership.
+func searchedRuns(ctx context.Context, snapshot *ReadSnapshot, p storage.RecentRunsParams) ([]runRepoKey, error) {
 	commits, err := collectRows(ctx, snapshot, `SELECT id FROM "commit" c
 WHERE (rtrim(c.repository,'/')||'/commit/'||c.sha) ILIKE $1 ESCAPE '!'`, []any{storage.ContainsPattern(p.Search)}, scanString)
 	if err != nil || len(commits) == 0 {
@@ -74,50 +74,53 @@ WHERE (rtrim(c.repository,'/')||'/commit/'||c.sha) ILIKE $1 ESCAPE '!'`, []any{s
 	if err := snapshot.selectFacts(ctx, queryScope{CommitIDs: commits}); err != nil {
 		return nil, err
 	}
-	return collectRows(ctx, snapshot, `SELECT DISTINCT run_id FROM benchmark_result
-WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND commit_id IN (SELECT unnest($2::VARCHAR[]))`, []any{p.Repository, commits}, scanString)
+	return collectRows(ctx, snapshot, `SELECT DISTINCT run_id,commit_repo_url FROM benchmark_result
+WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND commit_id IN (SELECT unnest($2::VARCHAR[]))`, []any{p.Repository, commits}, scanRunRepoKey)
 }
 
-// recentCandidatePage orders candidate runs by their last result and returns
-// the requested page. Attention candidates and their times come from the
-// verdict table; a search's matching runs are aggregated from their facts.
-func recentCandidatePage(ctx context.Context, snapshot *ReadSnapshot, p storage.RecentRunsParams, matching []string) ([]string, error) {
+// recentCandidatePage orders candidate (run_id, repository) pairs by their last
+// result and returns the requested page. Attention candidates and their times
+// come from the verdict table; a search's matching pairs are aggregated from
+// their facts.
+func recentCandidatePage(ctx context.Context, snapshot *ReadSnapshot, p storage.RecentRunsParams, matching []runRepoKey) ([]runRepoKey, error) {
 	if p.NeedsAttention {
-		query := `SELECT v.run_id FROM run_verdict v WHERE v.needs_attention
-AND ($1::VARCHAR IS NULL OR v.repository=$1)
-AND ($1::VARCHAR IS NOT NULL OR NOT EXISTS(SELECT 1 FROM run_verdict newer WHERE newer.run_id=v.run_id
-AND (newer.last_result_at,newer.last_result_id)>(v.last_result_at,v.last_result_id)))`
+		query := `SELECT v.run_id,v.repository FROM run_verdict v WHERE v.needs_attention
+AND ($1::VARCHAR IS NULL OR v.repository=$1)`
 		args := []any{p.Repository, p.Offset, p.PageSize}
 		if p.Search != "" {
-			query += ` AND v.run_id IN (SELECT unnest($4::VARCHAR[]))`
-			args = append(args, matching)
+			pairs := make([]string, len(matching))
+			for i, key := range matching {
+				pairs[i] = "(v.run_id=" + literal(key.runID) + " AND v.repository=" + literal(key.repository) + ")"
+			}
+			query += ` AND (` + strings.Join(pairs, " OR ") + `)`
 		}
-		return collectRows(ctx, snapshot, query+` ORDER BY v.last_result_at DESC,v.run_id DESC LIMIT $3 OFFSET $2`, args, scanString)
+		return collectRows(ctx, snapshot, query+` ORDER BY v.last_result_at DESC,v.run_id DESC,v.repository DESC LIMIT $3 OFFSET $2`, args, scanRunRepoKey)
 	}
-	if err := snapshot.selectFacts(ctx, queryScope{RunIDs: matching}); err != nil {
+	if err := snapshot.selectFacts(ctx, queryScope{RunIDs: uniqueRunIDs(matching)}); err != nil {
 		return nil, err
 	}
-	return collectRows(ctx, snapshot, `SELECT run_id FROM benchmark_result
-WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND run_id IN (SELECT unnest($2::VARCHAR[]))
-GROUP BY run_id ORDER BY max("timestamp") DESC,run_id DESC LIMIT $4 OFFSET $3`, []any{p.Repository, matching, p.Offset, p.PageSize}, scanString)
+	return collectRows(ctx, snapshot, `SELECT run_id,commit_repo_url FROM benchmark_result
+WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND `+runRepoPredicate(matching)+`
+GROUP BY run_id,commit_repo_url ORDER BY max("timestamp") DESC,run_id DESC,commit_repo_url DESC LIMIT $3 OFFSET $2`, []any{p.Repository, p.Offset, p.PageSize}, scanRunRepoKey)
 }
 
-// The source is already restricted to the selected runs. Keep exact counts,
-// distinct values, and latest metadata together across all storage tiers.
+// The source is already restricted to the selected (run_id, repository) pairs.
+// Keep exact counts, distinct values, and latest metadata together across all
+// storage tiers.
 const recentSummarySQL = `WITH aggregated AS (
-SELECT br.run_id,min(br."timestamp") AS first_result_at,max(br."timestamp") AS last_result_at,
+SELECT br.run_id,br.commit_repo_url,min(br."timestamp") AS first_result_at,max(br."timestamp") AS last_result_at,
 count(*) AS result_count,count(*) FILTER(WHERE br.error IS NOT NULL) AS error_count,
 count(DISTINCT br.history_fingerprint) AS series_count,count(DISTINCT br.batch_id) AS batch_count,
 list(DISTINCT h.name ORDER BY h.name) AS machine_names,
 arg_max(br.batch_id,(br."timestamp",br.id)) FILTER(WHERE br.batch_id IS NOT NULL) AS latest_batch_id,
 arg_max(struct_pack(id:=br.id,run_reason:=br.run_reason,run_tags:=br.run_tags,
 commit_repo_url:=br.commit_repo_url,commit_id:=br.commit_id),(br."timestamp",br.id)) AS latest
-FROM @results br JOIN @hardware h ON h.id=br.hardware_id GROUP BY br.run_id)
+FROM @results br JOIN @hardware h ON h.id=br.hardware_id GROUP BY br.run_id,br.commit_repo_url)
 SELECT a.run_id,a.first_result_at,a.last_result_at,a.result_count,a.error_count,a.series_count,a.batch_count,
 a.machine_names,a.latest.id,a.latest.run_reason,a.latest.run_tags,a.latest_batch_id,a.latest.commit_repo_url,
 c.sha,c.repository,c.message,c.author_name,c.author_login,c.author_avatar,c."timestamp",coalesce(c.sha=c.fork_point_sha,false)
 FROM aggregated a LEFT JOIN @commit c ON c.id=a.latest.commit_id
-ORDER BY a.last_result_at DESC,a.run_id DESC`
+ORDER BY a.last_result_at DESC,a.run_id DESC,a.commit_repo_url DESC`
 
 // summarizeRuns returns one row for each run of the results that facts selects.
 func summarizeRuns(ctx context.Context, q queryer, facts string, args ...any) ([]storage.RecentRunRow, error) {

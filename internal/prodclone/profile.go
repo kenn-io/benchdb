@@ -498,7 +498,7 @@ func profileSQLQueries(samples profileSamples) []profileSQLQuery {
 			name:      "RecentRunCandidates",
 			operation: "first batch of recent run candidates",
 			sql:       db.RecentRunCandidatesSQL,
-			args:      []any{nil, nil, nil, db.RecentRunCandidateBatchSize},
+			args:      []any{nil, nil, nil, nil, db.RecentRunCandidateBatchSize},
 			explain:   true,
 		},
 		{
@@ -616,16 +616,20 @@ func profileSQLQueries(samples profileSamples) []profileSQLQuery {
 			name:      "RecentRunCandidatesByRepository",
 			operation: "first batch of recent run candidates by repository",
 			sql:       db.RecentRunCandidatesSQL,
-			args:      []any{samples.ciReportRepository, nil, nil, db.RecentRunCandidateBatchSize},
+			args:      []any{samples.ciReportRepository, nil, nil, nil, db.RecentRunCandidateBatchSize},
 			explain:   true,
 		})
 	}
-	if len(samples.ciReportRunIDs) > 0 {
+	if len(samples.ciReportRunIDs) > 0 && samples.ciReportRepository != "" {
+		repos := make([]string, len(samples.ciReportRunIDs))
+		for i := range repos {
+			repos[i] = samples.ciReportRepository
+		}
 		queries = append(queries, profileSQLQuery{
 			name:      "RecentRunSummaries",
 			operation: "summaries of selected runs",
 			sql:       db.RecentRunsSQL,
-			args:      []any{nil, "", false, samples.ciReportRunIDs, int32(0), int32(profileRecentPageSize + 1)},
+			args:      []any{"", nil, false, samples.ciReportRunIDs, repos, int32(0), int32(profileRecentPageSize + 1)},
 			explain:   true,
 		})
 	}
@@ -637,7 +641,7 @@ func profileSQLQueries(samples profileSamples) []profileSQLQuery {
 				name:      fmt.Sprintf("RecentRunsSearchOffset%d", offset),
 				operation: "recent runs by partial commit ref",
 				sql:       db.RecentRunsSQL,
-				args:      []any{nil, ref, false, []string{}, offset, int32(profileRecentPageSize + 1)},
+				args:      []any{ref, nil, false, []string{}, []string{}, offset, int32(profileRecentPageSize + 1)},
 				explain:   true,
 			})
 		}

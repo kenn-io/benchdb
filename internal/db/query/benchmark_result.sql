@@ -111,29 +111,40 @@ LIMIT sqlc.arg('page_size');
 
 -- name: SelectRecentRunCandidates :many
 -- Separate global and repository scans expose their respective timestamp indexes.
--- The cursor skips a complete (timestamp, run_id) group, including repetitions
--- split across batches: they all belong to the run already seen by the caller.
-SELECT run_id, "timestamp" FROM (
-  (SELECT run_id, "timestamp"
+-- The cursor skips a complete (timestamp, run_id, commit_repo_url) group,
+-- including repetitions split across batches: they all belong to the entry
+-- already seen by the caller.
+SELECT run_id, commit_repo_url, "timestamp" FROM (
+  (SELECT run_id, commit_repo_url, "timestamp"
    FROM benchmark_result_local
    WHERE sqlc.narg('repository')::text IS NULL
-     AND ("timestamp", run_id) < (coalesce(sqlc.narg('cursor_timestamp')::timestamp, 'infinity'::timestamp), coalesce(sqlc.narg('cursor_run_id')::text, ''))
-   ORDER BY "timestamp" DESC, run_id DESC
+     AND ("timestamp", run_id, commit_repo_url) < (
+       coalesce(sqlc.narg('cursor_timestamp')::timestamp, 'infinity'::timestamp),
+       coalesce(sqlc.narg('cursor_run_id')::text, ''),
+       coalesce(sqlc.narg('cursor_repository')::text, '')
+     )
+   ORDER BY "timestamp" DESC, run_id DESC, commit_repo_url DESC
    LIMIT sqlc.arg('batch_size'))
   UNION ALL
-  (SELECT run_id, "timestamp"
+  (SELECT run_id, commit_repo_url, "timestamp"
    FROM benchmark_result_local
    WHERE sqlc.narg('repository')::text IS NOT NULL
      AND commit_repo_url = sqlc.narg('repository')::text
-     AND ("timestamp", run_id) < (coalesce(sqlc.narg('cursor_timestamp')::timestamp, 'infinity'::timestamp), coalesce(sqlc.narg('cursor_run_id')::text, ''))
-   ORDER BY "timestamp" DESC, run_id DESC
+     AND ("timestamp", run_id, commit_repo_url) < (
+       coalesce(sqlc.narg('cursor_timestamp')::timestamp, 'infinity'::timestamp),
+       coalesce(sqlc.narg('cursor_run_id')::text, ''),
+       coalesce(sqlc.narg('cursor_repository')::text, '')
+     )
+   ORDER BY "timestamp" DESC, run_id DESC, commit_repo_url DESC
    LIMIT sqlc.arg('batch_size'))
 ) candidates
-ORDER BY "timestamp" DESC, run_id DESC;
+ORDER BY "timestamp" DESC, run_id DESC, commit_repo_url DESC;
 
 -- name: SelectRecentRuns :many
 -- Search all history before pagination so older commits remain discoverable.
--- Aggregate result counts only for the selected run IDs. The attention filter
+-- Group by (run_id, commit_repo_url) so a run that submits results for more
+-- than one repository shows each repository and its verdict independently.
+-- Aggregate result counts only for the selected pairs. The attention filter
 -- pages over stored verdicts instead of the result table.
 WITH matching_commits AS MATERIALIZED (
   SELECT c.id FROM commit c
@@ -142,52 +153,53 @@ WITH matching_commits AS MATERIALIZED (
       '%' || replace(replace(replace(sqlc.arg('search')::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'
 ),
 matching_runs AS MATERIALIZED (
-  SELECT DISTINCT br.run_id
+  SELECT DISTINCT br.run_id, br.commit_repo_url
   FROM benchmark_result_local br
   WHERE br.commit_id IN (SELECT id FROM matching_commits)
     AND (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
 ),
--- Search and attention filters select runs before aggregating their results.
--- For a ref, calculate recency per matching run through its run_id index.
+-- Search and attention filters select (run_id, repository) pairs before
+-- aggregating their results. For a ref, calculate recency per matching pair
+-- through its run_id index.
 candidate_runs AS (
-  -- Matches CountAttentionRuns: without a repository filter a run is judged by
-  -- the repository of its latest result, ordered as the list orders it.
-  SELECT v.run_id, v.last_result_at
+  SELECT v.run_id, v.repository AS commit_repo_url, v.last_result_at
   FROM run_verdict v
   WHERE sqlc.arg('needs_attention')::boolean
     AND v.needs_attention
     AND (sqlc.narg('repository')::text IS NULL OR v.repository = sqlc.narg('repository')::text)
-    AND (sqlc.narg('repository')::text IS NOT NULL OR NOT EXISTS (
-      SELECT 1 FROM run_verdict newer
-      WHERE newer.run_id = v.run_id
-        AND (newer.last_result_at, newer.last_result_id) > (v.last_result_at, v.last_result_id)
+    AND (sqlc.arg('search')::text = '' OR EXISTS (
+      SELECT 1 FROM matching_runs mr
+      WHERE mr.run_id = v.run_id AND mr.commit_repo_url = v.repository
     ))
-    AND (sqlc.arg('search')::text = '' OR v.run_id IN (SELECT run_id FROM matching_runs))
   UNION ALL
-  SELECT mr.run_id, latest.last_result_at
+  SELECT mr.run_id, mr.commit_repo_url, latest.last_result_at
   FROM matching_runs mr
   CROSS JOIN LATERAL (
     SELECT max(br."timestamp") AS last_result_at
     FROM benchmark_result_local br
     WHERE br.run_id = mr.run_id
-      AND (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
+      AND br.commit_repo_url = mr.commit_repo_url
   ) latest
   WHERE sqlc.arg('search')::text <> ''
     AND NOT sqlc.arg('needs_attention')::boolean
 ),
 selected_runs AS MATERIALIZED (
-  SELECT unnest(sqlc.arg('recent_run_ids')::text[]) AS run_id
+  SELECT r.run_id, p.commit_repo_url
+  FROM unnest(sqlc.arg('recent_run_ids')::text[]) WITH ORDINALITY AS r(run_id, ord)
+  JOIN unnest(sqlc.arg('recent_repositories')::text[]) WITH ORDINALITY AS p(commit_repo_url, ord)
+    ON p.ord = r.ord
   WHERE sqlc.arg('search')::text = '' AND NOT sqlc.arg('needs_attention')::boolean
   UNION ALL
-  (SELECT cr.run_id
+  (SELECT cr.run_id, cr.commit_repo_url
   FROM candidate_runs cr
-  ORDER BY cr.last_result_at DESC, cr.run_id DESC
+  ORDER BY cr.last_result_at DESC, cr.run_id DESC, cr.commit_repo_url DESC
   LIMIT sqlc.arg('page_size')
   OFFSET sqlc.arg('offset_count'))
 ),
 run_agg AS MATERIALIZED (
   SELECT
     br.run_id,
+    br.commit_repo_url,
     min(br."timestamp")::timestamp AS first_result_at,
     max(br."timestamp")::timestamp AS last_result_at,
     count(*) AS result_count,
@@ -205,8 +217,8 @@ run_agg AS MATERIALIZED (
     OFFSET 0
   ) br
   JOIN hardware h ON h.id = br.hardware_id
-  WHERE (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
-  GROUP BY br.run_id
+  WHERE br.commit_repo_url = sr.commit_repo_url
+  GROUP BY br.run_id, br.commit_repo_url
 )
 SELECT
   a.run_id,
@@ -239,7 +251,7 @@ JOIN LATERAL (
     WHERE run_id = a.run_id
     OFFSET 0
   ) br
-  WHERE (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
+  WHERE br.commit_repo_url = a.commit_repo_url
   ORDER BY br."timestamp" DESC, br.id DESC
   LIMIT 1
 ) latest ON true
@@ -253,9 +265,9 @@ LEFT JOIN LATERAL (
     OFFSET 0
   ) br
   WHERE br.batch_id IS NOT NULL
-    AND (sqlc.narg('repository')::text IS NULL OR br.commit_repo_url = sqlc.narg('repository')::text)
+    AND br.commit_repo_url = a.commit_repo_url
   ORDER BY br."timestamp" DESC, br.id DESC
   LIMIT 1
 ) latest_batch ON true
 LEFT JOIN commit c ON c.id = latest.commit_id
-ORDER BY a.last_result_at DESC, a.run_id DESC;
+ORDER BY a.last_result_at DESC, a.run_id DESC, a.commit_repo_url DESC;

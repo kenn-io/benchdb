@@ -406,10 +406,34 @@ func TestVerdictsAreKeptPerRepositoryOfARun(t *testing.T) {
 	assert.NotNil(t, pr.Runs[0].Attention, "the pull request's repository has its own verdict")
 	assert.Equal(t, int64(1), pr.AttentionRuns)
 
+	allUnfiltered := list(service.RecentRunsQuery{})
+	require.Len(t, allUnfiltered.Runs, 2, "without a filter a run spanning two repositories appears once per repository")
+	assert.Equal(t, []string{otherRepo, testRepo}, []string{allUnfiltered.Runs[0].Repository, allUnfiltered.Runs[1].Repository})
+	assert.NotNil(t, allUnfiltered.Runs[0].Attention)
+	assert.Nil(t, allUnfiltered.Runs[1].Attention)
+	assert.Equal(t, int64(1), allUnfiltered.AttentionRuns)
+
 	all := list(service.RecentRunsQuery{NeedsAttention: true})
-	require.Len(t, all.Runs, 1, "without a filter the run is judged by its latest repository")
+	require.Len(t, all.Runs, 1)
 	assert.Equal(t, otherRepo, all.Runs[0].Repository)
 	assert.Equal(t, int64(1), all.AttentionRuns)
+
+	// Even when the clean repository has a newer result under the same run_id,
+	// the attention repository stays listed and matched by NeedsAttention.
+	submitAt(t, ctx, ing, "shared-run", "main", 10, now.Add(time.Hour))
+	drainVerdicts(t, ctx, store)
+
+	afterNewerClean := list(service.RecentRunsQuery{})
+	require.Len(t, afterNewerClean.Runs, 2)
+	assert.Equal(t, []string{testRepo, otherRepo}, []string{afterNewerClean.Runs[0].Repository, afterNewerClean.Runs[1].Repository})
+	assert.Nil(t, afterNewerClean.Runs[0].Attention)
+	assert.NotNil(t, afterNewerClean.Runs[1].Attention)
+	assert.Equal(t, int64(1), afterNewerClean.AttentionRuns)
+
+	attentionAfterNewerClean := list(service.RecentRunsQuery{NeedsAttention: true})
+	require.Len(t, attentionAfterNewerClean.Runs, 1)
+	assert.Equal(t, otherRepo, attentionAfterNewerClean.Runs[0].Repository)
+	assert.Equal(t, int64(1), attentionAfterNewerClean.AttentionRuns)
 }
 
 func TestQueuedRecomputesMarkVerdictsUnchecked(t *testing.T) {
@@ -466,13 +490,15 @@ func TestAttentionFilterBreaksTimestampTiesLikeTheList(t *testing.T) {
 
 	listed, err := reader.ListRecentRuns(ctx, service.RecentRunsQuery{})
 	require.NoError(t, err)
-	require.Len(t, listed.Runs, 1)
-	require.Equal(t, otherRepo, listed.Runs[0].Repository)
-	require.NotNil(t, listed.Runs[0].Attention)
+	require.Len(t, listed.Runs, 2)
+	assert.Equal(t, []string{testRepo, otherRepo}, []string{listed.Runs[0].Repository, listed.Runs[1].Repository})
+	assert.Nil(t, listed.Runs[0].Attention)
+	require.NotNil(t, listed.Runs[1].Attention)
 
 	filtered, err := reader.ListRecentRuns(ctx, service.RecentRunsQuery{NeedsAttention: true})
 	require.NoError(t, err)
-	assert.Len(t, filtered.Runs, 1, "the filter judges the run by the repository the list shows")
+	require.Len(t, filtered.Runs, 1)
+	assert.Equal(t, otherRepo, filtered.Runs[0].Repository)
 	assert.Equal(t, int64(1), filtered.AttentionRuns)
 }
 

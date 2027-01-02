@@ -143,18 +143,12 @@ SELECT EXISTS (
 )::boolean;
 
 -- name: CountAttentionRuns :one
--- Counts runs the way the list shows them: within one repository, or by the
--- repository of the run's latest result when no repository is selected,
--- breaking timestamp ties by result id as the list does.
+-- Counts run-repository entries, matching the recent-runs list, that need
+-- attention.
 SELECT count(*)
 FROM run_verdict v
 WHERE v.needs_attention
-  AND (sqlc.narg('repository')::text IS NULL OR v.repository = sqlc.narg('repository')::text)
-  AND (sqlc.narg('repository')::text IS NOT NULL OR NOT EXISTS (
-    SELECT 1 FROM run_verdict newer
-    WHERE newer.run_id = v.run_id
-      AND (newer.last_result_at, newer.last_result_id) > (v.last_result_at, v.last_result_id)
-  ));
+  AND (sqlc.narg('repository')::text IS NULL OR v.repository = sqlc.narg('repository')::text);
 
 -- name: UpsertBenchmarkVerdict :exec
 INSERT INTO benchmark_verdict (

@@ -542,16 +542,18 @@ func TestRecentRunsPageAcrossTiesAndInterleavedRuns(t *testing.T) {
 	for _, tc := range []struct {
 		query string
 		ids   []string
+		repos []string
 		count int64
 		more  bool
 	}{
-		{"page_size=2", []string{"run-b", "run-c"}, 2, true},
-		{"page_size=2&offset=2", []string{"run-a"}, 3, false},
-		{"page_size=2&offset=3", []string{}, 0, false},
-		{"page_size=2&repository=" + url.QueryEscape(defaultRepo), []string{"run-c", "run-a"}, 1, true},
-		{"page_size=2&offset=2&repository=" + url.QueryEscape(defaultRepo), []string{"run-b"}, 1, false},
-		{"repository=" + url.QueryEscape(otherRepo), []string{"run-b"}, 1, false},
-		{"repository=" + url.QueryEscape("https://github.com/org/absent"), []string{}, 0, false},
+		{"page_size=2", []string{"run-b", "run-c"}, []string{otherRepo, defaultRepo}, 1, true},
+		{"page_size=2&offset=2", []string{"run-a", "run-b"}, []string{defaultRepo, defaultRepo}, 3, false},
+		{"page_size=2&offset=3", []string{"run-b"}, []string{defaultRepo}, 1, false},
+		{"page_size=2&offset=4", []string{}, []string{}, 0, false},
+		{"page_size=2&repository=" + url.QueryEscape(defaultRepo), []string{"run-c", "run-a"}, []string{defaultRepo, defaultRepo}, 1, true},
+		{"page_size=2&offset=2&repository=" + url.QueryEscape(defaultRepo), []string{"run-b"}, []string{defaultRepo}, 1, false},
+		{"repository=" + url.QueryEscape(otherRepo), []string{"run-b"}, []string{otherRepo}, 1, false},
+		{"repository=" + url.QueryEscape("https://github.com/org/absent"), []string{}, []string{}, 0, false},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			resp := tapi.Get("/api/runs/recent?" + tc.query)
@@ -559,10 +561,13 @@ func TestRecentRunsPageAcrossTiesAndInterleavedRuns(t *testing.T) {
 			var page service.RecentRunsPage
 			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &page))
 			ids := make([]string, 0, len(page.Runs))
+			repos := make([]string, 0, len(page.Runs))
 			for _, run := range page.Runs {
 				ids = append(ids, run.RunID)
+				repos = append(repos, run.Repository)
 			}
 			assert.Equal(t, tc.ids, ids)
+			assert.Equal(t, tc.repos, repos)
 			assert.Equal(t, tc.more, page.HasMore)
 			if len(page.Runs) > 0 {
 				assert.Equal(t, tc.count, page.Runs[0].ResultCount)

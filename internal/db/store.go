@@ -1286,20 +1286,21 @@ func (s *Store) SelectRecentRuns(ctx context.Context, p storage.RecentRunsParams
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
-	var runIDs []string
+	var runIDs, repositories []string
 	if p.Search == "" && !p.NeedsAttention {
-		runIDs, err = recentRunIDs(ctx, q, p, s.RecentRunBatchSize())
+		runIDs, repositories, err = recentRunKeys(ctx, q, p, s.RecentRunBatchSize())
 		if err != nil {
 			return nil, err
 		}
 	}
 	rows, err := q.SelectRecentRuns(ctx, SelectRecentRunsParams{
-		RecentRunIds:   runIDs,
-		Search:         p.Search,
-		OffsetCount:    p.Offset,
-		PageSize:       p.PageSize,
-		Repository:     p.Repository,
-		NeedsAttention: p.NeedsAttention,
+		RecentRunIds:       runIDs,
+		RecentRepositories: repositories,
+		Search:             p.Search,
+		OffsetCount:        p.Offset,
+		PageSize:           p.PageSize,
+		Repository:         p.Repository,
+		NeedsAttention:     p.NeedsAttention,
 	})
 	if err != nil {
 		return nil, err
@@ -1331,30 +1332,34 @@ func (s *Store) RecentRunBatchSize() int32 {
 	return RecentRunCandidateBatchSize
 }
 
-// recentRunIDs stops after finding the requested page of distinct runs. Only
-// one set of seen IDs survives between batches, so deep pages use linear space.
-func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams, batchSize int32) ([]string, error) {
+// recentRunKeys stops after finding the requested page of distinct
+// (run_id, repository) pairs. Only one set of seen keys survives between
+// batches, so deep pages use linear space.
+func recentRunKeys(ctx context.Context, q *Queries, p storage.RecentRunsParams, batchSize int32) ([]string, []string, error) {
+	type runRepoKey struct{ runID, repository string }
 	params := SelectRecentRunCandidatesParams{Repository: p.Repository, BatchSize: batchSize}
-	seen := make(map[string]bool)
-	var ids []string
+	seen := make(map[runRepoKey]bool)
+	var ids, repos []string
 	skipped := int32(0)
 	for int32(len(ids)) < p.PageSize {
 		rows, err := q.SelectRecentRunCandidates(ctx, params)
 		if err != nil {
-			return nil, fmt.Errorf("find recent runs: %w", err)
+			return nil, nil, fmt.Errorf("find recent runs: %w", err)
 		}
 		for _, row := range rows {
-			if seen[row.RunID] {
+			key := runRepoKey{row.RunID, row.CommitRepoUrl}
+			if seen[key] {
 				continue
 			}
-			seen[row.RunID] = true
+			seen[key] = true
 			if skipped < p.Offset {
 				skipped++
 				continue
 			}
 			ids = append(ids, row.RunID)
+			repos = append(repos, row.CommitRepoUrl)
 			if int32(len(ids)) == p.PageSize {
-				return ids, nil
+				return ids, repos, nil
 			}
 		}
 		if len(rows) < int(batchSize) {
@@ -1363,8 +1368,9 @@ func recentRunIDs(ctx context.Context, q *Queries, p storage.RecentRunsParams, b
 		last := rows[len(rows)-1]
 		params.CursorTimestamp = &last.Timestamp
 		params.CursorRunID = &last.RunID
+		params.CursorRepository = &last.CommitRepoUrl
 	}
-	return ids, nil
+	return ids, repos, nil
 }
 
 // SelectRepositories returns every repository with a live result in hot
