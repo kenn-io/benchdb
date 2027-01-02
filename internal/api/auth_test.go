@@ -686,6 +686,41 @@ func TestCLICallbackRedirectsFailuresToLoopback(t *testing.T) {
 		assert.Equal(t, "account_disabled", loc.Query().Get("error"))
 	})
 
+	t.Run("email conflict", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, store, ctx := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		_, err := store.ResolveOIDCUser(ctx, iss.URL(), "sub-owner", "owner@example.com", "Owner", "!")
+		require.NoError(t, err)
+
+		pending := api.SignPendingCLIForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier",
+			"http://127.0.0.1:5000/callback", "cli-state")
+		iss.SetNextIDToken(map[string]any{"nonce": "the-nonce", "sub": "sub-other", "email": "Owner@example.com"})
+		resp := tapi.Get("/api/auth/callback?state=the-state&code=xyz", "Cookie: benchdb_pending="+pending)
+		require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+		loc, err := url.Parse(resp.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "cli-state", loc.Query().Get("state"))
+		assert.Equal(t, "email_conflict", loc.Query().Get("error"))
+	})
+
+	t.Run("token exchange failure", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, _, _ := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		pending := api.SignPendingCLIForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier",
+			"http://127.0.0.1:5000/callback", "cli-state")
+		iss.SetNextIDToken(map[string]any{"nonce": "the-nonce", "aud": "wrong-audience"})
+		resp := tapi.Get("/api/auth/callback?state=the-state&code=xyz", "Cookie: benchdb_pending="+pending)
+		require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+		loc, err := url.Parse(resp.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "cli-state", loc.Query().Get("state"))
+		assert.Equal(t, "login_failed", loc.Query().Get("error"))
+	})
+
 	t.Run("browser login still returns 400 on provider error", func(t *testing.T) {
 		iss := oidctestsupport.New(t)
 		h, _, _ := newAuthHandler(t, iss)

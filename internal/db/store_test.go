@@ -830,6 +830,14 @@ func TestGetOrCreateUserByEmail(t *testing.T) {
 	assert.Equal(t, id1, enabled.ID)
 	assert.Nil(t, enabled.DisabledAt)
 
+	// Non-ASCII characters that Unicode-fold to ASCII (e.g., U+212A Kelvin sign)
+	// must not collide with ASCII email addresses.
+	mikeID, err := store.GetOrCreateUserByEmail(ctx, "mike@example.com", "Mike", "!")
+	require.NoError(t, err)
+	kelvinID, err := store.GetOrCreateUserByEmail(ctx, "mi\u212Ae@example.com", "Kelvin", "!")
+	require.NoError(t, err)
+	assert.NotEqual(t, mikeID, kelvinID)
+
 	// A different email is a different row.
 	id3, err := store.GetOrCreateUserByEmail(ctx, "other@example.com", "Other", "!")
 	require.NoError(t, err)

@@ -151,7 +151,7 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Identity,
 			email = uiEmail
 			emailVerified = uiClaims.EmailVerified != nil && bool(*uiClaims.EmailVerified)
 		case email != "" && claims.EmailVerified == nil && uiClaims.EmailVerified != nil &&
-			(uiEmail == "" || strings.EqualFold(uiEmail, email)):
+			(uiEmail == "" || asciiEqualFold(uiEmail, email)):
 			emailVerified = bool(*uiClaims.EmailVerified)
 		}
 		if name == "" {
@@ -167,4 +167,26 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Identity,
 		Name:          name,
 		Nonce:         idToken.Nonce,
 	}, nil
+}
+
+// asciiEqualFold compares two strings case-insensitively on ASCII letters only
+// so non-ASCII Unicode foldings (such as U+212A Kelvin sign to 'k') never match
+// another user's ASCII email address.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }

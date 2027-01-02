@@ -1,6 +1,7 @@
 package oidcauth_test
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -162,4 +163,68 @@ func TestExchangeWithoutUserInfoEndpointReturnsEmptyEmail(t *testing.T) {
 	assert.Empty(t, id.Email)
 	assert.False(t, id.EmailVerified)
 	assert.Equal(t, 0, iss.UserInfoCalls())
+}
+
+func TestExchangeUsesUserInfoWhenIDTokenOmitsEmailVerified(t *testing.T) {
+	t.Run("matching ASCII email", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		c := iss.Client(t)
+
+		iss.SetNextIDToken(map[string]any{
+			"sub":            "sub-1",
+			"email":          "Mike@example.com",
+			"email_verified": oidctestsupport.OmitClaim,
+		})
+		iss.SetNextUserInfo(map[string]any{
+			"sub":            "sub-1",
+			"email":          "mike@example.com",
+			"email_verified": true,
+		})
+
+		id, err := c.Exchange(t.Context(), "any-code", "the-verifier")
+		require.NoError(t, err)
+		assert.Equal(t, "Mike@example.com", id.Email)
+		assert.True(t, id.EmailVerified)
+		assert.Equal(t, 1, iss.UserInfoCalls())
+	})
+
+	t.Run("different or non-ASCII-folded email stays unverified", func(t *testing.T) {
+		for _, uiEmail := range []string{"other@example.com", "mi\u212Ae@example.com"} {
+			iss := oidctestsupport.New(t)
+			c := iss.Client(t)
+
+			iss.SetNextIDToken(map[string]any{
+				"sub":            "sub-1",
+				"email":          "mike@example.com",
+				"email_verified": oidctestsupport.OmitClaim,
+			})
+			iss.SetNextUserInfo(map[string]any{
+				"sub":            "sub-1",
+				"email":          uiEmail,
+				"email_verified": true,
+			})
+
+			id, err := c.Exchange(t.Context(), "any-code", "the-verifier")
+			require.NoError(t, err)
+			assert.Equal(t, "mike@example.com", id.Email)
+			assert.False(t, id.EmailVerified, "UserInfo email %q must not verify %q", uiEmail, id.Email)
+			assert.Equal(t, 1, iss.UserInfoCalls())
+		}
+	})
+}
+
+func TestExchangeFailsWhenUserInfoReturnsHTTPError(t *testing.T) {
+	iss := oidctestsupport.New(t)
+	iss.SetUserInfoStatus(http.StatusInternalServerError)
+	c := iss.Client(t)
+
+	iss.SetNextIDToken(map[string]any{
+		"sub":            "sub-err",
+		"email":          oidctestsupport.OmitClaim,
+		"email_verified": oidctestsupport.OmitClaim,
+	})
+	_, err := c.Exchange(t.Context(), "any-code", "the-verifier")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "userinfo")
+	assert.Equal(t, 1, iss.UserInfoCalls())
 }

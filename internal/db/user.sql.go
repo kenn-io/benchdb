@@ -15,7 +15,7 @@ UPDATE "user"
 SET oidc_issuer = $1,
     oidc_subject = $2,
     name = $3
-WHERE lower(email) = lower($4::text)
+WHERE lower(email COLLATE "C") = lower($4::text COLLATE "C")
   AND oidc_issuer IS NULL
   AND oidc_subject IS NULL
   AND disabled_at IS NULL
@@ -130,7 +130,7 @@ func (q *Queries) EnableUser(ctx context.Context, id string) (EnableUserRow, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id FROM "user" WHERE lower(email) = lower($1::text)
+SELECT id FROM "user" WHERE lower(email COLLATE "C") = lower($1::text COLLATE "C")
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (string, error) {
@@ -210,7 +210,7 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 const getUserRowByEmail = `-- name: GetUserRowByEmail :one
 SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
-WHERE lower(email) = lower($1::text)
+WHERE lower(email COLLATE "C") = lower($1::text COLLATE "C")
 `
 
 type GetUserRowByEmailRow struct {

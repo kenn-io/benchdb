@@ -798,13 +798,23 @@ func TestMigrateMergesCaseDuplicateUsers(t *testing.T) {
 		_, err = pool.Exec(ctx, `INSERT INTO cli_login_code (code_hash, user_id, created_at, expires_at) VALUES ('code-drop', 'u-jane-lower', $1, $2)`, now, now.Add(time.Hour))
 		require.NoError(t, err)
 
-		// Pair 2: one disabled row and one active row differing only in case.
+		// Pair 2: one disabled row (disabled earlier) and one active row with a
+		// newer token differing only in ASCII case.
+		disabledAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		tokenCreatedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 		_, err = pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password, disabled_at, session_version) VALUES
 			('u-dis-a', 'former@example.com', 'Former', '!', $1, 2),
-			('u-dis-b', 'Former@example.com', 'Former Upper', '!', NULL, 0)`, now)
+			('u-dis-b', 'Former@example.com', 'Former Upper', '!', NULL, 0)`, disabledAt)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at) VALUES
-			('tok-former-active', 'u-dis-b', 'cli', 'hash-former', 'cb_f', $1)`, now)
+			('tok-former-active', 'u-dis-b', 'cli', 'hash-former', 'cb_f', $1)`, tokenCreatedAt)
+		require.NoError(t, err)
+
+		// Pair 3: ASCII email and non-ASCII Unicode fold-lookalike (U+212A Kelvin sign)
+		// must stay separate accounts.
+		_, err = pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password) VALUES
+			('u-mike-ascii', 'mike@example.com', 'Mike ASCII', '!'),
+			('u-mike-kelvin', $1, 'Mike Kelvin', '!')`, "mi\u212Ae@example.com")
 		require.NoError(t, err)
 
 		require.NoError(t, db.Migrate(ctx, pool))
@@ -828,7 +838,25 @@ func TestMigrateMergesCaseDuplicateUsers(t *testing.T) {
 		formerTokens, err := store.ListAPITokensByUser(ctx, former.ID)
 		require.NoError(t, err)
 		require.Len(t, formerTokens, 1)
-		assert.NotNil(t, formerTokens[0].RevokedAt, "active token from duplicate is revoked when merged into a disabled group")
+		require.NotNil(t, formerTokens[0].RevokedAt, "active token from duplicate is revoked when merged into a disabled group")
+		assert.False(t, formerTokens[0].RevokedAt.Before(tokenCreatedAt), "revoked_at must reflect migration time rather than an older disabled_at")
+
+		mikeASCII, err := store.GetUserByEmail(ctx, "mike@example.com")
+		require.NoError(t, err)
+		mikeKelvin, err := store.GetUserByEmail(ctx, "mi\u212Ae@example.com")
+		require.NoError(t, err)
+		assert.Equal(t, "u-mike-ascii", mikeASCII.ID)
+		assert.Equal(t, "u-mike-kelvin", mikeKelvin.ID)
+
+		// Down and back up succeeds cleanly.
+		down, err := os.ReadFile("migrations/000033_user_email_case_insensitive.down.sql")
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, string(down))
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `UPDATE schema_migrations SET version = 32, dirty = false`)
+		require.NoError(t, err)
+		require.NoError(t, db.Migrate(ctx, pool))
+		assertCurrentMigration(t, ctx, pool)
 	})
 
 	t.Run("refuses to merge duplicate emails bound to different OIDC identities", func(t *testing.T) {
@@ -843,5 +871,7 @@ func TestMigrateMergesCaseDuplicateUsers(t *testing.T) {
 		err = db.Migrate(ctx, pool)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "bob@example.com")
+		assert.Contains(t, err.Error(), "u-bob-1")
+		assert.Contains(t, err.Error(), "u-bob-2")
 	})
 }
