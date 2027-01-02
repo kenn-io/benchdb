@@ -152,6 +152,8 @@ Each cell is the newest result for its row and column, and links to it.
 - **"other setup"** marks a result that does not compare, because the hardware,
   the unit, or a part of the `context` such as the compiler is another one. See
   [How the history is calculated](regression-analysis.md#how-the-history-is-calculated).
+  A row with such results says **best with this setup**, because one with another
+  setup can be better.
 - **Times** submitted in seconds and in nanoseconds compare with each other.
 - **What the rows and columns leave open** gets a table of its own. With several
   benchmarks, the first section above has one table for each of them.

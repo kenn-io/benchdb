@@ -90,6 +90,24 @@ it("shows a change from 0 without a percentage", async () => {
   expect(screen.getByRole("row", { name: /bench-02/ })).toHaveTextContent(/0 B best 0 B best from 0$/);
 });
 
+it("says that the best is the one with this setup when a row has several", async () => {
+  const [third, version] = [{ sha: "c".repeat(40), timestamp: "2026-01-03T00:00:00Z", title: "Release 1.2" }, { label: "1.2", commit: 2 }];
+  answer.data = { ...byVersion, commits: [...commits, third], parts: [{ benchmark: "suite-total", columns: [...versions, version], rows: [
+    { label: "bench-01", commit: null, cells: [
+      cell(0, 1), cell(1, 3, { previous: 0, status: "setup_changed", best: true, from_best_percent: 0 }),
+      cell(2, 4, { previous: 1, change_percent: 33, status: "regressed", from_best_percent: 33 }),
+    ] },
+    { label: "bench-02", commit: null, cells: [cell(1, 5, { best: true, from_best_percent: 0 }), cell(2, 6, { previous: 1, change_percent: 20, status: "regressed", from_best_percent: 20 })] },
+  ] }] };
+  show();
+  const changed = await screen.findByRole("row", { name: /16-core server/ });
+  expect(changed).toHaveTextContent(/1 s.*3 s best with this setup other setup.*33% behind best with this setup$/);
+  expect(within(changed).getByRole("link", { name: "4 s" }).title).toMatch(/\+33% from the best with this setup$/);
+  const same = screen.getByRole("row", { name: /bench-02/ });
+  expect(same).toHaveTextContent(/5 s best .*20% behind best$/);
+  expect(within(same).getByRole("link", { name: "6 s" }).title).toMatch(/\+20% from the best in this row$/);
+});
+
 it("sorts by a version when its heading is clicked", async () => {
   show();
   await screen.findByRole("table");
