@@ -800,9 +800,14 @@ func (r *CIReporter) selectBaselineRuns(
 func noBaselineRunError(
 	run storage.CIReportRunRow, baseline CIReportBaseline, ancestry []storage.CIReportCommitRow,
 ) *CIReportBaselineError {
+	searched := len(ancestry)
+	ancestorWord := "ancestors"
+	if searched == 1 {
+		ancestorWord = "ancestor"
+	}
 	out := &CIReportBaselineError{
 		Code:                  CIReportBaselineErrorNoBaselineRun,
-		Message:               fmt.Sprintf("searched %d ancestors, no baseline run found", CIReportBaselineAncestorLimit),
+		Message:               fmt.Sprintf("searched %d %s, no baseline run found", searched, ancestorWord),
 		RunID:                 run.RunID,
 		Baseline:              baseline,
 		CommitSHA:             run.CommitSha,
@@ -1603,6 +1608,9 @@ func (r *CIReport) deriveStatusReason() string {
 		case r.Summary.BenchmarkErrors > 0:
 			return "benchmark errors require inspection"
 		case r.Summary.baselineActionErr > 0:
+			if r.allBaselineActionErrorsAre(CIReportBaselineErrorDefaultBranchRun) {
+				return "this run is on the default branch; use parent"
+			}
 			return "baseline commit metadata is incomplete"
 		case r.Summary.MissingBaseline > 0:
 			return "baseline coverage is incomplete"
@@ -1618,6 +1626,20 @@ func (r *CIReport) deriveStatusReason() string {
 	default:
 		return "no regressions"
 	}
+}
+
+func (r *CIReport) allBaselineActionErrorsAre(code string) bool {
+	matched := false
+	for _, run := range r.Runs {
+		if run.BaselineError == nil || run.BaselineError.Code == CIReportBaselineErrorNoBaselineRun {
+			continue
+		}
+		if run.BaselineError.Code != code {
+			return false
+		}
+		matched = true
+	}
+	return matched
 }
 
 func (r *CIReport) applyCommitlessBaselineErrors(baseline CIReportBaseline) {

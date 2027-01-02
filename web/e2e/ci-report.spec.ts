@@ -17,7 +17,7 @@ test("ci report renders seeded regression and action-required reports", async ({
   await page.goto(`${baseURL}/ci/report?${reportQuery(targets.actionRequired)}`);
   await expect(page.getByRole("heading", { name: repositoryLabel(targets.actionRequired.repository) })).toBeVisible();
   await expect(page.locator(".report-status.action_required")).toHaveText("action required");
-  await expect(page.getByText(/baseline commit metadata is incomplete/i)).toBeVisible();
+  await expect(page.getByText(/this run is on the default branch; use parent/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: targets.actionRequired.runID })).toBeVisible();
   await expect(page.getByText(/contender is already on the default branch/i)).toBeVisible();
 });

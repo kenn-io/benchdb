@@ -360,6 +360,46 @@ describe("CIReportPage", () => {
     expect(screen.queryByText("missing-bench")).toBeNull();
   });
 
+  it("shows benchmark tags and lets search match them", async () => {
+    const baseRun = report.runs[0];
+    if (!baseRun) throw new Error("fixture missing run");
+    GET.mockResolvedValue({
+      status: 200,
+      data: {
+        ...report,
+        summary: { ...report.summary, contender_results: 2, compared: 2, analyzed: 2, regressions: 1 },
+        runs: [
+          {
+            ...baseRun,
+            comparisons: [
+              comparison({
+                status: "stable",
+                name: "sort",
+                tags: { name: "sort", rows: 1000 },
+                history_fingerprint: "fp-small",
+              }),
+              comparison({
+                status: "regressed",
+                name: "sort",
+                tags: { name: "sort", rows: 1000000 },
+                history_fingerprint: "fp-large",
+              }),
+            ],
+          },
+        ],
+      },
+    });
+    render(CIReportPage, { props: { query: QUERY } });
+
+    await screen.findByText("rows=1000000");
+    await fireEvent.input(screen.getByLabelText(/search comparisons/i), { target: { value: "1000000" } });
+    expect(screen.getByText("rows=1000000")).toBeInTheDocument();
+    expect(screen.queryByText("rows=1000")).toBeNull();
+
+    await fireEvent.input(screen.getByLabelText(/search comparisons/i), { target: { value: "rows=1000" } });
+    expect(screen.getByText("rows=1000")).toBeInTheDocument();
+  });
+
   it("passes explicit baseline run IDs to the API", async () => {
     GET.mockResolvedValue({ status: 200,  data: { ...report, baseline: "explicit_run" } });
     render(CIReportPage, { props: { query: { ...QUERY, baseline: "", baselineRunIDs: "main-run" } } });

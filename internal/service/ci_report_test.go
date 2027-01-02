@@ -452,7 +452,66 @@ func TestCIReportNoBaselineRunRequiresAction(t *testing.T) {
 	assert.Equal(t, 1, report.Summary.MissingBaseline)
 	require.Len(t, report.Runs[0].Comparisons, 1)
 	require.NotNil(t, report.Runs[0].Comparisons[0].Reason)
-	assert.Equal(t, "searched 20 ancestors, no baseline run found", *report.Runs[0].Comparisons[0].Reason)
+	assert.Equal(t, "searched 1 ancestor, no baseline run found", *report.Runs[0].Comparisons[0].Reason)
+}
+
+func TestCIReportMissingBaselineMessagesAreExact(t *testing.T) {
+	t.Run("reports actual ancestor count searched", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{}
+		var prev *string
+		for i := range 8 {
+			sha := fmt.Sprintf("c%d", i)
+			provider[sha] = ciCommitInfo(sha, prev, sha, t0.Add(time.Duration(i)*time.Hour))
+			prev = &sha
+		}
+		ing := service.NewIngester(store, provider)
+		// Seed commits c0..c6 with an unrelated benchmark so all 7 ancestors exist in BenchDB.
+		for i := range 7 {
+			req := machineReq(samples(10, 11, 12), "s")
+			req.RunID = fmt.Sprintf("other-%d", i)
+			req.Tags["name"] = "other-bench"
+			req.GitHub.Commit = fmt.Sprintf("c%d", i)
+			_, err := ing.Submit(ctx, req)
+			require.NoError(t, err)
+		}
+		ciSubmit(t, ing, ctx, "head-run", "c7", 100)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo,
+			CommitSHA:  "c7",
+			Baseline:   service.CIReportBaselineParent,
+		})
+		require.NoError(t, err)
+		require.Len(t, report.Runs, 1)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorNoBaselineRun, report.Runs[0].BaselineError.Code)
+		assert.Equal(t, "searched 7 ancestors, no baseline run found", report.Runs[0].BaselineError.Message)
+		assert.Equal(t, service.CIReportBaselineAncestorLimit, report.Runs[0].BaselineError.SearchedAncestorLimit)
+	})
+
+	t.Run("default branch run with fork_point tells caller to use parent", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+		provider := ciCommitProvider{
+			"main-1": ciCommitInfo("main-1", nil, "main-1", t0),
+		}
+		ing := service.NewIngester(store, provider)
+		ciSubmit(t, ing, ctx, "main-run", "main-1", 100)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			Repository: testRepo,
+			CommitSHA:  "main-1",
+			Baseline:   service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		assert.Equal(t, "this run is on the default branch; use parent", report.StatusReason)
+		require.Len(t, report.Runs, 1)
+		require.NotNil(t, report.Runs[0].BaselineError)
+		assert.Equal(t, service.CIReportBaselineErrorDefaultBranchRun, report.Runs[0].BaselineError.Code)
+	})
 }
 
 func TestCIReportPartialBaselineRequiresActionAndExplainsGap(t *testing.T) {
