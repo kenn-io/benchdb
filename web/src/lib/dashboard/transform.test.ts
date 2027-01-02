@@ -66,6 +66,17 @@ describe("releaseMarks", () => {
 });
 
 describe("buildSection", () => {
+  it("counts a commit as measured only if the machine shows a result for it", () => {
+    // On bench-01 only a benchmark that no longer runs measured commit 2. The other machine shows that commit.
+    const all = first(60);
+    const both = [
+      trends("bench-01", all, [series("suite-old", { 2: 1 }), series("suite-q1", range(10, 60, 1))]),
+      trends("bench-02", all, [series("suite-q1", range(0, 60, 1))]),
+    ];
+    expect(buildSection(SUITE, both).machines.map((machine) => machine.measured)).toEqual([all.slice(10), all]);
+    expect(buildSection(SUITE, both, "", true).machines[0]!.measured).toEqual([2, ...all.slice(10)]);
+  });
+
   it("puts machines with different commits on one list and keeps their values apart", () => {
     const section = buildSection(SUITE, [
       trends("bench-01", [0, 2], [series("suite-q1", { 0: 2, 1: 1 })]),

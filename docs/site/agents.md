@@ -134,7 +134,7 @@ release=$(benchdb releases --repository "$REPOSITORY" |
 benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' --commits 1000 |
   jq --argjson release "$release" '.commits as $commits
     | (($commits | map(.sha) | index($release.commit_sha))
-      // ($commits | map(.timestamp >= $release.committed_at) | index(true)) // ($commits | length)) as $from
+      // ($commits | map(.timestamp > $release.committed_at) | index(true)) // ($commits | length)) as $from
     | if .older_commits and $from < 4
       then error("the release is older than the newest 1000 commits with results") else .series[] end
     | {name, steps: [.steps[] | select(.previous_commit >= $from)
@@ -150,7 +150,8 @@ benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' -
   first changes of every benchmark.
 - **A change lies between two measured commits,** `previous_commit` and
   `commit`. If the release is between them, the change can be older than the
-  release, and this list leaves it out.
+  release, and this list leaves it out. The same goes for a change from a commit
+  of the same second as a release that was not measured.
 
 ## When sources disagree
 

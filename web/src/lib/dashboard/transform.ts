@@ -209,7 +209,7 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
     for (const one of series) byKey.set(keyOf(one), [...(byKey.get(keyOf(one)) ?? []), one]);
     const all = [...byKey].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, group]) => buildRow(key, labels.get(key)!, group, at, base));
     const total = all.find((row) => (shown.total ? row.name === shown.total : row.label.toLowerCase() === TOTAL_LABEL)) ?? null;
-    const measured = at.filter((index) => index >= 0);
+    const measured = [...new Set(series.flatMap(({ points }) => points.map((point) => at[point.commit]!)))].sort((a, b) => a - b);
     return {
       name: machine.hardware,
       total,
