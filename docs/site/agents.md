@@ -140,12 +140,15 @@ benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' -
     | select(.steps != [])'
 ```
 
-It stops if the server does not know the release, or if the trends do not reach
-back to it: 1000 commits are the most that one answer has. A change lies between two
-measured commits, `previous_commit` and `commit`. If the release is between
-them, the change can be older than the release, and this list leaves it out. Do
-not pass the release to `--since` instead: a change needs four results before
-it, so the first ones after the release would be missed.
+- **It stops** if the server does not know the release, or if the trends do not
+  reach back to it: 1000 commits are the most that one answer has.
+- **A change needs four results before it.** If the history has more than 1000
+  commits, a benchmark that rarely ran before the release can lack its first
+  change. Do not pass the release to `--since` instead: that would miss the
+  first changes of every benchmark.
+- **A change lies between two measured commits,** `previous_commit` and
+  `commit`. If the release is between them, the change can be older than the
+  release, and this list leaves it out.
 
 ## When sources disagree
 

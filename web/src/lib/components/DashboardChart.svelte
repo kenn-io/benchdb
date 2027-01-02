@@ -128,7 +128,8 @@
     });
     return out;
   });
-  /** A line for every release, and its name where it fits between the lines beside it. */
+  /** A line for every release, and its name where it fits between the lines beside it.
+   * The pointer means the nearest one, so each reaches at most halfway to the next. */
   const releaseLines = $derived.by(() => {
     let taken = LEFT;
     return releases.map((mark, i) => {
@@ -136,11 +137,13 @@
       const label = `${mark.releases.at(-1)!.version}${more > 0 ? ` +${more}` : ""}`;
       const size = label.length * LABEL_CHARACTER + 2 * LABEL_GAP;
       const left = x(mark.at);
-      const next = releases[i + 1];
-      const after = left + size <= (next === undefined ? width : x(next.at));
+      const previous = i === 0 ? -Infinity : x(releases[i - 1]!.at);
+      const next = i === releases.length - 1 ? Infinity : x(releases[i + 1]!.at);
+      const after = left + size <= Math.min(width, next);
       const before = !after && left - size >= taken;
       taken = after ? left + size : left;
-      return { left, label: after || before ? label : "", before, hint: releaseHint(mark) };
+      const [from, to] = [Math.max(left - REACH, (previous + left) / 2), Math.min(left + REACH, (left + next) / 2)];
+      return { left, from, to, label: after || before ? label : "", before, hint: releaseHint(mark) };
     });
   });
   const point = $derived(cursor === null ? undefined : resultAt(row, cursor)?.point);
@@ -179,7 +182,7 @@
     {#each releaseLines as release (release.left)}
       <g class="release">
         <title>{release.hint}</title>
-        <line class="reach" x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
+        <rect x={release.from} y="0" width={release.to - release.from} height={height - BOTTOM} />
         <line x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
       </g>
     {/each}
@@ -206,15 +209,17 @@
   .pick { position: absolute; top: 0; right: 0; z-index: 1; }
   .pick:not(:focus-visible) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   svg { display: block; width: 100%; cursor: crosshair; overflow: visible; }
+  /* What lies over a release's line must not hide its hint. */
+  svg > :not(.release) { pointer-events: none; }
   .grid { stroke: var(--c-border-muted); }
-  .axis { fill: var(--c-text-faint); font-size: 10.5px; pointer-events: none; }
+  .axis { fill: var(--c-text-faint); font-size: 10.5px; }
   .line { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .line.older { stroke-width: 1.2; opacity: 0.45; }
   .gap { fill: none; stroke: var(--c-text-faint); stroke-dasharray: 1 4; }
   .break { stroke: var(--c-step-marker); stroke-dasharray: 3 3; }
   .base { stroke: var(--c-accent); }
   .release line { stroke: var(--c-text-faint); opacity: 0.6; }
-  .release .reach { stroke: transparent; stroke-width: 6; }
+  .release rect { fill: transparent; }
   .version { fill: var(--c-text-muted); stroke: var(--c-surface); stroke-width: 3; paint-order: stroke; }
   .cursor { stroke: var(--c-text-muted); }
   .point { fill: var(--line); stroke: var(--c-surface); stroke-width: 1.5; }

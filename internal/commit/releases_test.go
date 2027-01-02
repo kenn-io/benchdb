@@ -65,7 +65,10 @@ func TestReleasesAreTheVersionTagsOfEveryPage(t *testing.T) {
 }
 
 func TestReleasesOfAPrivateRepositoryNeedTheOperatorsConsent(t *testing.T) {
-	answer := func(w http.ResponseWriter, _ *http.Request) {
+	answer := func(w http.ResponseWriter, r *http.Request) {
+		var query struct{ Query string }
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&query))
+		assert.Contains(t, query.Query, "isPrivate", "GitHub answers only what it is asked")
 		_, _ = fmt.Fprint(w, tagPage(true, "", lightTag("v1.0", "secret", "2026-01-01T00:00:00Z")))
 	}
 	provider, srv := releaseProvider(t, answer)
@@ -143,6 +146,7 @@ func TestReleasesUseTheNextTokenWhenOneHasNoQuotaLeft(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"errors":[{"type":"RATE_LIMIT","message":"API rate limit already exceeded"}]}`)
 			return
 		}
+		assert.Equal(t, "Bearer good-token", r.Header.Get("Authorization"))
 		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag("v1.0", "c1", "2026-01-01T00:00:00Z")))
 	})
 	list := func(tokens string) (int, error) {

@@ -30,4 +30,13 @@ it("picks the release whose line is clicked where a pixel holds several commits"
   expect(await clickAt(206)).toBe(253);
   expect(await clickAt(208)).toBe(253);
   expect(await clickAt(210)).toBe(260);
+
+  // The hint belongs to the same one.
+  const hintsAt = (place: number) => [...document.querySelectorAll(".release")]
+    .filter((line) => {
+      const [from, size] = ["x", "width"].map((name) => Number(line.querySelector("rect")!.getAttribute(name)));
+      return from! <= place && place < from! + size!;
+    })
+    .map((line) => line.querySelector("title")!.textContent);
+  expect([202, 205, 206, 208, 210].map(hintsAt)).toEqual([["v1.250 · c250"], ["v1.250 · c250"], ["v1.253 · c253"], ["v1.253 · c253"], []]);
 });
