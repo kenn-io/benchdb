@@ -17,17 +17,17 @@ run = "fastgcl -destination .cache/golangci-lint -name custom-gcl"
 
 [tasks.huma-check]
 description = "Check the API contract; fixes what it can in place"
-tools = { "go:go.kenn.io/kit/cmd/huma-check" = "0.86.0" }
+tools = { "go:go.kenn.io/kit/cmd/huma-check" = "v0.88.0" }
 run = "huma-check ./..."
 
 [tasks.workflow-retries]
 description = "Check that workflows retry their downloads"
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.86.0" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "v0.88.0" }
 run = "kennlint workflow-retries"
 
 [tasks.docs-frontmatter]
 description = "Check the metadata header of every Markdown page"
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.86.0" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "v0.88.0" }
 shell = "bash -c"
 run = "bash scripts/check_docs_frontmatter.sh"
 
