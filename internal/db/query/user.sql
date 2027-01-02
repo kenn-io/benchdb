@@ -1,15 +1,15 @@
 -- name: GetUserByEmail :one
-SELECT id FROM "user" WHERE email = $1;
+SELECT id FROM "user" WHERE lower(email COLLATE "C") = lower(sqlc.arg('email')::text COLLATE "C");
 
 -- name: GetUserRowByEmail :one
 SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
-WHERE email = $1;
+WHERE lower(email COLLATE "C") = lower(sqlc.arg('email')::text COLLATE "C");
 
 -- name: InsertUser :one
 INSERT INTO "user" (id, email, name, password)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT (email) DO NOTHING
+ON CONFLICT DO NOTHING
 RETURNING id;
 
 -- name: GetUserByID :one
@@ -24,8 +24,10 @@ WHERE oidc_issuer = $1 AND oidc_subject = $2;
 
 -- name: ClaimUnboundUserForOIDC :one
 UPDATE "user"
-SET oidc_issuer = $2, oidc_subject = $3, name = $4
-WHERE email = $1
+SET oidc_issuer = sqlc.narg('oidc_issuer'),
+    oidc_subject = sqlc.narg('oidc_subject'),
+    name = sqlc.arg('name')
+WHERE lower(email COLLATE "C") = lower(sqlc.arg('email')::text COLLATE "C")
   AND oidc_issuer IS NULL
   AND oidc_subject IS NULL
   AND disabled_at IS NULL

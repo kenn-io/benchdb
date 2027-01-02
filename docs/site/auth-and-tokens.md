@@ -2,7 +2,7 @@
 type: Guide
 title: Authentication and tokens
 description: Manage credentials and endpoint access for users, operators, and CI jobs.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-30T14:30:01Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-02T11:55:00Z"}
 ---
 # Authentication and tokens
 
@@ -51,9 +51,27 @@ user is attached to the request. Use it only for local development.
 
 People sign in through OIDC. In the browser, sign-in sets a session cookie
 that lasts 30 days. The OIDC provider must report a verified email address and
-a stable subject (`sub`). BenchDB binds each OIDC user record to its `(issuer,
-sub)` pair so a reassigned email address cannot take over a previous holder's
-account, tokens, or alert rules.
+a stable subject (`sub`). When the ID token omits `email` or `email_verified`,
+BenchDB fetches those claims from the provider's UserInfo endpoint and verifies
+that the UserInfo subject matches the ID token. BenchDB matches user emails
+case-insensitively on ASCII letters and binds each OIDC user record to its
+`(issuer, sub)` pair so a reassigned email address cannot take over a previous
+holder's account, tokens, or alert rules.
+
+When upgrading an older database to case-insensitive email uniqueness,
+migration `000033` merges duplicate rows that differ only in ASCII case into
+one account (pooling their tokens and alert rules, and keeping the merged
+account disabled with its tokens revoked if any duplicate was disabled). If two
+duplicates are already bound to different OIDC identities, the migration stops
+and prints the conflicting user IDs so an operator can resolve them first. To
+check for affected rows before upgrading, run:
+
+```sql
+SELECT lower(email COLLATE "C") AS email_key, array_agg(id || ' <' || email || '>' ORDER BY id)
+FROM public."user"
+GROUP BY 1
+HAVING count(*) > 1;
+```
 
 To get an API token for the CLI, run:
 

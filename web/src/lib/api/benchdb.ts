@@ -1562,6 +1562,8 @@ export type ListAlertEventsParams = {
 export type AuthCallbackParams = {
   state?: string;
   code?: string;
+  error?: string;
+  error_description?: string;
 };
 
 export type AuthCliStartParams = {

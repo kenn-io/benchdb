@@ -5563,8 +5563,10 @@ type ListAlertEventsQuery struct {
 }
 
 type AuthCallbackQuery struct {
-	State *string `json:"state,omitempty"`
-	Code  *string `json:"code,omitempty"`
+	State            *string `json:"state,omitempty"`
+	Code             *string `json:"code,omitempty"`
+	ErrorData        *string `json:"error,omitempty"`
+	ErrorDescription *string `json:"error_description,omitempty"`
 }
 
 type AuthCliStartQuery struct {

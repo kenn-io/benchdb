@@ -217,6 +217,21 @@ func appendQuery(redirectURI, code, state string) string {
 	return u.String()
 }
 
+// appendErrorQuery adds error, optional error_description, and state to a
+// loopback redirect URI so a waiting CLI login fails immediately instead of
+// timing out.
+func appendErrorQuery(redirectURI, state, code, description string) string {
+	u, _ := url.Parse(redirectURI)
+	q := u.Query()
+	q.Set("error", code)
+	if description != "" {
+		q.Set("error_description", description)
+	}
+	q.Set("state", state)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // --- cli-exchange ---
 
 type cliExchangeInput struct {
@@ -271,15 +286,32 @@ func (h *AuthHandler) cliExchange(ctx context.Context, in *cliExchangeInput) (*c
 // --- callback ---
 
 type callbackInput struct {
-	State   string `query:"state"`
-	Code    string `query:"code"`
-	Pending string `cookie:"benchdb_pending"`
+	State            string `query:"state"`
+	Code             string `query:"code"`
+	Error            string `query:"error"`
+	ErrorDescription string `query:"error_description"`
+	Pending          string `cookie:"benchdb_pending"`
 }
 
 type callbackOutput struct {
 	Status    int
 	Location  string        `header:"Location"`
 	SetCookie []http.Cookie `header:"Set-Cookie"`
+}
+
+func (h *AuthHandler) cliCallbackError(pend pendingLogin, code, description string) *callbackOutput {
+	return &callbackOutput{
+		Status:    http.StatusFound,
+		Location:  appendErrorQuery(pend.CLIRedirect, pend.CLIState, code, description),
+		SetCookie: []http.Cookie{h.expire(pendingCookieName, "/api/auth")},
+	}
+}
+
+func (h *AuthHandler) callbackError(pend pendingLogin, code, description string, browserErr error) (*callbackOutput, error) {
+	if pend.CLIRedirect != "" && validateLoopbackRedirect(pend.CLIRedirect) == nil {
+		return h.cliCallbackError(pend, code, description), nil
+	}
+	return nil, browserErr
 }
 
 func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbackOutput, error) {
@@ -293,19 +325,26 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 	if in.State == "" || in.State != pend.State {
 		return nil, huma.Error400BadRequest("state mismatch")
 	}
+	if in.Error != "" {
+		slog.Warn("auth: oidc provider returned error", "error", in.Error, "description", in.ErrorDescription)
+		return h.callbackError(pend, in.Error, in.ErrorDescription, huma.Error400BadRequest("login failed"))
+	}
+	if in.Code == "" {
+		return h.callbackError(pend, "login_failed", "missing authorization code", huma.Error400BadRequest("login failed"))
+	}
 	identity, err := h.oidc.Exchange(ctx, in.Code, pend.Verifier)
 	if err != nil {
 		slog.Warn("auth: oidc exchange failed", "error", err)
-		return nil, huma.Error400BadRequest("login failed")
+		return h.callbackError(pend, "login_failed", "login failed", huma.Error400BadRequest("login failed"))
 	}
 	if identity.Nonce != pend.Nonce {
-		return nil, huma.Error400BadRequest("nonce mismatch")
+		return h.callbackError(pend, "invalid_nonce", "nonce mismatch", huma.Error400BadRequest("nonce mismatch"))
 	}
 	if !identity.EmailVerified || identity.Email == "" {
-		return nil, huma.Error400BadRequest("email not verified")
+		return h.callbackError(pend, "email_not_verified", "email not verified", huma.Error400BadRequest("email not verified"))
 	}
 	if identity.Issuer == "" || identity.Subject == "" {
-		return nil, huma.Error400BadRequest("missing identity subject")
+		return h.callbackError(pend, "missing_subject", "missing identity subject", huma.Error400BadRequest("missing identity subject"))
 	}
 	name := identity.Name
 	if name == "" {
@@ -314,12 +353,14 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 	user, err := h.users.ResolveOIDCUser(ctx, identity.Issuer, identity.Subject, identity.Email, name, oidcMarkerPassword)
 	if err != nil {
 		if errors.Is(err, storage.ErrUserDisabled) {
-			return nil, huma.Error403Forbidden("account is disabled")
+			return h.callbackError(pend, "account_disabled", "account is disabled", huma.Error403Forbidden("account is disabled"))
 		}
 		if errors.Is(err, storage.ErrEmailConflict) {
-			return nil, huma.Error403Forbidden("email address is already associated with another account")
+			const msg = "email address is already associated with another account"
+			return h.callbackError(pend, "email_conflict", msg, huma.Error403Forbidden(msg))
 		}
-		return nil, err // unexpected: huma maps to 500
+		slog.Error("auth: resolve oidc user failed", "error", err)
+		return h.callbackError(pend, "server_error", "login failed", err) // unexpected: huma maps to 500 for browser
 	}
 	// The version was read with the enabled-account check, so disabling the
 	// account from here on ends this session, and the CLI login below, too.
@@ -328,7 +369,8 @@ func (h *AuthHandler) callback(ctx context.Context, in *callbackInput) (*callbac
 	if pend.CLIRedirect != "" {
 		code, err := h.codes.Issue(ctx, user.Login())
 		if err != nil {
-			return nil, err
+			slog.Error("auth: issue cli login code failed", "error", err)
+			return h.callbackError(pend, "server_error", "login failed", err)
 		}
 		return &callbackOutput{
 			Status:    http.StatusFound,

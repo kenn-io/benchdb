@@ -150,10 +150,10 @@ func (l *loopback) handleCallback(w http.ResponseWriter, r *http.Request) {
 			detail = idpErr + ": " + desc
 		}
 		select {
-		case l.errCh <- fmt.Errorf("identity provider returned an error: %s", detail):
+		case l.errCh <- errors.New(detail):
 		default:
 		}
-		http.Error(w, "login failed", http.StatusBadRequest)
+		http.Error(w, "login failed: "+detail, http.StatusBadRequest)
 		return
 	}
 	select {
