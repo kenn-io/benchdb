@@ -2152,6 +2152,55 @@ func TestPublishCIReportGitHubPreservesPrefixFallbackAndAccentedRunReason(t *tes
 		assert.Contains(t, commentBody["body"], "Équipe Run on `linux-x86`")
 	})
 
+	t.Run("fallback server URL strips embedded credentials from published links", func(t *testing.T) {
+		var checkBody map[string]any
+		var commentBody map[string]any
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/org/repo/check-runs":
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&checkBody)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"html_url": "https://github.com/org/repo/runs/1",
+				}))
+			case "/repos/org/repo/issues/42/comments":
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&commentBody)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"html_url": "https://github.com/org/repo/pull/42#issuecomment-1",
+				}))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(gh.Close)
+
+		err := publishCIReportGitHub(ctx, ciReportConfig{
+			server:          serverTarget{url: "https://user:secret-pass@bench.example/tools/bench"},
+			repository:      "https://github.com/org/repo",
+			commit:          sha,
+			githubCheck:     true,
+			githubPRComment: true,
+			githubPRNumber:  "42",
+			githubToken:     "ghs_secret",
+			githubAPIURL:    gh.URL,
+		}, makeReport("/ci/report?run_ids=nightly"))
+		require.NoError(t, err)
+
+		assert.Equal(t, "https://bench.example/tools/bench/ci/report?run_ids=nightly", checkBody["details_url"])
+		output, ok := checkBody["output"].(map[string]any)
+		require.True(t, ok)
+		assert.NotContains(t, output["summary"], "secret-pass")
+		assert.NotContains(t, output["text"], "secret-pass")
+		assert.Contains(t, output["text"], "https://bench.example/tools/bench/runs/nightly")
+		assert.NotContains(t, commentBody["body"], "secret-pass")
+		assert.Contains(t, commentBody["body"], "https://bench.example/tools/bench/runs/nightly")
+	})
+
 	t.Run("github app publishing mints token for target repository installation", func(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)

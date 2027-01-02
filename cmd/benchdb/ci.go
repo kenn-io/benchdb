@@ -556,9 +556,9 @@ func absoluteBenchDBLink(reportURL string, raw string, fallbackBase string) stri
 	if isAbsoluteHTTPURL(raw) {
 		return raw
 	}
-	base := fallbackBase
-	if reportBase := reportBaseURL(reportURL); reportBase != "" {
-		base = reportBase
+	base := reportBaseURL(reportURL)
+	if base == "" {
+		base = cleanBaseURL(fallbackBase)
 	}
 	if base == "" {
 		return raw
@@ -567,6 +567,14 @@ func absoluteBenchDBLink(reportURL string, raw string, fallbackBase string) stri
 		return strings.TrimRight(base, "/") + raw
 	}
 	return strings.TrimRight(base, "/") + "/" + raw
+}
+
+func cleanBaseURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: strings.TrimRight(parsed.Path, "/")}).String()
 }
 
 func reportBaseURL(reportURL string) string {
