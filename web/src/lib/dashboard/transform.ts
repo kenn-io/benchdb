@@ -249,7 +249,7 @@ export function releaseMarks(
 /** releaseHint says what a mark stands for, and where it is not the release itself. */
 export function releaseHint({ releases }: ReleaseMark): string {
   return releases.map(({ version, sha, measured }) =>
-    `${version} · ${sha.slice(0, 8)}${measured ? "" : ", not measured here. This is the next measured commit."}`).join("\n");
+    `${version} · ${sha.slice(0, 8)}${measured ? "" : ", not measured by the benchmarks shown. This is the next commit that they measured."}`).join("\n");
 }
 
 /** releaseNotes says which releases the machines mark at a commit, naming the

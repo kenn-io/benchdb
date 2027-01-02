@@ -57,7 +57,7 @@ describe("releaseMarks", () => {
 
   it("says once what all machines mark at a commit, and otherwise which machine marks what", () => {
     const mark = (measured: boolean) => ({ at: 0, releases: [{ version: "v1", sha: sha(1), measured }] });
-    const [own, next] = [`v1 · ${sha(1).slice(0, 8)}`, `v1 · ${sha(1).slice(0, 8)}, not measured here. This is the next measured commit.`];
+    const [own, next] = [`v1 · ${sha(1).slice(0, 8)}`, `v1 · ${sha(1).slice(0, 8)}, not measured by the benchmarks shown. This is the next commit that they measured.`];
     expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(true) }])).toEqual([own]);
     expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(false) }])).toEqual([`a: ${own}`, `b: ${next}`]);
     expect(releaseNotes([{ machine: "a", mark: null }, { machine: "b", mark: mark(true) }])).toEqual([`b: ${own}`]);
