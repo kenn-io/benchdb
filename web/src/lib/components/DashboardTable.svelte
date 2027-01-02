@@ -162,7 +162,7 @@
                         <a href={appURL(href)} title={about(cell, part, severalSetups)} class:strong={cell.best} onclick={(event) => go(event, href)}>{formatMeasurement(cell.value, cell.unit)}</a>
                         <span class="notes">
                           {#if cell.best}<span class="best">{best}</span>{/if}
-                          {#if cell.status === "setup_changed"}<span class="change">other setup</span>
+                          {#if cell.status === "setup_changed"}<span class="change">{ordered ? "new setup" : "other setup"}</span>
                           {:else if cell.previous !== null}
                             <!-- A change from 0 has no percentage. -->
                             <span class="change {cell.status}">

@@ -68,7 +68,7 @@ it("compares every machine across the versions", async () => {
   const second = screen.getByRole("row", { name: /bench-02/ });
   expect(within(second).getByText("no result")).toBeInTheDocument();
   expect(screen.getByRole("row", { name: /bench-03/ })).toHaveTextContent(/\+50%.*regressed.*50% behind best/);
-  expect(screen.getByRole("row", { name: /bench-04/ })).toHaveTextContent("other setup");
+  expect(screen.getByRole("row", { name: /bench-04/ })).toHaveTextContent("new setup");
   expect(within(first).getByRole("link", { name: "8 s" }).title).toMatch(/^Release 1\.1, .*, −20% from 1\.0$/);
 
   // The table has every machine, so there is nothing to select.
@@ -101,7 +101,7 @@ it("says that the best is the one with this setup when a row has several", async
   ] }] };
   show();
   const changed = await screen.findByRole("row", { name: /16-core server/ });
-  expect(changed).toHaveTextContent(/1 s.*3 s best with this setup other setup.*33% behind best with this setup$/);
+  expect(changed).toHaveTextContent(/1 s.*3 s best with this setup new setup.*33% behind best with this setup$/);
   expect(within(changed).getByRole("link", { name: "4 s" }).title).toMatch(/\+33% from the best with this setup$/);
   const same = screen.getByRole("row", { name: /bench-02/ });
   expect(same).toHaveTextContent(/5 s best .*20% behind best$/);
@@ -127,7 +127,8 @@ it("says how many times the best each machine takes, and names each table", asyn
     parts: ["suite-read", "suite-write"].map((benchmark) => ({
       benchmark, columns: [{ label: "bench-01", commit: null }, { label: "bench-02", commit: null }],
       rows: [{ label: "parquet", commit: null, cells: [cell(0, 9, { from_best_percent: 200 }), cell(1, 3, { best: true, from_best_percent: 0 })] },
-        { label: "csv", commit: null, cells: [cell(0, 1.04, { from_best_percent: 4 }), cell(1, 1, { best: true, from_best_percent: 0 })] }],
+        { label: "csv", commit: null, cells: [cell(0, 1.04, { from_best_percent: 4 }), cell(1, 1, { best: true, from_best_percent: 0 })] },
+        { label: "orc", commit: null, cells: [cell(0, 2, { status: "setup_changed" }), cell(1, 5)] }],
     })),
   } satisfies Table;
   show();
@@ -135,6 +136,7 @@ it("says how many times the best each machine takes, and names each table", asyn
   expect(screen.getByRole("heading", { name: "write" })).toBeInTheDocument();
   expect(screen.getAllByText("3× best")).toHaveLength(2);
   expect(screen.getAllByText("1.04× best")).toHaveLength(2);
+  expect(screen.getAllByText("other setup")).toHaveLength(2);
   expect(GET).toHaveBeenCalledWith("/api/table", expect.objectContaining({ params: expect.objectContaining({ commits: 20 }) }));
   expect(screen.getByText("Results from before the newest 2 commits are left out")).toBeInTheDocument();
 });
