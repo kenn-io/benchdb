@@ -6,7 +6,7 @@ import DashboardChart from "./DashboardChart.svelte";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("picks the release whose line is clicked where a pixel holds several commits", async () => {
+it("picks the release under the pointer, and elsewhere the commit at its place", async () => {
   // 500 commits share 300 pixels, after 54 pixels for the axis.
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(354);
   vi.spyOn(SVGElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, width: 354 } as DOMRect);
@@ -15,28 +15,22 @@ it("picks the release whose line is clicked where a pixel holds several commits"
     key: "q1", label: "q1", name: "q1", unit: "s", lessIsBetter: true, now: 1, changePercent: null, changeStatus: "",
     pieces: [{ fingerprint: "fp", context: {}, steps: [], points: commits.map((_, at) => ({ at, value: 1 + at, resultId: `r${at}` })) }],
   };
-  const onpick = vi.fn();
+  const [onpoint, onpick] = [vi.fn(), vi.fn()];
   render(DashboardChart, { props: {
-    row, commits, color: "blue", height: 120, cursor: null, baseAt: null, onpoint: vi.fn(), onpick,
+    row, commits, color: "blue", height: 120, cursor: null, baseAt: null, onpoint, onpick,
     releases: [250, 253].map((at) => ({ at, releases: [{ version: `v1.${at}`, sha: `c${at}`, measured: true }] })),
   } });
-  const clickAt = async (clientX: number) => {
-    await fireEvent.click(screen.getByRole("img"), { clientX });
-    return onpick.mock.lastCall![0];
-  };
-  // Their lines are at 204.3 and 206.1.
-  expect(await clickAt(202)).toBe(250);
-  expect(await clickAt(205)).toBe(250);
-  expect(await clickAt(206)).toBe(253);
-  expect(await clickAt(208)).toBe(253);
-  expect(await clickAt(210)).toBe(260);
+  // Their lines are at 204.3 and 206.1. Each takes the pointer up to the middle between them.
+  const [older, newer] = [...document.querySelectorAll(".release")].map((line) => line.querySelector("rect")!);
+  const end = (area: SVGRectElement) => Number(area.getAttribute("x")) + Number(area.getAttribute("width"));
+  expect(end(older!)).toBeCloseTo(Number(newer!.getAttribute("x")));
+  expect(end(older!)).toBeCloseTo((204.3 + 206.1) / 2);
 
-  // The hint belongs to the same one.
-  const hintsAt = (place: number) => [...document.querySelectorAll(".release")]
-    .filter((line) => {
-      const [from, size] = ["x", "width"].map((name) => Number(line.querySelector("rect")!.getAttribute(name)));
-      return from! <= place && place < from! + size!;
-    })
-    .map((line) => line.querySelector("title")!.textContent);
-  expect([202, 205, 206, 208, 210].map(hintsAt)).toEqual([["v1.250 · c250"], ["v1.250 · c250"], ["v1.253 · c253"], ["v1.253 · c253"], []]);
+  // By its place alone, the pointer would be at commit 253.
+  await fireEvent.pointerMove(older!, { clientX: 206 });
+  await fireEvent.click(older!, { clientX: 206 });
+  await fireEvent.click(newer!, { clientX: 206 });
+  await fireEvent.click(screen.getByRole("img"), { clientX: 210 });
+  expect(onpoint.mock.calls).toEqual([[250]]);
+  expect(onpick.mock.calls).toEqual([[250], [253], [260]]);
 });

@@ -53,3 +53,45 @@ test("a dashboard compares releases in a table that sorts and leads to the resul
   await together.getByRole("link").filter({ hasText: / s$/ }).first().click();
   await expect(page).toHaveURL(/\/results\//);
 });
+
+test("in a crowded chart, a click picks the release that the pointer shows", async ({ page }) => {
+  const sha = (i: number) => `crowded-${i}`;
+  const at = (i: number) => new Date(Date.UTC(2026, 0, 1, i)).toISOString();
+  const commits = Array.from({ length: 500 }, (_, i) => ({ sha: sha(i), timestamp: at(i), title: `Change ${i}` }));
+  const points = commits.map((_, i) => ({ commit: i, value: 1 + i / 500, result_id: `r${i}` }));
+  const series = ["queries-total", "queries-q01"].map((name) => ({
+    history_fingerprint: name, name, tags: {}, context: {}, unit: "s", less_is_better: true, points, steps: [],
+  }));
+  // The lines of the first three are one and two pixels apart, or less.
+  const releases = [["v1.0", 250], ["v1.1", 251], ["v1.2", 253], ["v2.0", 400]] as const;
+  await page.route("**/api/trends?*", (route) => route.fulfill({
+    json: { repository: "", hardware: new URL(route.request().url()).searchParams.get("hardware"), older_commits: false, commits, series },
+  }));
+  await page.route("**/api/releases?*", (route) => route.fulfill({
+    json: { repository: "", releases: releases.map(([version, i]) => ({ version, commit_sha: sha(i), committed_at: at(i) })) },
+  }));
+  await page.goto(`${baseURL}/dashboards/queries`);
+  const chart = page.getByRole("region", { name: "Queries", exact: true }).getByRole("img", { name: /^queries-q01/ });
+  await expect(chart).toHaveAccessibleName(/v1\.0, v1\.1, v1\.2, v2\.0$/);
+  await chart.scrollIntoViewIfNeeded();
+  const box = (await chart.boundingBox())!;
+  const first = Number(await chart.locator(".release line").first().getAttribute("x1"));
+  const slider = page.getByRole("slider", { name: "Commit" });
+
+  const seen = new Set<string>();
+  for (let place = first - 5; place <= first + 8; place += 0.25) {
+    const [x, y] = [box.x + place, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    const hint = await page.evaluate(([left, top]) =>
+      document.elementFromPoint(left!, top!)?.closest(".release")?.querySelector("title")?.textContent ?? "", [x, y]);
+    const shown = () => slider.getAttribute("aria-valuetext").then((text) => /v\d.*$/.exec(text ?? "")?.[0] ?? "");
+    expect(await shown(), `hovering at ${place}`).toBe(hint);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(slider).toBeFocused();
+    expect(await shown(), `clicking at ${place}`).toBe(hint);
+    await page.keyboard.press("Escape");
+    seen.add(hint);
+  }
+  expect([...seen].sort()).toEqual(["", "v1.0 · crowded-", "v1.1 · crowded-", "v1.2 · crowded-"]);
+});

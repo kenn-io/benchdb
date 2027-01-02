@@ -143,19 +143,18 @@
       const before = !after && left - size >= taken;
       taken = after ? left + size : left;
       const [from, to] = [Math.max(left - REACH, (previous + left) / 2), Math.min(left + REACH, (left + next) / 2)];
-      return { left, from, to, label: after || before ? label : "", before, hint: releaseHint(mark) };
+      return { at: mark.at, left, from, to, label: after || before ? label : "", before, hint: releaseHint(mark) };
     });
   });
   const point = $derived(cursor === null ? undefined : resultAt(row, cursor)?.point);
 
   function commitAt(event: MouseEvent): number {
+    // The release whose hint the browser shows here. A place of its own, worked out
+    // from the pointer's, could be another one: a pixel can hold several commits.
+    const release = (event.target as Element).closest<SVGElement>(".release");
+    if (release !== null) return Number(release.dataset["at"]);
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();
-    const place = event.clientX - box.left;
-    // A pixel can hold several commits, and the line marks one of them.
-    const away = (mark: ReleaseMark) => Math.abs(x(mark.at) - place);
-    const release = [...releases].sort((a, b) => away(a) - away(b))[0];
-    if (release !== undefined && away(release) <= REACH) return release.at;
-    const at = Math.floor(((place - LEFT) / (box.width - LEFT)) * commits.length);
+    const at = Math.floor(((event.clientX - box.left - LEFT) / (box.width - LEFT)) * commits.length);
     return Math.max(0, Math.min(commits.length - 1, at));
   }
 </script>
@@ -180,7 +179,7 @@
     {#if span !== null && span > 0 && !ratio}<text class="axis" x={width} y={TOP} text-anchor="end">Own range</text>{/if}
     {#each dates as date (date.left)}<text class="axis" x={date.left} y={height - 5}>{date.label}</text>{/each}
     {#each releaseLines as release (release.left)}
-      <g class="release">
+      <g class="release" data-at={release.at}>
         <title>{release.hint}</title>
         <rect x={release.from} y="0" width={release.to - release.from} height={height - BOTTOM} />
         <line x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
