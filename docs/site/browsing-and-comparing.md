@@ -2,7 +2,7 @@
 type: Guide
 title: Browsing and comparing
 description: Use the dashboard to find benchmarks, inspect results, and compare runs.
-generated: {by: claude-code/claude-opus-5-6, at: "2026-12-31T22:50:19Z"}
+generated: {by: antigravity/gemini-4-neon-high, at: "2027-01-02T12:10:00Z"}
 ---
 # Browsing and comparing
 
@@ -31,8 +31,8 @@ current project.
 
 ## Runs
 
-The Runs page at `/` lists runs, one row per submitted `run_id`, with the
-most recently active run first. Each row shows the commit and its author, the
+The Runs page at `/` lists runs, one row per submitted `run_id` and repository,
+with the most recently active run first. Each row shows the commit and its author, the
 run reason, the machines, the run ID, the latest batch, the result count, any
 benchmark errors, and when the last result arrived. With all projects shown, a
 Project column names each run's repository. A summary line above the table

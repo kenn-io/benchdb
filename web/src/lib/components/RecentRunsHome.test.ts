@@ -178,6 +178,51 @@ describe("RecentRunsHome", () => {
     expect(screen.queryByText("nightly")).toBeNull();
   });
 
+  it("renders separate rows when one run_id spans two repositories", async () => {
+    GET.mockResolvedValueOnce({ status: 200,
+      data: {
+        attention_runs: 1,
+        runs: [
+          run({
+            run_id: "shared-run",
+            repository: "https://github.com/apache/arrow",
+            error_count: 0,
+          }),
+          run({
+            run_id: "shared-run",
+            repository: "https://github.com/apache/arrow-go",
+            error_count: 0,
+            commit: {
+              ...run().commit,
+              repository: "https://github.com/apache/arrow-go",
+              message: "Arrow Go benchmark commit",
+            },
+            attention: {
+              status: "failure",
+              status_reason: "lookback regression detected",
+              report_url: "/ci/report?run_ids=shared-run&baseline=fork_point",
+              summary: {
+                compared: 2,
+                regressions: 1,
+                benchmark_errors: 0,
+                missing_baseline: 0,
+                not_comparable: 0,
+              },
+            },
+          }),
+        ],
+      },
+    });
+
+    render(RecentRunsHome, { props: {} });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Recent run summary")).toHaveTextContent("On this page: 2 runs");
+    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Commit", "Project", "Run", "Results", "When"]);
+    expect(screen.getByText("apache/arrow")).toBeInTheDocument();
+    expect(screen.getByText("apache/arrow-go")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "1 regression, CI report" })).toBeInTheDocument();
+  });
+
   it("says nothing needs attention when the server counts no such runs", async () => {
     GET.mockResolvedValueOnce({ status: 200, data: { attention_runs: 0, runs: Array.from({ length: 7 }, (_, i) => run({ run_id: `run-${i}` })) } });
     render(RecentRunsHome, { props: {} });

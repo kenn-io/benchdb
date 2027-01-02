@@ -226,7 +226,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each runs as run (run.runId)}
+          {#each runs as run (`${run.runId}\0${run.repository}`)}
             <tr class:error-row={run.errorCount > 0}>
               <td data-label="Commit">
                 <div class="commit-cell">
