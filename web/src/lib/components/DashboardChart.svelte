@@ -210,7 +210,7 @@
   .pick:not(:focus-visible) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   svg { display: block; width: 100%; cursor: crosshair; overflow: visible; }
   /* What lies over a release's line must not hide its hint. */
-  svg > :not(.release) { pointer-events: none; }
+  svg > :not(.release), .release line { pointer-events: none; }
   .grid { stroke: var(--c-border-muted); }
   .axis { fill: var(--c-text-faint); font-size: 10.5px; }
   .line { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

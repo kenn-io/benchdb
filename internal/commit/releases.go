@@ -42,7 +42,7 @@ type releaseCache struct {
 }
 
 type cachedReleases struct {
-	mu       sync.Mutex // held while the list is read from GitHub, so that others wait for it
+	turn     chan struct{} // has room for the reader that asks GitHub, so that others wait for the answer
 	releases []Release
 	err      error
 	until    time.Time
@@ -55,7 +55,7 @@ func (c *releaseCache) entry(spec string) *cachedReleases {
 		c.repos = make(map[string]*cachedReleases)
 	}
 	if c.repos[spec] == nil {
-		c.repos[spec] = &cachedReleases{}
+		c.repos[spec] = &cachedReleases{turn: make(chan struct{}, 1)}
 	}
 	return c.repos[spec]
 }
@@ -69,8 +69,12 @@ func (p *GitHubProvider) Releases(ctx context.Context, repository string) ([]Rel
 		return nil, nil
 	}
 	entry := p.releases.entry(strings.ToLower(spec))
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
+	select {
+	case entry.turn <- struct{}{}:
+		defer func() { <-entry.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if p.now().Before(entry.until) {
 		return entry.releases, entry.err
 	}

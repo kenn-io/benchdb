@@ -1,6 +1,7 @@
 package commit_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -136,6 +137,30 @@ func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	found, err := list("org/other")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"v1.1"}, found)
+}
+
+func TestReleasesDoNotHoldAReaderWhoLeft(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	srv := githubtest.NewServer(t)
+	srv.Mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) {
+		close(asked)
+		<-answer
+		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag("v1.0", "c1", "2026-01-01T00:00:00Z")))
+	})
+	provider := commit.NewGitHubProvider(commit.NewGitHubClient("token-1", srv.URL), time.Hour, nil)
+	first := make(chan []commit.Release)
+	go func() {
+		releases, err := provider.Releases(t.Context(), "https://github.com/org/repo")
+		assert.NoError(t, err)
+		first <- releases
+	}()
+	<-asked
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	_, err := provider.Releases(left, "https://github.com/org/repo")
+	require.ErrorIs(t, err, context.Canceled)
+	close(answer)
+	assert.Len(t, <-first, 1)
 }
 
 func TestReleasesUseTheNextTokenWhenOneHasNoQuotaLeft(t *testing.T) {

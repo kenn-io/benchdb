@@ -2766,7 +2766,7 @@ const getPingUrl = () => {
 }
 
 /**
- * Every version tag with its commit. A step in the trends happened after a release if its previous_commit is not older than committed_at.
+ * Every version tag with its commit. A step in the trends happened after a release if its previous_commit is that commit or a later one.
  * @summary List a repository's releases
  */
 const listReleases = (

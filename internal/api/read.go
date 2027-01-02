@@ -86,7 +86,7 @@ func (h *ReadHandler) Register(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-releases",
 		Summary:     "List a repository's releases",
-		Description: "Every version tag with its commit. A step in the trends happened after a release if its previous_commit is not older than committed_at.",
+		Description: "Every version tag with its commit. A step in the trends happened after a release if its previous_commit is that commit or a later one.",
 		Method:      http.MethodGet,
 		Path:        "/api/releases",
 	}, h.getReleases)

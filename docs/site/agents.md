@@ -124,18 +124,20 @@ The [CLI reference](cli-reference.md) lists every command's flags.
 
 ### What changed since a release
 
-`benchdb releases` gives the time of each release, and `benchdb trends` the
+`benchdb releases` gives the commit of each release, and `benchdb trends` the
 lasting changes. This lists the changes since `v1.1.0` on one machine:
 
 ```bash
-since=$(benchdb releases --repository "$REPOSITORY" |
-  jq -r 'first(.releases[] | select(.version == "v1.1.0").committed_at) // error("no release v1.1.0")') &&
-[ -n "$since" ] &&
+set -o pipefail
+release=$(benchdb releases --repository "$REPOSITORY" |
+  jq 'first(.releases[] | select(.version == "v1.1.0")) // error("no release v1.1.0")') &&
 benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' --commits 1000 |
-  jq --arg since "$since" 'if .older_commits and ([.commits[] | select(.timestamp < $since)] | length) < 4
-      then error("the release is older than the newest 1000 commits with results") else . end
-    | .commits as $commits | .series[]
-    | {name, steps: [.steps[] | select($commits[.previous_commit].timestamp >= $since)
+  jq --argjson release "$release" '.commits as $commits
+    | (($commits | map(.sha) | index($release.commit_sha))
+      // ($commits | map(.timestamp >= $release.committed_at) | index(true)) // ($commits | length)) as $from
+    | if .older_commits and $from < 4
+      then error("the release is older than the newest 1000 commits with results") else .series[] end
+    | {name, steps: [.steps[] | select(.previous_commit >= $from)
         | {title: $commits[.commit].title, change_percent, status, candidates}]}
     | select(.steps != [])'
 ```

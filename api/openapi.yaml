@@ -4617,7 +4617,7 @@ paths:
       summary: Liveness check
   /api/releases:
     get:
-      description: Every version tag with its commit. A step in the trends happened after a release if its previous_commit is not older than committed_at.
+      description: Every version tag with its commit. A step in the trends happened after a release if its previous_commit is that commit or a later one.
       operationId: list-releases
       parameters:
         - description: Repository URL.
