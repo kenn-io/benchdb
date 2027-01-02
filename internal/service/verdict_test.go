@@ -476,8 +476,9 @@ func TestAttentionFilterBreaksTimestampTiesLikeTheList(t *testing.T) {
 		"main": ciCommitInfo("main", nil, "main", at),
 		"pr":   {Sha: "pr", Repository: otherRepo, Message: "commit pr", Timestamp: &at, ForkPointSha: &unknownFork},
 	})
-	// Equal timestamps: the list shows the result with the larger id, which is
-	// the later submission, from otherRepo.
+	// Equal timestamps for the same run_id across two repositories: both
+	// repositories appear, ordered by repository name descending, and the
+	// attention filter returns only the repository whose verdict needs attention.
 	submitAt(t, ctx, ing, "tied-run", "main", 10, at)
 	req := machineReq(samples(10, 11, 12), "s")
 	req.RunID = "tied-run"

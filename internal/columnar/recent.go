@@ -55,6 +55,16 @@ func uniqueRunIDs(keys []runRepoKey) []string {
 	return ids
 }
 
+func splitRunRepoKeys(keys []runRepoKey) (runIDs, repositories []string) {
+	runIDs = make([]string, len(keys))
+	repositories = make([]string, len(keys))
+	for i, key := range keys {
+		runIDs[i] = key.runID
+		repositories[i] = key.repository
+	}
+	return runIDs, repositories
+}
+
 func runRepoPredicate(selected []runRepoKey) string {
 	ids := uniqueRunIDs(selected)
 	idLiterals := make([]string, len(ids))

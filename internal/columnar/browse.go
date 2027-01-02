@@ -88,20 +88,21 @@ func recentCandidatePage(ctx context.Context, snapshot *ReadSnapshot, p storage.
 AND ($1::VARCHAR IS NULL OR v.repository=$1)`
 		args := []any{p.Repository, p.Offset, p.PageSize}
 		if p.Search != "" {
-			pairs := make([]string, len(matching))
-			for i, key := range matching {
-				pairs[i] = "(v.run_id=" + literal(key.runID) + " AND v.repository=" + literal(key.repository) + ")"
-			}
-			query += ` AND (` + strings.Join(pairs, " OR ") + `)`
+			runIDs, repositories := splitRunRepoKeys(matching)
+			query += ` AND (v.run_id,v.repository) IN (SELECT unnest($4::VARCHAR[]),unnest($5::VARCHAR[]))`
+			args = append(args, runIDs, repositories)
 		}
 		return collectRows(ctx, snapshot, query+` ORDER BY v.last_result_at DESC,v.run_id DESC,v.repository DESC LIMIT $3 OFFSET $2`, args, scanRunRepoKey)
 	}
 	if err := snapshot.selectFacts(ctx, queryScope{RunIDs: uniqueRunIDs(matching)}); err != nil {
 		return nil, err
 	}
+	runIDs, repositories := splitRunRepoKeys(matching)
 	return collectRows(ctx, snapshot, `SELECT run_id,commit_repo_url FROM benchmark_result
-WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1) AND `+runRepoPredicate(matching)+`
-GROUP BY run_id,commit_repo_url ORDER BY max("timestamp") DESC,run_id DESC,commit_repo_url DESC LIMIT $3 OFFSET $2`, []any{p.Repository, p.Offset, p.PageSize}, scanRunRepoKey)
+WHERE ($1::VARCHAR IS NULL OR commit_repo_url=$1)
+AND (run_id,commit_repo_url) IN (SELECT unnest($4::VARCHAR[]),unnest($5::VARCHAR[]))
+GROUP BY run_id,commit_repo_url ORDER BY max("timestamp") DESC,run_id DESC,commit_repo_url DESC LIMIT $3 OFFSET $2`,
+		[]any{p.Repository, p.Offset, p.PageSize, runIDs, repositories}, scanRunRepoKey)
 }
 
 // The source is already restricted to the selected (run_id, repository) pairs.

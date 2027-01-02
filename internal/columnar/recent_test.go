@@ -181,10 +181,20 @@ func TestRecentRunsMergesTiersBeforePaging(t *testing.T) {
 	}
 	dbtest.UpdateResultFixture(t, ctx, pool, `UPDATE benchmark_result SET arrived_at=
 CASE WHEN id=ANY($1::text[]) THEN '-infinity'::timestamptz ELSE '2100-01-01'::timestamptz END`, coldIDs)
+	// Give the older repository of "shared" an attention verdict while its
+	// newer repository is clean, so both tiers test multi-repo attention + search.
+	_, err = pool.Exec(ctx, `INSERT INTO run_verdict
+(run_id,repository,last_result_at,last_result_id,default_branch,needs_attention,computed_at)
+VALUES
+('shared',$1,TIMESTAMP '2030-01-10','r-clean',false,false,TIMESTAMP '2030-01-10'),
+('shared','https://example.test/other',TIMESTAMP '2030-01-06','r-attn',false,true,TIMESTAMP '2030-01-06')`,
+		base.CommitRepoUrl)
+	require.NoError(t, err)
 	queries := []storage.RecentRunsParams{
 		{PageSize: 2}, {PageSize: 2, Offset: 1}, {PageSize: 2, Offset: 4}, {PageSize: 2, Offset: 1000},
 		{PageSize: 2, Repository: &base.CommitRepoUrl}, {PageSize: 2, Repository: new("https://example.test/other")},
 		{PageSize: 2, Repository: new("https://example.test/missing")}, {PageSize: 20, Search: "commit-"},
+		{PageSize: 20, NeedsAttention: true}, {PageSize: 20, NeedsAttention: true, Search: "commit-"},
 	}
 	expected := make([][]storage.RecentRunRow, len(queries))
 	for i, query := range queries {
@@ -228,5 +238,58 @@ CASE WHEN id=ANY($1::text[]) THEN '-infinity'::timestamptz ELSE '2100-01-01'::ti
 				assert.Equal(t, expected[i][start:end], got, "query %d", i)
 			}
 		})
+	}
+}
+
+func TestRecentRunsPagesAcrossTiedRepositories(t *testing.T) {
+	pool, ctx := dbtest.NewPool(t)
+	pg := db.NewStore(pool).WithRecentRunBatchSize(2)
+	summary, err := seed.Run(ctx, pg)
+	require.NoError(t, err)
+	base, err := pg.GetBenchmarkResultByID(ctx, summary.ProductSmoke.BaselineResultID)
+	require.NoError(t, err)
+
+	tiedAt := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
+	repos := []string{
+		"https://example.test/repo-a",
+		"https://example.test/repo-b",
+		"https://example.test/repo-c",
+		"https://example.test/repo-d",
+	}
+	for _, repo := range repos {
+		for range 2 {
+			_, err := pg.InsertBenchmarkResult(ctx, storage.InsertBenchmarkResultParams{
+				CaseID: base.CaseID, ContextID: base.ContextID, InfoID: base.InfoID, HardwareID: base.HardwareID,
+				RunID: "tied-multi-repo", RunTags: []byte(`{}`), CommitID: base.CommitID, CommitRepoUrl: repo,
+				HistoryFingerprint: base.HistoryFingerprint, Timestamp: tiedAt,
+				Unit: base.Unit, Data: []*float64{new(1.0)},
+			})
+			require.NoError(t, err)
+		}
+	}
+
+	e, err := Open(ctx, pool, Config{Dir: t.TempDir(), ExtensionDir: os.Getenv("BENCHDB_DUCKDB_EXTENSION_DIR"), Readers: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, e.Close()) })
+	store := NewStore(pg, e)
+
+	wantOrder := []string{
+		"https://example.test/repo-d",
+		"https://example.test/repo-c",
+		"https://example.test/repo-b",
+		"https://example.test/repo-a",
+	}
+	for offset, wantRepo := range wantOrder {
+		p := storage.RecentRunsParams{PageSize: 1, Offset: int32(offset)}
+		pgRows, err := pg.SelectRecentRuns(ctx, p)
+		require.NoError(t, err)
+		require.Len(t, pgRows, 1)
+		assert.Equal(t, "tied-multi-repo", pgRows[0].RunID)
+		assert.Equal(t, wantRepo, pgRows[0].Repository)
+		assert.EqualValues(t, 2, pgRows[0].ResultCount)
+
+		colRows, err := store.SelectRecentRuns(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, pgRows, colRows)
 	}
 }
