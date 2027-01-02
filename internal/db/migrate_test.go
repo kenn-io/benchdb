@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/benchdb/internal/storage"
 )
 
-const latestMigrationVersion = 32
+const latestMigrationVersion = 33
 
 func TestMigrateAddsSavedReportsToExistingDatabase(t *testing.T) {
 	pool, ctx := dbtest.NewEmptyPool(t)
@@ -759,4 +759,89 @@ func TestMigrateNumbersStoredAlertEventsInQueueOrder(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, enqueued, "an event left unqueued before the upgrade is queued along with the new one")
+}
+
+func TestMigrateMergesCaseDuplicateUsers(t *testing.T) {
+	applyUpTo32 := func(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+		t.Helper()
+		applyBaselineSchema(t, ctx, pool)
+		for version := 2; version <= 32; version++ {
+			files, err := filepath.Glob(fmt.Sprintf("migrations/%06d_*.up.sql", version))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			migration, err := os.ReadFile(files[0])
+			require.NoError(t, err)
+			_, err = pool.Exec(ctx, string(migration))
+			require.NoError(t, err)
+		}
+		createMigrationLedger(t, ctx, pool, 32, false)
+	}
+
+	t.Run("merges duplicate users and keeps disabled state fail-closed", func(t *testing.T) {
+		pool, ctx := dbtest.NewEmptyPool(t)
+		applyUpTo32(t, ctx, pool)
+		now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+		// Pair 1: one unbound row and one OIDC-bound row differing only in case.
+		_, err := pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password) VALUES ('u-jane-lower', 'jane.doe@example.com', 'Jane Lower', '!')`)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password, oidc_issuer, oidc_subject) VALUES ('u-jane-oidc', 'Jane.Doe@example.com', 'Jane OIDC', '!', 'https://idp.example', 'sub-jane')`)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at) VALUES
+			('tok-1', 'u-jane-lower', 'cli 1', 'hash-1', 'cb_1', $1),
+			('tok-2', 'u-jane-oidc', 'cli 2', 'hash-2', 'cb_2', $1)`, now)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO alert_rule (id, user_id, name, repository, baseline, threshold, threshold_z, created_at, updated_at) VALUES
+			('rule-1', 'u-jane-lower', 'r1', 'https://example.com/org/repo', 'parent', 5, 5, $1, $1),
+			('rule-2', 'u-jane-oidc', 'r2', 'https://example.com/org/repo', 'parent', 5, 5, $1, $1)`, now)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO cli_login_code (code_hash, user_id, created_at, expires_at) VALUES ('code-drop', 'u-jane-lower', $1, $2)`, now, now.Add(time.Hour))
+		require.NoError(t, err)
+
+		// Pair 2: one disabled row and one active row differing only in case.
+		_, err = pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password, disabled_at, session_version) VALUES
+			('u-dis-a', 'former@example.com', 'Former', '!', $1, 2),
+			('u-dis-b', 'Former@example.com', 'Former Upper', '!', NULL, 0)`, now)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO api_token (id, user_id, name, token_hash, token_prefix, created_at) VALUES
+			('tok-former-active', 'u-dis-b', 'cli', 'hash-former', 'cb_f', $1)`, now)
+		require.NoError(t, err)
+
+		require.NoError(t, db.Migrate(ctx, pool))
+		assertCurrentMigration(t, ctx, pool)
+
+		store := db.NewStore(pool)
+		jane, err := store.GetUserByEmail(ctx, "JANE.DOE@example.com")
+		require.NoError(t, err)
+		assert.Equal(t, "u-jane-oidc", jane.ID, "OIDC-bound row survives")
+		tokens, err := store.ListAPITokensByUser(ctx, jane.ID)
+		require.NoError(t, err)
+		assert.Len(t, tokens, 2, "both tokens move to the surviving user")
+		rules, err := store.ListAlertRulesByUser(ctx, jane.ID)
+		require.NoError(t, err)
+		assert.Len(t, rules, 2, "both alert rules move to the surviving user")
+
+		former, err := store.GetUserByEmail(ctx, "FORMER@example.com")
+		require.NoError(t, err)
+		assert.NotNil(t, former.DisabledAt, "merged user stays disabled when any duplicate was disabled")
+		assert.Greater(t, former.SessionVersion, int64(2))
+		formerTokens, err := store.ListAPITokensByUser(ctx, former.ID)
+		require.NoError(t, err)
+		require.Len(t, formerTokens, 1)
+		assert.NotNil(t, formerTokens[0].RevokedAt, "active token from duplicate is revoked when merged into a disabled group")
+	})
+
+	t.Run("refuses to merge duplicate emails bound to different OIDC identities", func(t *testing.T) {
+		pool, ctx := dbtest.NewEmptyPool(t)
+		applyUpTo32(t, ctx, pool)
+
+		_, err := pool.Exec(ctx, `INSERT INTO "user" (id, email, name, password, oidc_issuer, oidc_subject) VALUES
+			('u-bob-1', 'bob@example.com', 'Bob 1', '!', 'https://idp.example', 'sub-1'),
+			('u-bob-2', 'Bob@example.com', 'Bob 2', '!', 'https://idp.example', 'sub-2')`)
+		require.NoError(t, err)
+
+		err = db.Migrate(ctx, pool)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bob@example.com")
+	})
 }

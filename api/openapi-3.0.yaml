@@ -3245,6 +3245,16 @@ paths:
           name: code
           schema:
             type: string
+        - explode: false
+          in: query
+          name: error
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: error_description
+          schema:
+            type: string
         - in: cookie
           name: benchdb_pending
           schema:

@@ -240,3 +240,81 @@ func TestAuthLoginStopsWhenItsContextEnds(t *testing.T) {
 	assert.Contains(t, stderr.String(), "benchdb: login: context canceled")
 	assert.Empty(t, stdout.String())
 }
+
+func TestAuthLoginFailsImmediatelyWhenProviderCancelsOrRejects(t *testing.T) {
+	tests := []struct {
+		name      string
+		setup     func(iss *oidctestsupport.Issuer)
+		wantErr   string
+		wantCalls int
+	}{
+		{
+			name: "cancelled at provider",
+			setup: func(iss *oidctestsupport.Issuer) {
+				iss.SetNextAuthorizeError("access_denied", "user cancelled")
+			},
+			wantErr:   "access_denied: user cancelled",
+			wantCalls: 0,
+		},
+		{
+			name: "unverified email",
+			setup: func(iss *oidctestsupport.Issuer) {
+				iss.SetNextIDToken(map[string]any{"email": "dev@example.com", "email_verified": false})
+			},
+			wantErr:   "email_not_verified: email not verified",
+			wantCalls: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			iss := oidctestsupport.New(t)
+			tc.setup(iss)
+
+			pool, _ := dbtest.NewPool(t)
+			store := db.NewStore(pool)
+			const secret = "test-session-secret-which-is-long-enough"
+			sessions := auth.NewSessionSigner(secret)
+
+			var handler http.Handler
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			authHandler := api.NewAuthHandler(
+				iss.ClientWithRedirect(t, srv.URL+"/api/auth/callback"),
+				store, sessions, auth.NewSigner(secret),
+				false, "https://app.example", api.NewCodeStore(), false,
+			)
+			authn := auth.New("", false, store, sessions)
+			handler = server.New(store, authn, commit.LocalProvider{}, authHandler, nil)
+
+			jar, err := cookiejar.New(nil)
+			require.NoError(t, err)
+			browser := &http.Client{Jar: jar}
+			prevOpener := browserOpener
+			browserOpener = func(ctx context.Context, target string) error {
+				go func() {
+					request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+					if err != nil {
+						return
+					}
+					resp, err := browser.Do(request)
+					if err == nil {
+						resp.Body.Close()
+					}
+				}()
+				return nil
+			}
+			t.Cleanup(func() { browserOpener = prevOpener })
+
+			var stdout, stderr strings.Builder
+			code := runAuthLogin(t.Context(), serverTarget{url: srv.URL}, &stdout, &stderr)
+			assert.Equal(t, 1, code)
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.wantErr)
+			assert.Equal(t, tc.wantCalls, iss.TokenCalls())
+		})
+	}
+}

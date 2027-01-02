@@ -626,3 +626,110 @@ func TestCLILoginWorksAfterAccountIsEnabledAgain(t *testing.T) {
 	resp := tapi.Post("/api/auth/cli-exchange", map[string]any{"code": location.Query().Get("code"), "name": "laptop"})
 	assert.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 }
+
+func TestCLICallbackRedirectsFailuresToLoopback(t *testing.T) {
+	t.Run("provider cancellation error", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, _, _ := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		pending := api.SignPendingCLIForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier",
+			"http://127.0.0.1:5000/callback", "cli-state")
+		resp := tapi.Get("/api/auth/callback?state=the-state&error=access_denied&error_description=user+cancelled",
+			"Cookie: benchdb_pending="+pending)
+		require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+		loc, err := url.Parse(resp.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "127.0.0.1:5000", loc.Host)
+		assert.Equal(t, "cli-state", loc.Query().Get("state"))
+		assert.Equal(t, "access_denied", loc.Query().Get("error"))
+		assert.Equal(t, "user cancelled", loc.Query().Get("error_description"))
+		assert.Equal(t, 0, iss.TokenCalls(), "provider error must not exchange a code")
+		assert.Contains(t, resp.Header().Get("Set-Cookie"), "benchdb_pending=")
+	})
+
+	t.Run("unverified email", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, _, _ := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		pending := api.SignPendingCLIForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier",
+			"http://127.0.0.1:5000/callback", "cli-state")
+		iss.SetNextIDToken(map[string]any{"nonce": "the-nonce", "email_verified": false})
+		resp := tapi.Get("/api/auth/callback?state=the-state&code=xyz", "Cookie: benchdb_pending="+pending)
+		require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+		loc, err := url.Parse(resp.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "cli-state", loc.Query().Get("state"))
+		assert.Equal(t, "email_not_verified", loc.Query().Get("error"))
+		assert.Equal(t, "email not verified", loc.Query().Get("error_description"))
+	})
+
+	t.Run("disabled account", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, store, ctx := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		_, err := store.ResolveOIDCUser(ctx, iss.URL(), "sub-disabled", "disabled@example.com", "Disabled", "!")
+		require.NoError(t, err)
+		_, _, err = store.DisableUserByEmail(ctx, "disabled@example.com", time.Now().UTC())
+		require.NoError(t, err)
+
+		pending := api.SignPendingCLIForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier",
+			"http://127.0.0.1:5000/callback", "cli-state")
+		iss.SetNextIDToken(map[string]any{"nonce": "the-nonce", "sub": "sub-disabled", "email": "disabled@example.com"})
+		resp := tapi.Get("/api/auth/callback?state=the-state&code=xyz", "Cookie: benchdb_pending="+pending)
+		require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+		loc, err := url.Parse(resp.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "cli-state", loc.Query().Get("state"))
+		assert.Equal(t, "account_disabled", loc.Query().Get("error"))
+	})
+
+	t.Run("browser login still returns 400 on provider error", func(t *testing.T) {
+		iss := oidctestsupport.New(t)
+		h, _, _ := newAuthHandler(t, iss)
+		tapi := registerAuth(t, h)
+
+		pending := api.SignPendingForTest(testSessionSecret, "the-state", "the-nonce", "the-verifier")
+		resp := tapi.Get("/api/auth/callback?state=the-state&error=access_denied", "Cookie: benchdb_pending="+pending)
+		assert.Equal(t, http.StatusBadRequest, resp.Code)
+		assert.Equal(t, 0, iss.TokenCalls())
+	})
+}
+
+func TestOIDCClaimsExistingUserIgnoringEmailCase(t *testing.T) {
+	iss := oidctestsupport.New(t)
+	h, store, ctx := newAuthHandler(t, iss)
+	tapi := registerAuth(t, h)
+
+	preID, err := store.GetOrCreateUserByEmail(ctx, "jane.doe@example.com", "Jane (token)", "!")
+	require.NoError(t, err)
+
+	pending := api.SignPendingForTest(testSessionSecret, "st-1", "nc-1", "vf-1")
+	iss.SetNextIDToken(map[string]any{
+		"nonce": "nc-1",
+		"sub":   "sub-jane",
+		"email": "Jane.Doe@Example.com",
+		"name":  "Jane Doe",
+	})
+	resp := tapi.Get("/api/auth/callback?state=st-1&code=c1", "Cookie: benchdb_pending="+pending)
+	require.Equal(t, http.StatusFound, resp.Code, resp.Body.String())
+
+	user, err := store.GetUserByEmail(ctx, "JANE.DOE@EXAMPLE.COM")
+	require.NoError(t, err)
+	assert.Equal(t, preID, user.ID, "OIDC sign-in must claim the existing user regardless of email case")
+	require.NotNil(t, user.OIDCSubject)
+	assert.Equal(t, "sub-jane", *user.OIDCSubject)
+
+	// A different subject presenting a differently cased spelling is rejected.
+	pending2 := api.SignPendingForTest(testSessionSecret, "st-2", "nc-2", "vf-2")
+	iss.SetNextIDToken(map[string]any{
+		"nonce": "nc-2",
+		"sub":   "sub-other",
+		"email": "jane.doe@EXAMPLE.com",
+		"name":  "Other",
+	})
+	resp2 := tapi.Get("/api/auth/callback?state=st-2&code=c2", "Cookie: benchdb_pending="+pending2)
+	assert.Equal(t, http.StatusForbidden, resp2.Code)
+}

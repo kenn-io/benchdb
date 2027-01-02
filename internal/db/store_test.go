@@ -809,10 +809,26 @@ func TestGetOrCreateUserByEmail(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, id1)
 
-	// Same email returns the same row (no duplicate), even with a different name.
-	id2, err := store.GetOrCreateUserByEmail(ctx, "dev@example.com", "Renamed", "!")
+	// Same email returns the same row (no duplicate), even with a different name
+	// or letter case.
+	id2, err := store.GetOrCreateUserByEmail(ctx, "Dev@Example.COM", "Renamed", "!")
 	require.NoError(t, err)
 	assert.Equal(t, id1, id2)
+
+	// Lookups and lifecycle operations ignore letter case.
+	found, err := store.GetUserByEmail(ctx, "DEV@EXAMPLE.COM")
+	require.NoError(t, err)
+	assert.Equal(t, id1, found.ID)
+
+	disabled, _, err := store.DisableUserByEmail(ctx, "Dev@Example.com", time.Now().UTC())
+	require.NoError(t, err)
+	assert.Equal(t, id1, disabled.ID)
+	assert.NotNil(t, disabled.DisabledAt)
+
+	enabled, err := store.EnableUserByEmail(ctx, "DEV@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, id1, enabled.ID)
+	assert.Nil(t, enabled.DisabledAt)
 
 	// A different email is a different row.
 	id3, err := store.GetOrCreateUserByEmail(ctx, "other@example.com", "Other", "!")

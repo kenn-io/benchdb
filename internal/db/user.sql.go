@@ -12,8 +12,10 @@ import (
 
 const claimUnboundUserForOIDC = `-- name: ClaimUnboundUserForOIDC :one
 UPDATE "user"
-SET oidc_issuer = $2, oidc_subject = $3, name = $4
-WHERE email = $1
+SET oidc_issuer = $1,
+    oidc_subject = $2,
+    name = $3
+WHERE lower(email) = lower($4::text)
   AND oidc_issuer IS NULL
   AND oidc_subject IS NULL
   AND disabled_at IS NULL
@@ -21,10 +23,10 @@ RETURNING id, email, name, disabled_at, session_version, oidc_issuer, oidc_subje
 `
 
 type ClaimUnboundUserForOIDCParams struct {
-	Email       string
 	OidcIssuer  *string
 	OidcSubject *string
 	Name        string
+	Email       string
 }
 
 type ClaimUnboundUserForOIDCRow struct {
@@ -39,10 +41,10 @@ type ClaimUnboundUserForOIDCRow struct {
 
 func (q *Queries) ClaimUnboundUserForOIDC(ctx context.Context, arg ClaimUnboundUserForOIDCParams) (ClaimUnboundUserForOIDCRow, error) {
 	row := q.db.QueryRow(ctx, claimUnboundUserForOIDC,
-		arg.Email,
 		arg.OidcIssuer,
 		arg.OidcSubject,
 		arg.Name,
+		arg.Email,
 	)
 	var i ClaimUnboundUserForOIDCRow
 	err := row.Scan(
@@ -128,7 +130,7 @@ func (q *Queries) EnableUser(ctx context.Context, id string) (EnableUserRow, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id FROM "user" WHERE email = $1
+SELECT id FROM "user" WHERE lower(email) = lower($1::text)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (string, error) {
@@ -208,7 +210,7 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 const getUserRowByEmail = `-- name: GetUserRowByEmail :one
 SELECT id, email, name, disabled_at, session_version, oidc_issuer, oidc_subject
 FROM "user"
-WHERE email = $1
+WHERE lower(email) = lower($1::text)
 `
 
 type GetUserRowByEmailRow struct {
@@ -287,7 +289,7 @@ func (q *Queries) InsertOIDCUser(ctx context.Context, arg InsertOIDCUserParams) 
 const insertUser = `-- name: InsertUser :one
 INSERT INTO "user" (id, email, name, password)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT (email) DO NOTHING
+ON CONFLICT DO NOTHING
 RETURNING id
 `
 
