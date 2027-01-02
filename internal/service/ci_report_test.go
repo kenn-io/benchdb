@@ -452,7 +452,7 @@ func TestCIReportNoBaselineRunRequiresAction(t *testing.T) {
 	assert.Equal(t, 1, report.Summary.MissingBaseline)
 	require.Len(t, report.Runs[0].Comparisons, 1)
 	require.NotNil(t, report.Runs[0].Comparisons[0].Reason)
-	assert.Equal(t, "searched 1 ancestor, no baseline run found", *report.Runs[0].Comparisons[0].Reason)
+	assert.Equal(t, "searched 1 commit, no baseline run found", *report.Runs[0].Comparisons[0].Reason)
 }
 
 func TestCIReportMissingBaselineMessagesAreExact(t *testing.T) {
@@ -487,7 +487,7 @@ func TestCIReportMissingBaselineMessagesAreExact(t *testing.T) {
 		require.Len(t, report.Runs, 1)
 		require.NotNil(t, report.Runs[0].BaselineError)
 		assert.Equal(t, service.CIReportBaselineErrorNoBaselineRun, report.Runs[0].BaselineError.Code)
-		assert.Equal(t, "searched 7 ancestors, no baseline run found", report.Runs[0].BaselineError.Message)
+		assert.Equal(t, "searched 7 commits, no baseline run found", report.Runs[0].BaselineError.Message)
 		assert.Equal(t, service.CIReportBaselineAncestorLimit, report.Runs[0].BaselineError.SearchedAncestorLimit)
 	})
 
@@ -511,6 +511,26 @@ func TestCIReportMissingBaselineMessagesAreExact(t *testing.T) {
 		require.Len(t, report.Runs, 1)
 		require.NotNil(t, report.Runs[0].BaselineError)
 		assert.Equal(t, service.CIReportBaselineErrorDefaultBranchRun, report.Runs[0].BaselineError.Code)
+	})
+
+	t.Run("incomplete fork point metadata still reports incomplete metadata", func(t *testing.T) {
+		_, store, _, ctx := newIngester(t)
+		t0 := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+		unlinked := ciCommitInfo("pr-orphan", nil, "", t0.Add(2*time.Hour))
+		unlinked.ForkPointSha = nil
+		provider := ciCommitProvider{
+			"pr-orphan": unlinked,
+		}
+		ing := service.NewIngester(store, provider)
+		ciSubmit(t, ing, ctx, "orphan-run", "pr-orphan", 100)
+
+		report, err := service.NewCIReporter(store, "").Report(ctx, service.CIReportQuery{
+			RunIDs:   []string{"orphan-run"},
+			Baseline: service.CIReportBaselineForkPoint,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, service.CIReportStatusActionRequired, report.Status)
+		assert.Equal(t, "baseline commit metadata is incomplete", report.StatusReason)
 	})
 }
 

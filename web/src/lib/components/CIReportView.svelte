@@ -240,14 +240,7 @@
   }
 
   function rowTagsText(row: ReportComparison): string {
-    const tags = row.tags ?? {};
-    const filtered: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(tags)) {
-      if (key !== "name" && value !== null && value !== undefined) {
-        filtered[key] = value;
-      }
-    }
-    return tagsText(filtered);
+    return tagsText(row.tags ?? {}, ["name"]);
   }
 
   function filteredReportRuns(sourceRuns: ReportRun[]): FilteredRun[] {

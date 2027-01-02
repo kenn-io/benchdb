@@ -801,13 +801,13 @@ func noBaselineRunError(
 	run storage.CIReportRunRow, baseline CIReportBaseline, ancestry []storage.CIReportCommitRow,
 ) *CIReportBaselineError {
 	searched := len(ancestry)
-	ancestorWord := "ancestors"
+	commitWord := "commits"
 	if searched == 1 {
-		ancestorWord = "ancestor"
+		commitWord = "commit"
 	}
 	out := &CIReportBaselineError{
 		Code:                  CIReportBaselineErrorNoBaselineRun,
-		Message:               fmt.Sprintf("searched %d %s, no baseline run found", searched, ancestorWord),
+		Message:               fmt.Sprintf("searched %d %s, no baseline run found", searched, commitWord),
 		RunID:                 run.RunID,
 		Baseline:              baseline,
 		CommitSHA:             run.CommitSha,

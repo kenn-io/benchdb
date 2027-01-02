@@ -375,13 +375,13 @@ describe("CIReportPage", () => {
               comparison({
                 status: "stable",
                 name: "sort",
-                tags: { name: "sort", rows: 1000 },
+                tags: { name: "sort", rows: "1000" },
                 history_fingerprint: "fp-small",
               }),
               comparison({
                 status: "regressed",
                 name: "sort",
-                tags: { name: "sort", rows: 1000000 },
+                tags: { name: "sort", rows: "1000000" },
                 history_fingerprint: "fp-large",
               }),
             ],

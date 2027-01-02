@@ -458,6 +458,7 @@ func ciReportRowsWithStatus(report *benchdb.CIReport, status benchdb.CIReportCom
 		if run.RunReason != nil && *run.RunReason != "" {
 			reason = *run.RunReason
 		}
+		runStart := len(rows)
 		for _, comp := range run.Comparisons {
 			if comp.Status != status {
 				continue
@@ -476,6 +477,9 @@ func ciReportRowsWithStatus(report *benchdb.CIReport, status benchdb.CIReportCom
 				resultLink: link,
 			})
 		}
+		sort.SliceStable(rows[runStart:], func(i, j int) bool {
+			return rows[runStart+i].hardware < rows[runStart+j].hardware
+		})
 	}
 	return rows
 }
@@ -541,17 +545,10 @@ func ciReportTagPairs(tags map[string]any) []string {
 		if key == "name" || value == nil {
 			continue
 		}
-		rawParts = append(rawParts, fmt.Sprintf("%s=%s", key, formatTagValue(value)))
+		rawParts = append(rawParts, fmt.Sprintf("%s=%v", key, value))
 	}
 	sort.Strings(rawParts)
 	return rawParts
-}
-
-func formatTagValue(value any) string {
-	if f, ok := value.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f && math.Abs(f) < 1e15 {
-		return strconv.FormatInt(int64(f), 10)
-	}
-	return fmt.Sprintf("%v", value)
 }
 
 func ciReportIntro(report *benchdb.CIReport) string {
