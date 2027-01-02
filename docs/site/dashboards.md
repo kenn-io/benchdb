@@ -149,9 +149,13 @@ Each cell is the newest result for its row and column, and links to it.
   **0.25× best** is a quarter of the throughput. Machines are compared as they
   are, each with its own system and compiler. Between the values of a tag, only
   results with the same hardware and `context` as the newest one compare.
-- **"other setup"** marks a result that does not compare, because the hardware,
-  the unit, or a part of the `context` such as the compiler is another one. See
+- **"new setup"** marks the first result after the hardware, the unit, or a part
+  of the `context` such as the compiler changed. It does not compare with the
+  one before. Without an order in time, **"other setup"** marks the results that
+  do not compare with the newest one. See
   [How the history is calculated](regression-analysis.md#how-the-history-is-calculated).
+  A row with such results says **best with this setup**, because one with another
+  setup can be better.
 - **Times** submitted in seconds and in nanoseconds compare with each other.
 - **What the rows and columns leave open** gets a table of its own. With several
   benchmarks, the first section above has one table for each of them.

@@ -74,9 +74,9 @@
   }
   const ARROWS = { ascending: "↑", descending: "↓", other: "↕", none: "" };
   /** What a pointer or a screen reader learns about a cell beyond what it shows. */
-  function about(cell: TableCell, part: TablePart): string {
+  function about(cell: TableCell, part: TablePart, severalSetups: boolean): string {
     const commit = table!.commits[cell.commit]!;
-    const from = cell.from_best_percent === null || cell.best ? "" : `, ${percent(cell.from_best_percent)} from the best in this row`;
+    const from = cell.from_best_percent === null || cell.best ? "" : `, ${percent(cell.from_best_percent)} from the best ${severalSetups ? "with this setup" : "in this row"}`;
     const before = cell.previous === null || cell.change_percent === null ? "" : `, ${percent(cell.change_percent)} from ${part.columns[cell.previous]!.label}`;
     return `${commit.title || commit.sha.slice(0, 8)}, ${new Date(commit.timestamp).toLocaleDateString()}${before}${from}`;
   }
@@ -146,6 +146,8 @@
             </thead>
             <tbody>
               {#each sortRows(part.rows, sort) as row (row)}
+                {@const severalSetups = row.cells.some((cell) => cell.status === "setup_changed")}
+                {@const best = severalSetups ? "best with this setup" : "best"}
                 <tr>
                   <th scope="row" title={row.label}>{headerLabel(row, table.rows)}</th>
                   {#each part.columns as _, at (at)}
@@ -157,10 +159,10 @@
                       {@const behind = ordered && at === part.columns.length - 1 ? behindBest(cell) : null}
                       {@const times = ordered ? null : timesBest(cell)}
                       <td class="number {cell.status}">
-                        <a href={appURL(href)} title={about(cell, part)} class:strong={cell.best} onclick={(event) => go(event, href)}>{formatMeasurement(cell.value, cell.unit)}</a>
+                        <a href={appURL(href)} title={about(cell, part, severalSetups)} class:strong={cell.best} onclick={(event) => go(event, href)}>{formatMeasurement(cell.value, cell.unit)}</a>
                         <span class="notes">
-                          {#if cell.best}<span class="best">best</span>{/if}
-                          {#if cell.status === "setup_changed"}<span class="change">other setup</span>
+                          {#if cell.best}<span class="best">{best}</span>{/if}
+                          {#if cell.status === "setup_changed"}<span class="change">{ordered ? "new setup" : "other setup"}</span>
                           {:else if cell.previous !== null}
                             <!-- A change from 0 has no percentage. -->
                             <span class="change {cell.status}">
@@ -168,8 +170,8 @@
                               {cell.change_percent === null ? "from 0" : percent(cell.change_percent)}{#if cell.status !== "unchanged"}<span class="sr-only">{` ${cell.status}`}</span>{/if}
                             </span>
                           {/if}
-                          {#if times !== null}<span class="change">{formatTimes(times)} best</span>{/if}
-                          {#if behind !== null}<span class="behind">{percent(behind).slice(1)} behind best</span>{/if}
+                          {#if times !== null}<span class="change">{formatTimes(times)} {best}</span>{/if}
+                          {#if behind !== null}<span class="behind">{percent(behind).slice(1)} behind {best}</span>{/if}
                         </span>
                       </td>
                     {/if}
