@@ -968,6 +968,22 @@ export interface RecentRunsPage {
   verdicts_pending: boolean;
 }
 
+export interface Release {
+  commit_sha: string;
+  /** When the commit landed, the time that orders commits everywhere in BenchDB. */
+  committed_at: string;
+  /** The tag, such as v2.1.0. */
+  version: string;
+}
+
+export interface ReleaseList {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Newest first. Empty without version tags, for a repository without results, and for a server without access to its tags. */
+  releases: Release[];
+  repository: string;
+}
+
 export interface RepositoryItem {
   /** Repository URL, as submitted in github.repository. */
   repository: string;
@@ -1716,6 +1732,14 @@ export type GetHistoryParams = {
 export type ListMachinesParams = {
   /** Filter by repository URL. */
   repository?: string;
+};
+
+export type ListReleasesParams = {
+  /**
+   * Repository URL.
+   * @minLength 1
+   */
+  repository: string;
 };
 
 export type ListRecentRunsParams = {
@@ -2742,6 +2766,32 @@ const getPingUrl = () => {
 }
 
 /**
+ * Every version tag with its commit. A step in the trends happened after a release if its previous_commit is that commit or a later one.
+ * @summary List a repository's releases
+ */
+const listReleases = (
+    params: ListReleasesParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<ReleaseList>> => {
+    return axiosInstance.get(
+      `/api/releases`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+const getListReleasesUrl = (params: ListReleasesParams,) => {
+
+  return axiosInstance.create({
+    baseURL: '',
+    params: null,
+  }).getUri({
+    url: `/api/releases`,
+    baseURL: '',
+    params,
+
+  });
+}
+
+/**
  * @summary List repositories with benchmark results
  */
 const listRepositories = (
@@ -3004,7 +3054,7 @@ const getUsersMeUrl = () => {
   });
 }
 
-return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,getTable,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getGetTableUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
+return {listAlertRules,createAlertRule,deleteAlertRule,getAlertRule,updateAlertRule,listAlertEvents,authCallback,authCapabilities,authCliExchange,authCliStart,authLogin,authLogout,getTrackHistory,listBenchmarkResults,deleteResult,getBenchmarkResult,updateResult,uploadResultArtifact,deleteResultArtifact,downloadResultArtifact,setResultBaselineOverride,listBenchmarks,getBenchmarkHistory,getCiReport,getRunReportSummaries,getSavedRunReport,finalizeRunReport,reevaluateRunReport,compareBenchmarkResults,listDashboards,deleteDashboard,getDashboard,putDashboard,getHistory,getHistoryForResult,listMachines,ping,listReleases,listRepositories,submitResult,listRecentRuns,listSeries,storageStatus,getTable,listTokens,createToken,deleteToken,getTrends,usersMe,getListAlertRulesUrl,getCreateAlertRuleUrl,getDeleteAlertRuleUrl,getGetAlertRuleUrl,getUpdateAlertRuleUrl,getListAlertEventsUrl,getAuthCallbackUrl,getAuthCapabilitiesUrl,getAuthCliExchangeUrl,getAuthCliStartUrl,getAuthLoginUrl,getAuthLogoutUrl,getGetTrackHistoryUrl,getListBenchmarkResultsUrl,getDeleteResultUrl,getGetBenchmarkResultUrl,getUpdateResultUrl,getUploadResultArtifactUrl,getDeleteResultArtifactUrl,getDownloadResultArtifactUrl,getSetResultBaselineOverrideUrl,getListBenchmarksUrl,getGetBenchmarkHistoryUrl,getGetCiReportUrl,getGetRunReportSummariesUrl,getGetSavedRunReportUrl,getFinalizeRunReportUrl,getReevaluateRunReportUrl,getCompareBenchmarkResultsUrl,getListDashboardsUrl,getDeleteDashboardUrl,getGetDashboardUrl,getPutDashboardUrl,getGetHistoryUrl,getGetHistoryForResultUrl,getListMachinesUrl,getPingUrl,getListReleasesUrl,getListRepositoriesUrl,getSubmitResultUrl,getListRecentRunsUrl,getListSeriesUrl,getStorageStatusUrl,getGetTableUrl,getListTokensUrl,getCreateTokenUrl,getDeleteTokenUrl,getGetTrendsUrl,getUsersMeUrl}};
 export type ListAlertRulesResult = AxiosResponse<ListAlertRulesOutputBody>
 export type CreateAlertRuleResult = AxiosResponse<AlertRuleView>
 export type DeleteAlertRuleResult = AxiosResponse<void>
@@ -3042,6 +3092,7 @@ export type GetHistoryResult = AxiosResponse<HistorySeries>
 export type GetHistoryForResultResult = AxiosResponse<HistorySeries>
 export type ListMachinesResult = AxiosResponse<MachineList>
 export type PingResult = AxiosResponse<HealthOutputBody>
+export type ListReleasesResult = AxiosResponse<ReleaseList>
 export type ListRepositoriesResult = AxiosResponse<RepositoryList>
 export type SubmitResultResult = AxiosResponse<SubmitOutputBody>
 export type ListRecentRunsResult = AxiosResponse<RecentRunsPage>

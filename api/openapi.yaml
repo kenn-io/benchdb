@@ -1930,6 +1930,44 @@ components:
         - verdicts_pending
         - runs
       type: object
+    Release:
+      additionalProperties: false
+      properties:
+        commit_sha:
+          type: string
+        committed_at:
+          description: When the commit landed, the time that orders commits everywhere in BenchDB.
+          format: date-time
+          type: string
+        version:
+          description: The tag, such as v2.1.0.
+          type: string
+      required:
+        - version
+        - commit_sha
+        - committed_at
+      type: object
+    ReleaseList:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ReleaseList.json
+          format: uri
+          readOnly: true
+          type: string
+        releases:
+          description: Newest first. Empty without version tags, for a repository without results, and for a server without access to its tags.
+          items:
+            $ref: "#/components/schemas/Release"
+          type: array
+        repository:
+          type: string
+      required:
+        - repository
+        - releases
+      type: object
     RepositoryItem:
       additionalProperties: false
       properties:
@@ -4577,6 +4615,34 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Liveness check
+  /api/releases:
+    get:
+      description: Every version tag with its commit. A step in the trends happened after a release if its previous_commit is that commit or a later one.
+      operationId: list-releases
+      parameters:
+        - description: Repository URL.
+          explode: false
+          in: query
+          name: repository
+          required: true
+          schema:
+            description: Repository URL.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseList"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: List a repository's releases
   /api/repositories:
     get:
       operationId: list-repositories

@@ -3,8 +3,11 @@ package seed
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
+	"slices"
+	"time"
 
 	"go.kenn.io/benchdb/internal/commit"
 	"go.kenn.io/benchdb/internal/service"
@@ -49,10 +52,9 @@ var queryCommits = []struct {
 	{"Limit the threads of small queries", nil},
 }
 
-// queryReleases are the commits that were released, with the run tag that says so.
-var queryReleases = map[int]map[string]any{
-	2: {"version": "1.8"}, 9: {"version": "1.9"}, 16: {"version": "1.10"}, 25: {"version": "2.0"},
-}
+// queryReleases are the versions of the commits that were released. They have a Git
+// tag, and their runs have a run tag.
+var queryReleases = map[int]string{2: "1.8", 9: "1.9", 16: "1.10", 25: "2.0"}
 
 // queryUnmeasured is a commit without results, right before one that changes
 // some queries, so either of the two can be the cause.
@@ -60,6 +62,25 @@ const queryUnmeasured = 8
 
 // querySeconds is each query's time on the first commit and the first machine.
 var querySeconds = []float64{4.2, 1.1, 2.6, 0.38, 3.3, 0.92, 5.7, 1.9}
+
+// Provider stands in for GitHub where a demo server has no access to it.
+type Provider struct{ commit.LocalProvider }
+
+// Releases implements commit.ReleaseSource.
+func (Provider) Releases(_ context.Context, repository string) ([]commit.Release, error) {
+	if repository != queriesRepo {
+		return nil, nil
+	}
+	releases := make([]commit.Release, 0, len(queryReleases))
+	for _, i := range slices.Backward(slices.Sorted(maps.Keys(queryReleases))) {
+		releases = append(releases, commit.Release{Version: "v" + queryReleases[i], Sha: querySha(i), CommittedAt: queryDay(i)})
+	}
+	return releases, nil
+}
+
+func querySha(i int) string { return fmt.Sprintf("query-%02d", i+1) }
+
+func queryDay(i int) time.Time { return day(i - len(queryCommits) - 1) }
 
 // Dashboard adds a query suite in a project of its own, and the dashboards that
 // show it. Its results are older than those of Run, which stay the newest.
@@ -69,37 +90,39 @@ func Dashboard(ctx context.Context, store interface {
 },
 ) error {
 	commits := map[string]commit.Info{}
-	sha := func(i int) string { return fmt.Sprintf("query-%02d", i+1) }
-	at := func(i int) int { return i - len(queryCommits) - 1 }
 	for i, c := range queryCommits {
-		info := commit.Info{Message: c.message, Timestamp: new(day(at(i)))}
+		info := commit.Info{Message: c.message, Timestamp: new(queryDay(i))}
 		if i > 0 {
-			info.Parent = new(sha(i - 1))
+			info.Parent = new(querySha(i - 1))
 		}
-		commits[sha(i)] = info
+		commits[querySha(i)] = info
 	}
 	ingester := service.NewIngester(store, commit.MapProvider{Commits: commits})
 	noise := rand.New(rand.NewPCG(1, 2))
 	submit := func(i int, machine demoMachine, name string, seconds float64) error {
-		run := fmt.Sprintf("queries-%s-%s", sha(i), machine.label)
+		run := fmt.Sprintf("queries-%s-%s", querySha(i), machine.label)
+		var tags map[string]any
+		if version, released := queryReleases[i]; released {
+			tags = map[string]any{"version": version}
+		}
 		_, err := ingester.Submit(ctx, service.SubmitRequest{
 			Tags:        map[string]any{"name": name},
 			Context:     map[string]any{"threads": 8},
 			Info:        map[string]any{"scale": "small"},
 			MachineInfo: machineInfo(machine),
-			GitHub:      service.GitHubInfo{Commit: sha(i), Repository: queriesRepo},
-			RunID:       run, RunName: new("nightly"), RunTags: queryReleases[i], BatchID: run, Timestamp: day(at(i)),
+			GitHub:      service.GitHubInfo{Commit: querySha(i), Repository: queriesRepo},
+			RunID:       run, RunName: new("nightly"), RunTags: tags, BatchID: run, Timestamp: queryDay(i),
 			Stats: &service.StatsInput{Data: []*float64{&seconds}, Unit: "s"},
 		})
 		if err != nil {
-			return fmt.Errorf("seed %s at %s: %w", name, sha(i), err)
+			return fmt.Errorf("seed %s at %s: %w", name, querySha(i), err)
 		}
 		return nil
 	}
-	unmeasured := commits[sha(queryUnmeasured)]
+	unmeasured := commits[querySha(queryUnmeasured)]
 	if _, err := store.GetOrCreateCommit(ctx, storage.InsertCommitParams{
-		Sha: sha(queryUnmeasured), Repository: queriesRepo, Parent: unmeasured.Parent, Message: unmeasured.Message,
-		Timestamp: unmeasured.Timestamp, ForkPointSha: new(sha(queryUnmeasured)),
+		Sha: querySha(queryUnmeasured), Repository: queriesRepo, Parent: unmeasured.Parent, Message: unmeasured.Message,
+		Timestamp: unmeasured.Timestamp, ForkPointSha: new(querySha(queryUnmeasured)),
 	}); err != nil {
 		return fmt.Errorf("seed a commit without results: %w", err)
 	}

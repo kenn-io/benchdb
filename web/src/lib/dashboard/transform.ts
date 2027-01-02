@@ -1,4 +1,4 @@
-import type { BenchmarkListItem, TrendCommit, Trends, TrendSeries } from "../api/benchdb";
+import type { BenchmarkListItem, Release, TrendCommit, Trends, TrendSeries } from "../api/benchdb";
 
 export type ChangeStatus = "improved" | "regressed" | "";
 
@@ -70,7 +70,17 @@ export interface SectionMachine {
   ended: number;
   /** The newest commit with a result, or null without any. */
   newestAt: number | null;
-  measuredCommits: number;
+  /** The commits with a result, oldest first. */
+  measured: number[];
+  /** When the oldest loaded commit landed, whether or not its results are shown. */
+  loadedFrom: number;
+}
+
+/** ReleaseMark is the place of one or more releases in a machine's charts. */
+export interface ReleaseMark {
+  at: number;
+  /** Oldest first. */
+  releases: { version: string; sha: string; /** False for a release that the machine has not measured. */ measured: boolean }[];
 }
 
 export interface SectionEventChange {
@@ -201,7 +211,7 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
     for (const one of series) byKey.set(keyOf(one), [...(byKey.get(keyOf(one)) ?? []), one]);
     const all = [...byKey].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, group]) => buildRow(key, labels.get(key)!, group, at, base));
     const total = all.find((row) => (shown.total ? row.name === shown.total : row.label.toLowerCase() === TOTAL_LABEL)) ?? null;
-    const measured = at.filter((index) => index >= 0);
+    const measured = [...new Set(series.flatMap(({ points }) => points.map((point) => at[point.commit]!)))].sort((a, b) => a - b);
     return {
       name: machine.hardware,
       total,
@@ -209,10 +219,47 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
       olderCommits: machine.older_commits,
       ended,
       newestAt: measured.at(-1) ?? null,
-      measuredCommits: measured.length,
+      measured,
+      loadedFrom: machine.commits[0] === undefined ? Infinity : Date.parse(machine.commits[0].timestamp),
     };
   });
   return { commits, machines, baseAt };
+}
+
+/** releaseMarks places each release at its commit, or at the next one that the
+ * machine shows a result for. Releases from before the machine's oldest loaded
+ * commit have no place, because an older one can be the next. Nor have those
+ * after its last result. */
+export function releaseMarks(
+  releases: readonly Release[], commits: readonly TrendCommit[], { measured, loadedFrom }: Pick<SectionMachine, "measured" | "loadedFrom">,
+): ReleaseMark[] {
+  const marks = new Map<number, ReleaseMark>();
+  const has = new Set(measured);
+  for (const release of [...releases].sort((a, b) => Date.parse(a.committed_at) - Date.parse(b.committed_at))) {
+    const time = Date.parse(release.committed_at);
+    const own = commits.findIndex((commit) => commit.sha === release.commit_sha);
+    if (!has.has(own) && time < loadedFrom) continue;
+    const at = has.has(own) ? own : measured.find((index) => (own < 0 ? Date.parse(commits[index]!.timestamp) >= time : index > own));
+    if (at === undefined) continue;
+    const mark = marks.get(at) ?? { at, releases: [] };
+    mark.releases.push({ version: release.version, sha: release.commit_sha, measured: at === own });
+    marks.set(at, mark);
+  }
+  return [...marks.values()].sort((a, b) => a.at - b.at);
+}
+
+/** releaseHint says what a mark stands for, and where it is not the release itself. */
+export function releaseHint({ releases }: ReleaseMark): string {
+  return releases.map(({ version, sha, measured }) =>
+    `${version} · ${sha.slice(0, 8)}${measured ? "" : ", not measured by the benchmarks shown. This is the next commit that they measured."}`).join("\n");
+}
+
+/** releaseNotes says which releases the machines mark at a commit, naming the
+ * machines where they do not all say the same. */
+export function releaseNotes(marks: readonly { machine: string; mark: ReleaseMark | null }[]): string[] {
+  const hints = marks.map(({ machine, mark }) => ({ machine, hint: mark === null ? "" : releaseHint(mark).replaceAll("\n", ", ") }));
+  if (new Set(hints.map(({ hint }) => hint)).size === 1) return hints[0]!.hint === "" ? [] : [hints[0]!.hint];
+  return hints.filter(({ hint }) => hint !== "").map(({ machine, hint }) => `${machine}: ${hint}`);
 }
 
 function buildRow(key: string, label: string, series: TrendSeries[], at: number[], base: number | null): SectionRow {

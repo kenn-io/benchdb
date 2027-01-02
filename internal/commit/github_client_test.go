@@ -328,6 +328,44 @@ func TestClientUsesNextTokenWhenOneIsRefusedOrExhausted(t *testing.T) {
 	}
 }
 
+// GitHub counts REST requests and GraphQL queries apart. The tokens of a pool can
+// see different repositories, so a spent quota must not move the other kind.
+func TestClientKeepsTheTokenOfRequestsWhoseQuotaIsNotSpent(t *testing.T) {
+	const first, second = "Bearer ghp_aaaaaa", "Bearer ghp_bbbbbb"
+	for _, spent := range []string{"query", "lookup"} {
+		t.Run(spent, func(t *testing.T) {
+			srv := githubtest.NewServer(t)
+			seen := map[string][]string{}
+			answer := func(kind string, status int, body string) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					auth := r.Header.Get("Authorization")
+					seen[kind] = append(seen[kind], auth)
+					if kind == spent && auth == first {
+						w.Header().Set("X-Ratelimit-Remaining", "0")
+						w.WriteHeader(status)
+						_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMIT"}]}`))
+						return
+					}
+					_, _ = w.Write([]byte(body))
+				}
+			}
+			srv.Mux.HandleFunc("POST /graphql", answer("query", http.StatusOK, `{"data":{"repository":{"isPrivate":false}}}`))
+			srv.Mux.HandleFunc("/repos/org/repo", answer("lookup", http.StatusForbidden, `{"owner":{"login":"org"},"default_branch":"main"}`))
+			c := NewGitHubClient("ghp_aaaaaa,ghp_bbbbbb", srv.URL)
+
+			for range 2 {
+				_, err := c.versionTags(t.Context(), "org/repo")
+				require.NoError(t, err)
+				_, err = c.defaultBranch(t.Context(), "org/repo")
+				require.NoError(t, err)
+			}
+			want := map[string][]string{"query": {first, first}, "lookup": {first, first}}
+			want[spent] = []string{first, second, second}
+			assert.Equal(t, want, seen)
+		})
+	}
+}
+
 func TestClientReportsRefusalWhenEveryTokenIsRefused(t *testing.T) {
 	srv := githubtest.NewServer(t)
 	srv.HandleStatus("/repos/org/repo", http.StatusUnauthorized)

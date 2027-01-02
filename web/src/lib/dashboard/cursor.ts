@@ -1,4 +1,5 @@
 import type { TrendCommit } from "../api/benchdb";
+import type { ReleaseMark } from "./transform";
 
 /** Reading is one machine's result at the commit under the cursor. */
 export interface Reading {
@@ -20,6 +21,8 @@ export interface Cursor {
    * or set of benchmarks changes them while a commit is held. */
   commits: () => TrendCommit[];
   read: (sha: string) => Reading[];
+  /** What each machine's charts mark at a commit, also where the benchmark has no result. */
+  marks: (sha: string) => { machine: string; mark: ReleaseMark | null }[];
 }
 
 export function percent(value: number): string {

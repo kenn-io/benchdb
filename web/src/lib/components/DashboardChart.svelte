@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatMeasurement } from "../format";
   import type { TrendCommit } from "../api/benchdb";
-  import { resultAt, type SectionPiece, type SectionRow } from "../dashboard/transform";
+  import { releaseHint, resultAt, type ReleaseMark, type SectionPiece, type SectionRow } from "../dashboard/transform";
 
   let {
     row,
@@ -11,6 +11,7 @@
     span = null,
     cursor,
     baseAt,
+    releases,
     onpoint,
     onpick,
   }: {
@@ -23,6 +24,7 @@
     span?: number | null;
     cursor: number | null;
     baseAt: number | null;
+    releases: ReleaseMark[];
     onpoint: (at: number) => void;
     onpick: (at: number) => void;
   } = $props();
@@ -34,6 +36,10 @@
   const BOTTOM = 20;
   const MARK = 4.5;
   const DATE_WIDTH = 52;
+  const LABEL_GAP = 3;
+  const LABEL_CHARACTER = 5.8;
+  /** How close to a release's line the pointer means the release. */
+  const REACH = 3;
 
   const values = $derived(row.pieces.flatMap((piece) => piece.points.map((point) => point.value)));
   const ratio = $derived(span !== null && span > 0 && values.length > 0 && values.every((value) => value > 0));
@@ -122,9 +128,31 @@
     });
     return out;
   });
+  /** A line for every release, and its name where it fits between the lines beside it.
+   * The pointer means the nearest one, so each reaches at most halfway to the next. */
+  const releaseLines = $derived.by(() => {
+    let taken = LEFT;
+    return releases.map((mark, i) => {
+      const more = mark.releases.length - 1;
+      const label = `${mark.releases.at(-1)!.version}${more > 0 ? ` +${more}` : ""}`;
+      const size = label.length * LABEL_CHARACTER + 2 * LABEL_GAP;
+      const left = x(mark.at);
+      const previous = i === 0 ? -Infinity : x(releases[i - 1]!.at);
+      const next = i === releases.length - 1 ? Infinity : x(releases[i + 1]!.at);
+      const after = left + size <= Math.min(width, next);
+      const before = !after && left - size >= taken;
+      taken = after ? left + size : left;
+      const [from, to] = [Math.max(left - REACH, (previous + left) / 2), Math.min(left + REACH, (left + next) / 2)];
+      return { at: mark.at, left, from, to, label: after || before ? label : "", before, hint: releaseHint(mark) };
+    });
+  });
   const point = $derived(cursor === null ? undefined : resultAt(row, cursor)?.point);
 
   function commitAt(event: MouseEvent): number {
+    // The release whose hint the browser shows here. A place of its own, worked out
+    // from the pointer's, could be another one: a pixel can hold several commits.
+    const release = (event.target as Element).closest<SVGElement>(".release");
+    if (release !== null) return Number(release.dataset["at"]);
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();
     const at = Math.floor(((event.clientX - box.left - LEFT) / (box.width - LEFT)) * commits.length);
     return Math.max(0, Math.min(commits.length - 1, at));
@@ -139,7 +167,7 @@
     {height}
     viewBox="0 0 {width} {height}"
     role="img"
-    aria-label="{row.name}: {row.pieces.reduce((sum, piece) => sum + piece.steps.length, 0)} lasting changes"
+    aria-label="{row.name}: {row.pieces.reduce((sum, piece) => sum + piece.steps.length, 0)} lasting changes{releases.length === 0 ? '' : `, releases ${releases.flatMap((mark) => mark.releases).map((one) => one.version).join(', ')}`}"
     style:--line={color}
     onpointermove={(event) => event.pointerType !== "touch" && onpoint(commitAt(event))}
     onclick={(event) => onpick(commitAt(event))}
@@ -150,12 +178,22 @@
     {/each}
     {#if span !== null && span > 0 && !ratio}<text class="axis" x={width} y={TOP} text-anchor="end">Own range</text>{/if}
     {#each dates as date (date.left)}<text class="axis" x={date.left} y={height - 5}>{date.label}</text>{/each}
+    {#each releaseLines as release (release.left)}
+      <g class="release" data-at={release.at}>
+        <title>{release.hint}</title>
+        <rect x={release.from} y="0" width={release.to - release.from} height={height - BOTTOM} />
+        <line x1={release.left} x2={release.left} y1="0" y2={height - BOTTOM} />
+      </g>
+    {/each}
     {#if baseAt !== null}<line class="base" x1={x(baseAt)} x2={x(baseAt)} y1="0" y2={height - BOTTOM} />{/if}
     {#if breakAt !== null}<line class="break" x1={x(breakAt) - step / 2} x2={x(breakAt) - step / 2} y1="0" y2={height - BOTTOM} />{/if}
     {#each row.pieces as piece (piece.fingerprint)}
       {@const path = lines(piece)}
       {#if piece === current}<path class="gap" d={path.dotted} />{/if}
       <path class="line" class:older={piece !== current} d={path.solid} />
+    {/each}
+    {#each releaseLines as release (release.left)}
+      {#if release.label !== ""}<text class="axis version" x={release.left + (release.before ? -LABEL_GAP : LABEL_GAP)} y={TOP - 2} text-anchor={release.before ? "end" : "start"}>{release.label}</text>{/if}
     {/each}
     {#each marks as mark, i (i)}<path class="mark {mark.status}" d={mark.path} />{/each}
     {#if cursor !== null}
@@ -170,13 +208,18 @@
   .pick { position: absolute; top: 0; right: 0; z-index: 1; }
   .pick:not(:focus-visible) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   svg { display: block; width: 100%; cursor: crosshair; overflow: visible; }
+  /* What lies over a release's line must not hide its hint. */
+  svg > :not(.release), .release line { pointer-events: none; }
   .grid { stroke: var(--c-border-muted); }
-  .axis { fill: var(--c-text-faint); font-size: 10.5px; pointer-events: none; }
+  .axis { fill: var(--c-text-faint); font-size: 10.5px; }
   .line { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .line.older { stroke-width: 1.2; opacity: 0.45; }
   .gap { fill: none; stroke: var(--c-text-faint); stroke-dasharray: 1 4; }
   .break { stroke: var(--c-step-marker); stroke-dasharray: 3 3; }
   .base { stroke: var(--c-accent); }
+  .release line { stroke: var(--c-text-faint); opacity: 0.6; }
+  .release rect { fill: transparent; }
+  .version { fill: var(--c-text-muted); stroke: var(--c-surface); stroke-width: 3; paint-order: stroke; }
   .cursor { stroke: var(--c-text-muted); }
   .point { fill: var(--line); stroke: var(--c-surface); stroke-width: 1.5; }
   .mark { stroke: var(--c-surface); stroke-width: 1.5; paint-order: stroke; fill: var(--c-stable); }

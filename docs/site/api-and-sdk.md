@@ -63,6 +63,7 @@ lists the exact checks and failure codes.
 | `GET /api/series` | List series. Filters: `q`, `hardware`, `repository`, `fingerprint`, `status`, `active_since`, `active_until`. Pages with `cursor` and `page_size` (default 100, max 1000). |
 | `GET /api/benchmark-points` | One benchmark's default-branch results on one machine in one `unit`, newest first, or its units when `unit` is left out. Needs `benchmark_id`, `since`, and `until`, at most 31 days apart. Optional: `hardware` (the unnamed machine when left out), `repository`, `cursor`, `page_size` (max 100). |
 | `GET /api/trends` | The history of a group of benchmarks on one machine, on shared commits, with [lasting changes](regression-analysis.md#lasting-changes). Needs `repository`, `hardware`, and `name`, where `*` stands for any text. Repeat `name` for more names. Optional: `since`, `until`, `commits` (default 500, max 1000). |
+| `GET /api/releases` | A repository's [releases](dashboards.md#releases) with their commits, newest first. Needs `repository`. |
 | `GET /api/table` | The newest results of a group of benchmarks as a [table](dashboards.md#compare-in-a-table). Needs `repository`, `name`, `rows`, and `columns`. Rows and columns are `benchmark`, `machine`, `commit`, `tags.NAME`, or `run_tags.NAME`. Optional: `hardware` (repeat it for more machines), `since`, `until`, `commits` (max 1000). |
 | `GET /api/dashboards` | List [dashboards](dashboards.md) by name. |
 | `GET /api/dashboards/{name}` | One dashboard's definition. |

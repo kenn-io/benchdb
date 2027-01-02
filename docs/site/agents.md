@@ -110,6 +110,7 @@ new run with a new `run_id` and finalize it. See
 | List series | `benchdb series list` |
 | Find what moved in a group of benchmarks on one machine, by how much, and at which commit | `benchdb trends`, field `steps` |
 | Compare releases, machines, or variants of a group of benchmarks | `benchdb table`, fields `change_percent`, `status`, and `best` |
+| Find what changed since a release | `benchdb releases` and `benchdb trends`, [as below](#what-changed-since-a-release) |
 | Show a group of benchmarks to people on one page | A YAML file and `benchdb dashboards apply`. See [Dashboards](dashboards.md) |
 | Compare two results | `benchdb compare` |
 | Export one result's history as CSV | `benchdb history export` |
@@ -120,6 +121,37 @@ new run with a new `run_id` and finalize it. See
 
 The [CLI reference](cli-reference.md) lists every command's flags.
 [API and SDK](api-and-sdk.md) lists every endpoint and the generated clients.
+
+### What changed since a release
+
+`benchdb releases` gives the commit of each release, and `benchdb trends` the
+lasting changes. This lists the changes since `v1.1.0` on one machine:
+
+```bash
+set -o pipefail
+release=$(benchdb releases --repository "$REPOSITORY" |
+  jq 'first(.releases[] | select(.version == "v1.1.0")) // error("no release v1.1.0")') &&
+benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' --commits 1000 |
+  jq --argjson release "$release" '.commits as $commits
+    | (($commits | map(.sha) | index($release.commit_sha))
+      // ($commits | map(.timestamp > $release.committed_at) | index(true)) // ($commits | length)) as $from
+    | if .older_commits and $from < 4
+      then error("the release is older than the newest 1000 commits with results") else .series[] end
+    | {name, steps: [.steps[] | select(.previous_commit >= $from)
+        | {title: $commits[.commit].title, change_percent, status, candidates}]}
+    | select(.steps != [])'
+```
+
+- **It stops** if the server does not know the release, or if the trends do not
+  reach back to it: 1000 commits are the most that one answer has.
+- **A change needs four results before it.** If the history has more than 1000
+  commits, a benchmark that rarely ran before the release can lack its first
+  change. Do not pass the release to `--since` instead: that would miss the
+  first changes of every benchmark.
+- **A change lies between two measured commits,** `previous_commit` and
+  `commit`. If the release is between them, the change can be older than the
+  release, and this list leaves it out. The same goes for a change from a commit
+  of the same second as a release that was not measured.
 
 ## When sources disagree
 

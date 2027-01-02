@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BenchmarkListItem, Trends, TrendSeries } from "../api/benchdb";
-import { buildSection, findGroups, githubLink, labelOf, ratioSpan, resultAt, sectionEvents, sortByChange, splitTitle } from "./transform";
+import { buildSection, findGroups, githubLink, labelOf, ratioSpan, releaseMarks, releaseNotes, resultAt, sectionEvents, sortByChange, splitTitle } from "./transform";
 
 const sha = (i: number) => `c${String(i).padStart(3, "0")}`;
 const commit = (i: number) => ({
@@ -27,7 +27,67 @@ const range = (from: number, to: number, value: number) =>
 const SUITE = { benchmarks: ["suite-*"] };
 const first = (count: number) => Array.from({ length: count }, (_, i) => i);
 
+describe("releaseMarks", () => {
+  const release = (version: string, i: number) => ({ version, commit_sha: sha(i), committed_at: commit(i).timestamp });
+  const places = (releases: ReturnType<typeof release>[], shown: number[], measured: number[], loadedFrom = shown[0] ?? 0) =>
+    releaseMarks(releases, shown.map(commit), { measured, loadedFrom: Date.parse(commit(loadedFrom).timestamp) }).map(({ at, releases: found }) => [at, ...found.map((one) => `${one.version}${one.measured ? "" : "?"}`)]);
+
+  it("puts a release at its commit, or at the next one that the machine has measured", () => {
+    // Commits 0, 2, 4, 6, and 8 have results, and this machine has none for 4.
+    const shown = [0, 2, 4, 6, 8];
+    expect(places([release("v3", 8), release("v2", 4), release("v1", 1)], shown, [0, 1, 3, 4])).toEqual([[1, "v1?"], [3, "v2?"], [4, "v3"]]);
+  });
+
+  it("puts releases together that share a place, the older one first", () => {
+    expect(places([release("v1.2", 4), release("v1.1", 3), release("v1.0", 2)], [0, 1, 4], [0, 1, 2])).toEqual([[2, "v1.0?", "v1.1?", "v1.2"]]);
+  });
+
+  it("leaves out releases before the first and after the last commit", () => {
+    expect(places([release("v3", 9), release("v1", 1)], [2, 5], [0, 1])).toEqual([]);
+    expect(places([release("v3", 5)], [2, 5], [0])).toEqual([]);
+    expect(places([release("v1", 1)], [], [])).toEqual([]);
+  });
+
+  it("leaves out releases from before the machine's oldest loaded commit", () => {
+    // Another machine has commits 0, 1, and 3. This one has 6 and 8.
+    const releases = [release("v4", 7), release("v3", 6), release("v2", 3), release("v1", 2)];
+    expect(places(releases, [0, 1, 3, 6, 8], [3, 4], 6)).toEqual([[3, "v3"], [4, "v4?"]]);
+    // It has loaded 3 too, where only a hidden benchmark ran. So 6 is the next one after it that is shown.
+    expect(places(releases, [0, 1, 3, 6, 8], [3, 4], 3)).toEqual([[3, "v2?", "v3"], [4, "v4?"]]);
+    // The same on a page with this machine alone, where no other one shows 3.
+    expect(places(releases, [6, 8], [0, 1], 3)).toEqual([[0, "v2?", "v3"], [1, "v4?"]]);
+  });
+
+  it("keeps the releases that the machine measured, even if the stored times of their commits are too late", () => {
+    // A server without GitHub credentials stores when a commit was measured, here hours 10 to 12, and not when it landed.
+    const landed = (version: string, i: number, hour: number) => ({ ...release(version, i), committed_at: commit(hour).timestamp });
+    const releases = [landed("v3", 12, 3), landed("v2", 11, 2), landed("v1", 10, 1)];
+    expect(places(releases, [10, 11, 12], [0, 1, 2])).toEqual([[0, "v1"], [1, "v2"], [2, "v3"]]);
+  });
+
+  it("says once what all machines mark at a commit, and otherwise which machine marks what", () => {
+    const mark = (measured: boolean) => ({ at: 0, releases: [{ version: "v1", sha: sha(1), measured }] });
+    const [own, next] = [`v1 · ${sha(1).slice(0, 8)}`, `v1 · ${sha(1).slice(0, 8)}, not measured by the benchmarks shown. This is the next commit that they measured.`];
+    expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(true) }])).toEqual([own]);
+    expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(false) }])).toEqual([`a: ${own}`, `b: ${next}`]);
+    expect(releaseNotes([{ machine: "a", mark: null }, { machine: "b", mark: mark(true) }])).toEqual([`b: ${own}`]);
+    expect(releaseNotes([{ machine: "a", mark: null }])).toEqual([]);
+  });
+});
+
 describe("buildSection", () => {
+  it("counts a commit as measured only if the machine shows a result for it", () => {
+    // On bench-01 only a benchmark that no longer runs measured commit 2. The other machine shows that commit.
+    const all = first(60);
+    const both = [
+      trends("bench-01", all, [series("suite-old", { 2: 1 }), series("suite-q1", range(10, 60, 1))]),
+      trends("bench-02", all, [series("suite-q1", range(0, 60, 1))]),
+    ];
+    expect(buildSection(SUITE, both).machines.map((machine) => machine.measured)).toEqual([all.slice(10), all]);
+    expect(buildSection(SUITE, both, "", true).machines[0]!.measured).toEqual([2, ...all.slice(10)]);
+    expect(buildSection(SUITE, both).machines[0]!.loadedFrom).toBe(Date.parse(commit(0).timestamp));
+  });
+
   it("puts machines with different commits on one list and keeps their values apart", () => {
     const section = buildSection(SUITE, [
       trends("bench-01", [0, 2], [series("suite-q1", { 0: 2, 1: 1 })]),

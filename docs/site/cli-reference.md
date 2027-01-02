@@ -76,10 +76,10 @@ macOS it is `~/Library/Application Support/benchdb/credentials.json`. It maps ea
 server URL to a token, so the server URL must match the one used at login.
 The CLI writes the file with mode `0600`.
 
-`results get`, `compare`, `series list`, `trends`, `table`, `dashboards list`,
-and `dashboards get` send a token only to the saved server, because a gateway in
-front of that server can require one. They have no `--token` flag, so they start
-at `BENCHDB_TOKEN`.
+`results get`, `compare`, `series list`, `trends`, `table`, `releases`,
+`dashboards list`, and `dashboards get` send a token only to the saved server,
+because a gateway in front of that server can require one. They have no
+`--token` flag, so they start at `BENCHDB_TOKEN`.
 
 ### Database access
 
@@ -227,6 +227,21 @@ belongs, `change_percent` and `status` compare it with the result before it, and
 `from_best_percent` with the best one in its row. A percentage is null if the
 value it compares with is 0. All times are in seconds. It is the table that a
 [dashboard](dashboards.md#compare-in-a-table) shows.
+
+### `benchdb releases`
+
+List the releases of a repository with their commits, newest first, as JSON:
+
+```bash
+benchdb releases --server URL --repository https://github.com/org/repo
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server` | `BENCHDB_SERVER_URL`, then the [saved server](#saved-server) | BenchDB server base URL. |
+| `--repository` | none, required | Repository URL. |
+
+See [Releases](dashboards.md#releases) for which tags count.
 
 ### `benchdb dashboards`
 

@@ -206,6 +206,9 @@ func humaConfig() huma.Config {
 // drift.
 func register(humaAPI huma.API, store Store, authn *auth.Authenticator, provider commit.Provider, authHandler *api.AuthHandler, artifacts *service.Artifacts, publicBaseURL string) {
 	reader := service.NewReader(store)
+	if releases, ok := provider.(commit.ReleaseSource); ok {
+		reader.WithReleases(releases)
+	}
 	if artifacts == nil {
 		artifacts = service.NewArtifacts(store, nil)
 	}

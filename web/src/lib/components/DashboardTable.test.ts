@@ -7,7 +7,9 @@ import { matchRoute, type DashboardRoute } from "../router";
 import DashboardPage from "./DashboardPage.svelte";
 
 const GET = vi.fn();
-const client = getBenchDB({ get: GET } as unknown as AxiosInstance);
+const client = getBenchDB({
+  get: async (path: string, config: unknown) => (path === "/api/releases" ? { status: 200, data: { repository: "", releases: [] } } : GET(path, config)),
+} as unknown as AxiosInstance);
 vi.mock("../api/client", () => ({ createBenchDBClient: () => client }));
 
 const repository = "https://github.com/org/repo";

@@ -1629,6 +1629,50 @@ func (o *ListMachinesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListReleasesRequestOptions is the options needed to make a request to ListReleases.
+type ListReleasesRequestOptions struct {
+	Query *ListReleasesQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ListReleasesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListReleasesRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListReleasesRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListReleasesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListReleasesRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SubmitResultRequestOptions is the options needed to make a request to SubmitResult.
 type SubmitResultRequestOptions struct {
 	Body   *SubmitResultBody
@@ -2067,6 +2111,7 @@ type ClientInterface interface {
 	GetHistoryForResultWithResponse(ctx context.Context, options *GetHistoryForResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetHistoryForResultResp, error)
 	ListMachinesWithResponse(ctx context.Context, options *ListMachinesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListMachinesResp, error)
 	PingWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PingResp, error)
+	ListReleasesWithResponse(ctx context.Context, options *ListReleasesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListReleasesResp, error)
 	ListRepositoriesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListRepositoriesResp, error)
 	SubmitResultWithResponse(ctx context.Context, options *SubmitResultRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SubmitResultResp, error)
 	ListRecentRunsWithResponse(ctx context.Context, options *ListRecentRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRecentRunsResp, error)
@@ -4294,6 +4339,67 @@ func (c *Client) PingWithResponse(ctx context.Context, reqEditors ...runtime.Req
 	}
 }
 
+// ListReleases List a repository's releases
+func (c *Client) ListReleasesWithResponse(ctx context.Context, options *ListReleasesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListReleasesResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/releases",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/releases")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListReleasesResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListReleasesResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListReleasesResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListReleasesErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListReleasesErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListRepositories List repositories with benchmark results
 func (c *Client) ListRepositoriesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListRepositoriesResp, error) {
 	var err error
@@ -5801,6 +5907,15 @@ type ListMachinesQuery struct {
 	Repository *string `json:"repository,omitempty"`
 }
 
+type ListReleasesQuery struct {
+	// Repository Repository URL.
+	Repository string `json:"repository" validate:"required,min=1"`
+}
+
+func (l ListReleasesQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type ListRecentRunsQuery struct {
 	// Q Find runs by a commit SHA or any part of a commit URL (case-insensitive).
 	Q *string `json:"q,omitempty" validate:"omitempty,max=2048"`
@@ -6111,6 +6226,10 @@ type ListMachinesErrorResponse = ErrorModel
 type PingResponse = HealthOutputBody
 
 type PingErrorResponse = ErrorModel
+
+type ListReleasesResponse = ReleaseList
+
+type ListReleasesErrorResponse = ErrorModel
 
 type ListRepositoriesResponse = RepositoryList
 
@@ -6475,6 +6594,14 @@ type PingResp struct {
 	StatusCode                        int
 	JSON200                           *PingResponse
 	ApplicationProblemPlusJSONDefault *PingErrorResponse
+}
+
+type ListReleasesResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	JSON200                           *ListReleasesResponse
+	ApplicationProblemPlusJSONDefault *ListReleasesErrorResponse
 }
 
 type ListRepositoriesResp struct {
@@ -8181,6 +8308,50 @@ func (r RecentRunsPage) Validate() error {
 				errors = errors.Append(fmt.Sprintf("Runs[%d]", i), err)
 			}
 		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type Release struct {
+	CommitSha string `json:"commit_sha" validate:"required"`
+
+	// CommittedAt When the commit landed, the time that orders commits everywhere in BenchDB.
+	CommittedAt time.Time `json:"committed_at" validate:"required"`
+
+	// Version The tag, such as v2.1.0.
+	Version string `json:"version" validate:"required"`
+}
+
+func (r Release) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type ReleaseList struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Releases Newest first. Empty without version tags, for a repository without results, and for a server without access to its tags.
+	Releases   []Release `json:"releases" validate:"required"`
+	Repository string    `json:"repository" validate:"required"`
+}
+
+func (r ReleaseList) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Releases, "required"); err != nil {
+		errors = errors.Append("Releases", err)
+	}
+	for i, item := range r.Releases {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Releases[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(r.Repository, "required"); err != nil {
+		errors = errors.Append("Repository", err)
 	}
 	if len(errors) == 0 {
 		return nil

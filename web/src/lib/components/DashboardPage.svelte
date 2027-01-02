@@ -2,12 +2,12 @@
   import { tick, untrack } from "svelte";
   import { PageHeader, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
 
-  import type { Dashboard, DashboardSection as DashboardSectionDefinition } from "../api/benchdb";
+  import type { Dashboard, DashboardSection as DashboardSectionDefinition, Release } from "../api/benchdb";
   import { createBenchDBClient } from "../api/client";
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
-  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadSection, loadTable, MAX_MACHINES } from "../dashboard/loader";
-  import { githubLink } from "../dashboard/transform";
+  import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadReleases, loadSection, loadTable, MAX_MACHINES } from "../dashboard/loader";
+  import { githubLink, releaseNotes } from "../dashboard/transform";
   import { formatMeasurement } from "../format";
   import { repositoryLabel } from "../repository";
   import {
@@ -24,6 +24,7 @@
 
   let dashboard = $state.raw<Dashboard | null>(null);
   let offered = $state.raw<string[]>([]);
+  let releases = $state.raw<Release[]>([]);
   let errorMsg = $state<string | null>(null);
   let attempt = $state(0);
 
@@ -40,6 +41,7 @@
     const mine = ++token;
     errorMsg = null;
     dashboard = null;
+    releases = [];
     cursor = null;
     held = false;
     try {
@@ -47,7 +49,12 @@
         ? await loadDashboard(client, name)
         : { name: "", title: group!.benchmarks.join(", "), repository: group!.repository, sections: [{ title: "Benchmarks", benchmarks: group!.benchmarks }] };
       const machines = loaded.machines?.length ? loaded.machines : loaded.sections.every(comparesMachines) ? [] : await withResults(loaded);
-      if (mine === token) [dashboard, offered] = [loaded, machines];
+      if (mine !== token) return;
+      [dashboard, offered] = [loaded, machines];
+      if (loaded.sections.every((section) => section.table !== undefined)) return;
+      // The charts do not wait for the marks, and are complete without them.
+      const found = await loadReleases(client, loaded.repository).catch(() => []);
+      if (mine === token) releases = found;
     } catch (err) {
       if (mine === token) errorMsg = err instanceof Error ? err.message : String(err);
     }
@@ -85,6 +92,7 @@
   // Null too when the section no longer shows the held commit.
   const commit = $derived(sectionCommits[at] ?? null);
   const readings = $derived(commit === null ? [] : cursor!.read(commit.sha));
+  const notes = $derived(commit === null ? [] : releaseNotes(cursor!.marks(commit.sha)));
 
   function point(next: Cursor) {
     if (held && commit !== null) return;
@@ -184,6 +192,11 @@
           <button type="button" class:active={view.range === "own"} aria-pressed={view.range === "own"} onclick={() => change({ range: "own" })}>Fit each chart</button>
           <button type="button" class:active={view.range === "same"} aria-pressed={view.range === "same"} onclick={() => change({ range: "same" })}>Same range</button>
         </div>
+        {#if releases.length > 0}
+          <div class="segmented-control">
+            <button type="button" class:active={view.releases} aria-pressed={view.releases} onclick={() => change({ releases: !view.releases })}>Releases</button>
+          </div>
+        {/if}
         {#if view.base !== ""}
           <button type="button" class="filter-chip" onclick={() => change({ base: "" })} aria-label="Remove baseline">
             <strong>Baseline</strong> <code>{view.base.slice(0, 8)}</code> ×
@@ -202,7 +215,7 @@
         {:else if section.table !== undefined}
           <DashboardTable {client} repository={dashboard.repository} {section} {machines} {labelOf} />
         {:else}
-          <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
+          <DashboardSection {client} repository={dashboard.repository} {section} {machines} {labelOf} {commits} releases={view.releases ? releases : []} {view} cursor={commit === null ? null : cursor} onpoint={point} onpick={pick} />
         {/if}
       {/each}
     </div>
@@ -211,7 +224,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="panel commit" class:held role="region" aria-label="Commit">
         <div class="slider" bind:this={slider} role="slider" tabindex="0" aria-label="Commit" aria-valuemin={1} aria-valuemax={sectionCommits.length}
-          aria-valuenow={at + 1} aria-valuetext="{commit.title}, {commit.sha.slice(0, 8)}" onkeydown={moveCursor}>
+          aria-valuenow={at + 1} aria-valuetext={[commit.title, commit.sha.slice(0, 8), ...notes].join(", ")} onkeydown={moveCursor}>
           <strong class="title"><CommitTitle repository={dashboard.repository} title={commit.title} /></strong>
           <span class="quiet">
             {#if githubLink(dashboard.repository, "commit", commit.sha) !== null}
@@ -219,6 +232,7 @@
             {:else}<code>{commit.sha.slice(0, 8)}</code>{/if}
             <time datetime={commit.timestamp}>{new Date(commit.timestamp).toLocaleString()}</time>
           </span>
+          {#each notes as note (note)}<span class="quiet">{note}</span>{/each}
         </div>
         {#each readings as reading (reading.machine)}
           <span>
@@ -235,7 +249,7 @@
         {:else}<span class="quiet">{cursor.label}: no result</span>{/each}
         {#if held}
           <button type="button" class="button-pill" onclick={() => change({ base: commit.sha })}>Measure change from here</button>
-          <button type="button" class="button-pill secondary" onclick={release}>Release</button>
+          <button type="button" class="button-pill secondary" onclick={release}>Close</button>
         {/if}
       </div>
     {/if}
