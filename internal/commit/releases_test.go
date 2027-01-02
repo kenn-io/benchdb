@@ -79,7 +79,7 @@ func TestReleasesOfAPrivateRepositoryNeedTheOperatorsConsent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, releases, 1)
 
-	releases, err = provider.Releases(t.Context(), "https://gitlab.com/org/repo")
+	releases, err = provider.Releases(t.Context(), "https://gitlab.com/org/other")
 	require.NoError(t, err)
 	assert.Empty(t, releases)
 	assert.Len(t, srv.Requests(), 2, "GitHub is not asked about other hosts")
@@ -87,33 +87,40 @@ func TestReleasesOfAPrivateRepositoryNeedTheOperatorsConsent(t *testing.T) {
 
 func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	var fail atomic.Bool
+	var version atomic.Value
+	version.Store("v1.0")
 	provider, srv := releaseProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
 			_, _ = fmt.Fprint(w, `{"data":null,"errors":[{"type":"INTERNAL","message":"something went wrong"}]}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag("v1.0", "c1", "2026-01-01T00:00:00Z")))
+		_, _ = fmt.Fprint(w, tagPage(false, "", lightTag(version.Load().(string), "c1", "2026-01-01T00:00:00Z")))
 	})
 	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	provider.SetClock(func() time.Time { return now })
-	list := func(repository string) (int, error) {
+	list := func(repository string) ([]string, error) {
 		releases, err := provider.Releases(t.Context(), "https://github.com/"+repository)
-		return len(releases), err
+		var versions []string
+		for _, release := range releases {
+			versions = append(versions, release.Version)
+		}
+		return versions, err
 	}
-	expect := func(requests int) {
+	expect := func(version string, requests int) {
 		t.Helper()
 		found, err := list("org/repo")
 		require.NoError(t, err)
-		assert.Equal(t, 1, found)
+		assert.Equal(t, []string{version}, found)
 		assert.Len(t, srv.Requests(), requests)
 	}
-	expect(1)
+	expect("v1.0", 1)
+	version.Store("v1.1")
 	now = now.Add(9 * time.Minute)
-	expect(1)
+	expect("v1.0", 1)
 	fail.Store(true)
 	now = now.Add(2 * time.Minute)
-	expect(2) // the last list stays
-	expect(2)
+	expect("v1.0", 2) // the last list stays
+	expect("v1.0", 2)
 
 	_, err := list("org/other")
 	require.ErrorContains(t, err, "something went wrong")
@@ -122,10 +129,10 @@ func TestReleasesAreReadAgainAfterAWhileAndSurviveAFailure(t *testing.T) {
 	assert.Len(t, srv.Requests(), 3, "a failure is not repeated at once")
 	fail.Store(false)
 	now = now.Add(time.Minute)
-	expect(4)
+	expect("v1.1", 4)
 	found, err := list("org/other")
 	require.NoError(t, err)
-	assert.Equal(t, 1, found)
+	assert.Equal(t, []string{"v1.1"}, found)
 }
 
 func TestReleasesUseTheNextTokenWhenOneHasNoQuotaLeft(t *testing.T) {

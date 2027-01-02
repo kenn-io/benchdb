@@ -131,14 +131,17 @@ lasting changes. This lists the changes since `v1.1.0` on one machine:
 since=$(benchdb releases --repository "$REPOSITORY" |
   jq -r 'first(.releases[] | select(.version == "v1.1.0").committed_at) // error("no release v1.1.0")') &&
 [ -n "$since" ] &&
-benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' |
-  jq --arg since "$since" '.commits as $commits | .series[]
+benchdb trends --repository "$REPOSITORY" --hardware bench-01 --name 'suite-*' --commits 1000 |
+  jq --arg since "$since" 'if .older_commits and ([.commits[] | select(.timestamp < $since)] | length) < 4
+      then error("the release is older than the newest 1000 commits with results") else . end
+    | .commits as $commits | .series[]
     | {name, steps: [.steps[] | select($commits[.previous_commit].timestamp >= $since)
         | {title: $commits[.commit].title, change_percent, status, candidates}]}
     | select(.steps != [])'
 ```
 
-It stops if the server does not know the release. A change lies between two
+It stops if the server does not know the release, or if the trends do not reach
+back to it: 1000 commits are the most that one answer has. A change lies between two
 measured commits, `previous_commit` and `commit`. If the release is between
 them, the change can be older than the release, and this list leaves it out. Do
 not pass the release to `--since` instead: a change needs four results before

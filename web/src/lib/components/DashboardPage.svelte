@@ -7,7 +7,7 @@
   import { appURL } from "../base-path";
   import type { Cursor } from "../dashboard/cursor";
   import { DEFAULT_COMMITS, loadDashboard, loadMachines, loadReleases, loadSection, loadTable, MAX_MACHINES } from "../dashboard/loader";
-  import { githubLink, releaseHint } from "../dashboard/transform";
+  import { githubLink, releaseNotes } from "../dashboard/transform";
   import { formatMeasurement } from "../format";
   import { repositoryLabel } from "../repository";
   import {
@@ -92,6 +92,7 @@
   // Null too when the section no longer shows the held commit.
   const commit = $derived(sectionCommits[at] ?? null);
   const readings = $derived(commit === null ? [] : cursor!.read(commit.sha));
+  const notes = $derived(commit === null ? [] : releaseNotes(cursor!.marks(commit.sha)));
 
   function point(next: Cursor) {
     if (held && commit !== null) return;
@@ -223,7 +224,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="panel commit" class:held role="region" aria-label="Commit">
         <div class="slider" bind:this={slider} role="slider" tabindex="0" aria-label="Commit" aria-valuemin={1} aria-valuemax={sectionCommits.length}
-          aria-valuenow={at + 1} aria-valuetext="{commit.title}, {commit.sha.slice(0, 8)}" onkeydown={moveCursor}>
+          aria-valuenow={at + 1} aria-valuetext={[commit.title, commit.sha.slice(0, 8), ...notes].join(", ")} onkeydown={moveCursor}>
           <strong class="title"><CommitTitle repository={dashboard.repository} title={commit.title} /></strong>
           <span class="quiet">
             {#if githubLink(dashboard.repository, "commit", commit.sha) !== null}
@@ -231,12 +232,12 @@
             {:else}<code>{commit.sha.slice(0, 8)}</code>{/if}
             <time datetime={commit.timestamp}>{new Date(commit.timestamp).toLocaleString()}</time>
           </span>
+          {#each notes as note (note)}<span class="quiet">{note}</span>{/each}
         </div>
         {#each readings as reading (reading.machine)}
           <span>
             {cursor.label}{machines.length > 1 ? ` on ${labelOf(reading.machine)}` : ""}
             <strong class="numeric">{formatMeasurement(reading.value, reading.unit)}</strong>
-            {#if reading.release !== null}<span class="quiet">· {releaseHint(reading.release)}</span>{/if}
             {#if held}
               · <a href={appURL(`/results/${reading.resultId}`)} onclick={(event) => go(event, `/results/${reading.resultId}`)}>Result</a>
               {#if reading.previousId !== null}
@@ -248,7 +249,7 @@
         {:else}<span class="quiet">{cursor.label}: no result</span>{/each}
         {#if held}
           <button type="button" class="button-pill" onclick={() => change({ base: commit.sha })}>Measure change from here</button>
-          <button type="button" class="button-pill secondary" onclick={release}>Release</button>
+          <button type="button" class="button-pill secondary" onclick={release}>Close</button>
         {/if}
       </div>
     {/if}

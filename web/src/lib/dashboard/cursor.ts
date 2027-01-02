@@ -8,8 +8,6 @@ export interface Reading {
   unit: string | null;
   resultId: string;
   previousId: string | null;
-  /** The releases that this machine's charts mark at the commit. */
-  release: ReleaseMark | null;
 }
 
 /** Cursor is a commit in a section, and the benchmark whose chart it was picked in. */
@@ -23,6 +21,8 @@ export interface Cursor {
    * or set of benchmarks changes them while a commit is held. */
   commits: () => TrendCommit[];
   read: (sha: string) => Reading[];
+  /** What each machine's charts mark at a commit, also where the benchmark has no result. */
+  marks: (sha: string) => { machine: string; mark: ReleaseMark | null }[];
 }
 
 export function percent(value: number): string {

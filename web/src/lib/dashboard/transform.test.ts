@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BenchmarkListItem, Trends, TrendSeries } from "../api/benchdb";
-import { buildSection, findGroups, githubLink, labelOf, ratioSpan, releaseMarks, resultAt, sectionEvents, sortByChange, splitTitle } from "./transform";
+import { buildSection, findGroups, githubLink, labelOf, ratioSpan, releaseMarks, releaseNotes, resultAt, sectionEvents, sortByChange, splitTitle } from "./transform";
 
 const sha = (i: number) => `c${String(i).padStart(3, "0")}`;
 const commit = (i: number) => ({
@@ -29,8 +29,8 @@ const first = (count: number) => Array.from({ length: count }, (_, i) => i);
 
 describe("releaseMarks", () => {
   const release = (version: string, i: number) => ({ version, commit_sha: sha(i), committed_at: commit(i).timestamp });
-  const places = (releases: ReturnType<typeof release>[], shown: number[], measured: number[]) =>
-    releaseMarks(releases, shown.map(commit), measured).map(({ at, releases: found }) => [at, ...found.map((one) => `${one.version}${one.measured ? "" : "?"}`)]);
+  const places = (releases: ReturnType<typeof release>[], shown: number[], measured: number[], olderCommits = false) =>
+    releaseMarks(releases, shown.map(commit), { measured, olderCommits }).map(({ at, releases: found }) => [at, ...found.map((one) => `${one.version}${one.measured ? "" : "?"}`)]);
 
   it("puts a release at its commit, or at the next one that the machine has measured", () => {
     // Commits 0, 2, 4, 6, and 8 have results, and this machine has none for 4.
@@ -46,6 +46,22 @@ describe("releaseMarks", () => {
     expect(places([release("v3", 9), release("v1", 1)], [2, 5], [0, 1])).toEqual([]);
     expect(places([release("v3", 5)], [2, 5], [0])).toEqual([]);
     expect(places([release("v1", 1)], [], [])).toEqual([]);
+  });
+
+  it("leaves out what an older commit of the machine can have, which is not loaded", () => {
+    // Another machine has commits 0, 1, and 3. This one has 6 and 8, and maybe older ones.
+    const releases = [release("v4", 7), release("v3", 6), release("v2", 3), release("v1", 2)];
+    expect(places(releases, [0, 1, 3, 6, 8], [3, 4], true)).toEqual([[3, "v3"], [4, "v4?"]]);
+    expect(places(releases, [0, 1, 3, 6, 8], [3, 4])).toEqual([[3, "v1?", "v2?", "v3"], [4, "v4?"]]);
+  });
+
+  it("says once what all machines mark at a commit, and otherwise which machine marks what", () => {
+    const mark = (measured: boolean) => ({ at: 0, releases: [{ version: "v1", sha: sha(1), measured }] });
+    const [own, next] = [`v1 · ${sha(1).slice(0, 8)}`, `v1 · ${sha(1).slice(0, 8)}, not measured here. This is the next measured commit.`];
+    expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(true) }])).toEqual([own]);
+    expect(releaseNotes([{ machine: "a", mark: mark(true) }, { machine: "b", mark: mark(false) }])).toEqual([`a: ${own}`, `b: ${next}`]);
+    expect(releaseNotes([{ machine: "a", mark: null }, { machine: "b", mark: mark(true) }])).toEqual([`b: ${own}`]);
+    expect(releaseNotes([{ machine: "a", mark: null }])).toEqual([]);
   });
 });
 

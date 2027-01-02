@@ -225,14 +225,18 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
 
 /** releaseMarks places each release at its commit, or at the next one that the
  * machine has measured. Releases before the first or after the last commit
- * have no place. */
-export function releaseMarks(releases: readonly Release[], commits: readonly TrendCommit[], measured: readonly number[]): ReleaseMark[] {
+ * have no place. Nor have those before the machine's first one if it has older
+ * commits that are not loaded: one of them can be the next. */
+export function releaseMarks(
+  releases: readonly Release[], commits: readonly TrendCommit[], { measured, olderCommits }: Pick<SectionMachine, "measured" | "olderCommits">,
+): ReleaseMark[] {
   const marks = new Map<number, ReleaseMark>();
   const has = new Set(measured);
+  const first = olderCommits ? (measured[0] ?? 0) : 0;
   for (const release of [...releases].sort((a, b) => Date.parse(a.committed_at) - Date.parse(b.committed_at))) {
     const time = Date.parse(release.committed_at);
     const own = commits.findIndex((commit) => commit.sha === release.commit_sha);
-    if (own < 0 && !(commits.length > 0 && Date.parse(commits[0]!.timestamp) <= time)) continue;
+    if (commits.length === 0 || (own < 0 ? time < Date.parse(commits[first]!.timestamp) : own < first)) continue;
     const at = has.has(own) ? own : measured.find((index) => (own < 0 ? Date.parse(commits[index]!.timestamp) >= time : index > own));
     if (at === undefined) continue;
     const mark = marks.get(at) ?? { at, releases: [] };
@@ -246,6 +250,14 @@ export function releaseMarks(releases: readonly Release[], commits: readonly Tre
 export function releaseHint({ releases }: ReleaseMark): string {
   return releases.map(({ version, sha, measured }) =>
     `${version} · ${sha.slice(0, 8)}${measured ? "" : ", not measured here. This is the next measured commit."}`).join("\n");
+}
+
+/** releaseNotes says which releases the machines mark at a commit, naming the
+ * machines where they do not all say the same. */
+export function releaseNotes(marks: readonly { machine: string; mark: ReleaseMark | null }[]): string[] {
+  const hints = marks.map(({ machine, mark }) => ({ machine, hint: mark === null ? "" : releaseHint(mark).replaceAll("\n", ", ") }));
+  if (new Set(hints.map(({ hint }) => hint)).size === 1) return hints[0]!.hint === "" ? [] : [hints[0]!.hint];
+  return hints.filter(({ hint }) => hint !== "").map(({ machine, hint }) => `${machine}: ${hint}`);
 }
 
 function buildRow(key: string, label: string, series: TrendSeries[], at: number[], base: number | null): SectionRow {

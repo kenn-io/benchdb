@@ -133,6 +133,27 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("button", { name: "Releases", pressed: false })).toBeInTheDocument();
   });
 
+  it("names a release at a commit where the benchmark has no result", async () => {
+    releases = [{ version: "v1.0", commit_sha: "age6", committed_at: new Date(Date.UTC(2026, 0, 9, -6)).toISOString() }];
+    serve([{ title: "Queries", benchmarks: ["suite-*"] }], () => ({
+      count: 10,
+      series: [
+        { name: "suite-q1", steps: step(6), points: [0, 1, 2, 4, 5, 6, 7, 8, 9].map((i) => ({ commit: i, value: 2, result_id: `q1-${i}` })) },
+        { name: "suite-q2" },
+      ],
+    }));
+    render(DashboardPage, { props: { route: saved() } });
+    await screen.findByRole("button", { name: "Releases" });
+    await fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    const slider = screen.getByRole("slider", { name: "Commit" });
+    expect(slider).toHaveAttribute("aria-valuetext", "Change 3, age3");
+    for (let i = 0; i < 3; i++) await fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider).toHaveAttribute("aria-valuetext", "Change 6, age6, v1.0 · age6");
+    const bar = screen.getByRole("region", { name: "Commit" });
+    expect(within(bar).getByText("q1: no result")).toBeInTheDocument();
+    expect(within(bar).getByText("v1.0 · age6")).toBeInTheDocument();
+  });
+
   it("shows the charts when the releases cannot be read", async () => {
     releases = null;
     render(DashboardPage, { props: { route: saved() } });
@@ -230,7 +251,7 @@ describe("DashboardPage", () => {
     await fireEvent.click(await within(queries).findByRole("button", { name: "Show" }));
     const q1 = within(queries).getByRole("article", { name: "q1" });
     expect(text(q1)).not.toContain("−50%");
-    await fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(text(q1)).toContain("1 s −50%");
   });
 
@@ -289,7 +310,7 @@ describe("DashboardPage", () => {
     expect(text(other)).toMatch(/s −\d/);
     await fireEvent.click(await screen.findByRole("button", { name: "Show" }));
     expect(text(other.querySelector(".reading")).trim()).toBe("—");
-    await fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(text(other)).toMatch(/s −\d/);
   });
 

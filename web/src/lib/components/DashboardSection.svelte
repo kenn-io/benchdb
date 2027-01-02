@@ -93,7 +93,7 @@
     return found < 0 ? null : found;
   });
 
-  const marks = $derived(new Map(shown.map((machine) => [machine.name, releaseMarks(releases, data.commits, machine.measured)])));
+  const marks = $derived(new Map(shown.map((machine) => [machine.name, releaseMarks(releases, data.commits, machine)])));
   const rowsByKey = $derived(shown.map((machine) => new Map(machine.rows.map((row) => [row.key, row]))));
   // Both machines keep the first one's order, so equal benchmarks share a card.
   const cards = $derived.by(() => {
@@ -111,11 +111,13 @@
         const found = row && resultAt(row, position);
         if (!found) return [];
         const { point: { value, resultId }, previous } = found;
-        return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null,
-          release: marks.get(machine.name)?.find((mark) => mark.at === position) ?? null }];
+        return [{ machine: machine.name, value, unit: row.unit, resultId, previousId: previous?.resultId ?? null }];
       });
     };
-    return { section: section.title, key, label, sha: data.commits[where]!.sha, commits: () => data.commits, read };
+    const marksAt = (sha: string) => shown.map((machine) => ({
+      machine: labelOf(machine.name), mark: marks.get(machine.name)!.find((one) => data.commits[one.at]!.sha === sha) ?? null,
+    }));
+    return { section: section.title, key, label, sha: data.commits[where]!.sha, commits: () => data.commits, read, marks: marksAt };
   }
 
   /** The value at the cursor, or without one the newest level. This section can lack the cursor's commit. */
