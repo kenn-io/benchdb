@@ -58,6 +58,13 @@ describe("releaseMarks", () => {
     expect(places(releases, [6, 8], [0, 1], 3)).toEqual([[0, "v2?", "v3"], [1, "v4?"]]);
   });
 
+  it("keeps the releases that the machine measured, even if the stored times of their commits are too late", () => {
+    // A server without GitHub credentials stores when a commit was measured, here hours 10 to 12, and not when it landed.
+    const landed = (version: string, i: number, hour: number) => ({ ...release(version, i), committed_at: commit(hour).timestamp });
+    const releases = [landed("v3", 12, 3), landed("v2", 11, 2), landed("v1", 10, 1)];
+    expect(places(releases, [10, 11, 12], [0, 1, 2])).toEqual([[0, "v1"], [1, "v2"], [2, "v3"]]);
+  });
+
   it("says once what all machines mark at a commit, and otherwise which machine marks what", () => {
     const mark = (measured: boolean) => ({ at: 0, releases: [{ version: "v1", sha: sha(1), measured }] });
     const [own, next] = [`v1 · ${sha(1).slice(0, 8)}`, `v1 · ${sha(1).slice(0, 8)}, not measured by the benchmarks shown. This is the next commit that they measured.`];

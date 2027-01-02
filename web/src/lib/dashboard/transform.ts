@@ -237,8 +237,8 @@ export function releaseMarks(
   const has = new Set(measured);
   for (const release of [...releases].sort((a, b) => Date.parse(a.committed_at) - Date.parse(b.committed_at))) {
     const time = Date.parse(release.committed_at);
-    if (time < loadedFrom) continue;
     const own = commits.findIndex((commit) => commit.sha === release.commit_sha);
+    if (!has.has(own) && time < loadedFrom) continue;
     const at = has.has(own) ? own : measured.find((index) => (own < 0 ? Date.parse(commits[index]!.timestamp) >= time : index > own));
     if (at === undefined) continue;
     const mark = marks.get(at) ?? { at, releases: [] };
