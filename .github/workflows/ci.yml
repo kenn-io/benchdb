@@ -49,7 +49,6 @@ jobs:
           BENCHDB_MIGRATION_BASE_REF=$(git merge-base origin/main HEAD)
           export BENCHDB_MIGRATION_BASE_REF
           make migration-history-check
-      - run: kit-retry 3 5 mise install --include-task-tools
       - run: make huma-check
       - run: make go-lint-ci
       - name: Install Windows C/C++ cross compiler
