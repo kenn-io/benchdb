@@ -131,7 +131,7 @@ func TestAppTokenSourceRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestGitHubAppAuthenticationExchangesInstallationToken(t *testing.T) {
+func TestGitHubAppAuthenticationUsesTargetRepositoryInstallation(t *testing.T) {
 	ctx := t.Context()
 	key := testPrivateKeyPEM(t)
 	var appAuth string
@@ -139,31 +139,71 @@ func TestGitHubAppAuthenticationExchangesInstallationToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/app/installations":
+			assert.Failf(t, "unexpected endpoint", "unexpected call to %s; should look up installation by repository", r.URL.Path)
+			writeJSON(t, w, http.StatusOK, []map[string]any{{"id": 10}, {"id": 42}})
+		case "/repos/org-a/repo-a/installation":
+			assert.Equal(t, http.MethodGet, r.Method)
+			writeJSON(t, w, http.StatusOK, map[string]any{"id": 10})
+		case "/repos/org-b/repo-b/installation":
 			appAuth = r.Header.Get("Authorization")
 			assert.Equal(t, http.MethodGet, r.Method)
 			assert.True(t, strings.HasPrefix(appAuth, "Bearer "))
 			assert.Len(t, strings.Split(strings.TrimPrefix(appAuth, "Bearer "), "."), 3)
-			writeJSON(t, w, http.StatusOK, []map[string]any{{"id": 42}})
+			writeJSON(t, w, http.StatusOK, map[string]any{"id": 42})
+		case "/app/installations/10/access_tokens":
+			assert.Equal(t, http.MethodPost, r.Method)
+			writeJSON(t, w, http.StatusCreated, map[string]any{"token": "ghs_org_a"})
 		case "/app/installations/42/access_tokens":
 			installationAuth = r.Header.Get("Authorization")
 			assert.Equal(t, http.MethodPost, r.Method)
-			writeJSON(t, w, http.StatusCreated, map[string]any{"token": "ghs_installation"})
+			writeJSON(t, w, http.StatusCreated, map[string]any{"token": "ghs_org_b"})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(server.Close)
 
-	client, err := NewClient(ctx, Config{
+	clientB, err := NewClient(ctx, Config{
+		AppID:         "12345",
+		AppPrivateKey: key,
+		Repository:    "https://github.com/org-b/repo-b",
+		BaseURL:       server.URL,
+		HTTPClient:    server.Client(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_org_b", clientB.Token())
+	assert.Equal(t, appAuth, installationAuth)
+
+	clientA, err := NewClient(ctx, Config{
+		AppID:         "12345",
+		AppPrivateKey: key,
+		Repository:    "https://github.com/org-a/repo-a",
+		BaseURL:       server.URL,
+		HTTPClient:    server.Client(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_org_a", clientA.Token())
+
+	_, err = NewClient(ctx, Config{
+		AppID:         "12345",
+		AppPrivateKey: key,
+		Repository:    "https://github.com/org-c/uninstalled",
+		BaseURL:       server.URL,
+		HTTPClient:    server.Client(),
+	})
+	require.Error(t, err)
+	var statusErr *HTTPStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusNotFound, statusErr.StatusCode())
+
+	_, err = NewClient(ctx, Config{
 		AppID:         "12345",
 		AppPrivateKey: key,
 		BaseURL:       server.URL,
 		HTTPClient:    server.Client(),
 	})
-
-	require.NoError(t, err)
-	assert.Equal(t, "ghs_installation", client.Token())
-	assert.Equal(t, appAuth, installationAuth)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "github repository is required")
 }
 
 func TestGitHubRepoClientCreatesCheckAndPullRequestComment(t *testing.T) {

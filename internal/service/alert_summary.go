@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -40,10 +41,7 @@ type AlertEventRow struct {
 // set limits the listed rows to those benchmark series.
 func newAlertEventSummary(report *CIReport, confirmed map[string]bool) AlertEventSummary {
 	summary := AlertEventSummary{CIReportSummary: report.Summary, Confirmed: len(confirmed)}
-	base, _, found := strings.Cut(report.ReportURL, "/ci/report")
-	if !found || !isAbsoluteHTTPURL(base) {
-		base = ""
-	}
+	base := reportBaseURL(report.ReportURL)
 	var rows []AlertEventRow
 	for _, run := range report.Runs {
 		if summary.CommitSubject == "" && run.Commit != nil {
@@ -100,4 +98,16 @@ func alertEventRow(comparison CIReportComparison, base string) (AlertEventRow, b
 		row.SeriesURL = base + comparison.Links.Series
 	}
 	return row, true
+}
+
+func reportBaseURL(reportURL string) string {
+	parsed, err := url.Parse(reportURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	prefix, ok := strings.CutSuffix(strings.TrimRight(parsed.Path, "/"), "/ci/report")
+	if !ok {
+		return ""
+	}
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: prefix}).String()
 }
