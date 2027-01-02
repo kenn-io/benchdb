@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
 
   import { createBenchDBClient } from "../api/client";
+  import { tagsText } from "../browse/transform";
   import { toleranceText } from "../compare/transform";
   import { formatMeasurement } from "../format";
   import { loadCIReport, type CIReport } from "../ci-report/loader";
@@ -238,13 +239,22 @@
     return "The selected baseline does not contain matching benchmark results.";
   }
 
+  function rowTagsText(row: ReportComparison): string {
+    return tagsText(row.tags ?? {}, ["name"]);
+  }
+
   function filteredReportRuns(sourceRuns: ReportRun[]): FilteredRun[] {
     return sourceRuns
       .map((run) => ({
         run,
         comparisons: runComparisons(run)
           .filter((row) => matchesFilters(run, row))
-          .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || compareNames(a.name, b.name)),
+          .sort(
+            (a, b) =>
+              STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+              compareNames(a.name, b.name) ||
+              compareNames(rowTagsText(a), rowTagsText(b)),
+          ),
       }))
       .filter((entry) => entry.comparisons.length > 0 || entry.run.baseline_error !== null);
   }
@@ -264,6 +274,7 @@
       run.run_id,
       run.run_reason ?? "",
       row.name,
+      rowTagsText(row),
       row.history_fingerprint,
       row.hardware.name,
       row.status,
@@ -439,7 +450,7 @@
           aria-label="Search comparisons"
           type="search"
           value={searchText}
-          placeholder="Search benchmark, run, machine"
+          placeholder="Search benchmark, tags, run, machine"
           oninput={(e) => setSearchText(e.currentTarget.value)}
         />
         {#if hardwareOptions.length > 1}
@@ -539,6 +550,7 @@
                 <tbody>
                   {#each visibleComparisons as row}
                     {@const tolerance = row.analysis?.lookback_z_score?.tolerance ?? null}
+                    {@const params = rowTagsText(row)}
                     <tr class={`row-${row.status}`}>
                       <td data-label="Status">
                         <div>
@@ -551,6 +563,9 @@
                       <td data-label="Benchmark">
                         <div>
                           <div class="bench-name" title={row.history_fingerprint}>{row.name}</div>
+                          {#if params}
+                            <div class="row-note">{params}</div>
+                          {/if}
                           {#if row.status === "errored" && row.contender.error}
                             <code class="row-note">{JSON.stringify(row.contender.error)}</code>
                           {:else if row.reason}

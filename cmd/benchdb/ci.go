@@ -458,6 +458,7 @@ func ciReportRowsWithStatus(report *benchdb.CIReport, status benchdb.CIReportCom
 		if run.RunReason != nil && *run.RunReason != "" {
 			reason = *run.RunReason
 		}
+		runStart := len(rows)
 		for _, comp := range run.Comparisons {
 			if comp.Status != status {
 				continue
@@ -476,6 +477,9 @@ func ciReportRowsWithStatus(report *benchdb.CIReport, status benchdb.CIReportCom
 				resultLink: link,
 			})
 		}
+		sort.SliceStable(rows[runStart:], func(i, j int) bool {
+			return rows[runStart+i].hardware < rows[runStart+j].hardware
+		})
 	}
 	return rows
 }
@@ -488,19 +492,23 @@ func writeGitHubRows(b *strings.Builder, heading string, rows []ciReportGitHubRo
 		fmt.Fprintf(b, "## %s\n", heading)
 	}
 	previousRunID := ""
+	previousHardware := ""
+	hasPrevious := false
 	written := 0
 	for _, row := range rows {
 		if limit > 0 && written >= limit {
 			fmt.Fprintf(b, "\n- and %d more (see the report linked below)\n\n", len(rows)-limit)
 			return
 		}
-		if row.runID != previousRunID {
+		if !hasPrevious || row.runID != previousRunID || row.hardware != previousHardware {
 			fmt.Fprintf(b, "\n\n- %s Run on %s at [%s](%s)",
 				msgfmt.MarkdownText(titleWord(row.runReason)),
 				msgfmt.MarkdownCodeSpan(row.hardware),
 				row.timestamp,
 				msgfmt.MarkdownLinkURL(absoluteBenchDBLink(reportURL, row.runLink, fallbackBase)))
 			previousRunID = row.runID
+			previousHardware = row.hardware
+			hasPrevious = true
 		}
 		fmt.Fprintf(b, "\n  - [%s](%s)", row.name, msgfmt.MarkdownLinkURL(absoluteBenchDBLink(reportURL, row.resultLink, fallbackBase)))
 		written++
@@ -511,23 +519,36 @@ func writeGitHubRows(b *strings.Builder, heading string, rows []ciReportGitHubRo
 }
 
 func ciReportGitHubBenchmarkName(comp benchdb.CIReportComparison) string {
-	name := msgfmt.MarkdownCodeSpan(comp.Name)
-	rawParts := make([]string, 0, len(comp.Tags))
-	for key, value := range comp.Tags {
+	return formatCIReportBenchmarkName(comp, msgfmt.MarkdownCodeSpan)
+}
+
+func ciReportMarkdownBenchmarkName(comp benchdb.CIReportComparison) string {
+	return formatCIReportBenchmarkName(comp, msgfmt.MarkdownTableCodeSpan)
+}
+
+func formatCIReportBenchmarkName(comp benchdb.CIReportComparison, span func(string) string) string {
+	name := span(comp.Name)
+	rawParts := ciReportTagPairs(comp.Tags)
+	if len(rawParts) > 0 {
+		parts := make([]string, len(rawParts))
+		for i, part := range rawParts {
+			parts[i] = span(part)
+		}
+		name += " with " + strings.Join(parts, ", ")
+	}
+	return name
+}
+
+func ciReportTagPairs(tags map[string]any) []string {
+	rawParts := make([]string, 0, len(tags))
+	for key, value := range tags {
 		if key == "name" || value == nil {
 			continue
 		}
 		rawParts = append(rawParts, fmt.Sprintf("%s=%v", key, value))
 	}
 	sort.Strings(rawParts)
-	if len(rawParts) > 0 {
-		parts := make([]string, len(rawParts))
-		for i, part := range rawParts {
-			parts[i] = msgfmt.MarkdownCodeSpan(part)
-		}
-		name += " with " + strings.Join(parts, ", ")
-	}
-	return name
+	return rawParts
 }
 
 func ciReportIntro(report *benchdb.CIReport) string {
@@ -660,15 +681,33 @@ func renderCIReportMarkdown(report *benchdb.CIReport) string {
 		if len(run.Comparisons) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "| Status | Benchmark | Unit | Contender | Baseline |\n| --- | --- | --- | ---: | ---: |\n")
+		showReason := runHasRowReason(run.Comparisons)
+		if showReason {
+			fmt.Fprintf(&b, "| Status | Benchmark | Machine | Unit | Contender | Baseline | Reason |\n| --- | --- | --- | --- | ---: | ---: | --- |\n")
+		} else {
+			fmt.Fprintf(&b, "| Status | Benchmark | Machine | Unit | Contender | Baseline |\n| --- | --- | --- | --- | ---: | ---: |\n")
+		}
 		for _, row := range run.Comparisons {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-				row.Status,
-				msgfmt.MarkdownTableCodeSpan(row.Name),
-				unitCellOrDash(row.Unit),
-				floatOrDash(row.Contender.SingleValueSummary),
-				baselineSVSOrDash(row.Baseline),
-			)
+			if showReason {
+				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
+					row.Status,
+					ciReportMarkdownBenchmarkName(row),
+					machineCellOrDash(row.Hardware.Name),
+					unitCellOrDash(row.Unit),
+					floatOrDash(row.Contender.SingleValueSummary),
+					baselineSVSOrDash(row.Baseline),
+					reasonCellOrDash(row.Reason),
+				)
+			} else {
+				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
+					row.Status,
+					ciReportMarkdownBenchmarkName(row),
+					machineCellOrDash(row.Hardware.Name),
+					unitCellOrDash(row.Unit),
+					floatOrDash(row.Contender.SingleValueSummary),
+					baselineSVSOrDash(row.Baseline),
+				)
+			}
 		}
 		fmt.Fprintf(&b, "\n")
 	}
@@ -704,6 +743,29 @@ func positiveFloatFlagValue(raw, name string) (float64, error) {
 func validatePositiveFloatFlag(raw, name string) error {
 	_, err := positiveFloatFlagValue(raw, name)
 	return err
+}
+
+func runHasRowReason(rows []benchdb.CIReportComparison) bool {
+	for _, row := range rows {
+		if row.Reason != nil && strings.TrimSpace(*row.Reason) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func machineCellOrDash(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return "-"
+	}
+	return msgfmt.MarkdownTableCodeSpan(name)
+}
+
+func reasonCellOrDash(reason *string) string {
+	if reason == nil || strings.TrimSpace(*reason) == "" {
+		return "-"
+	}
+	return strings.ReplaceAll(msgfmt.MarkdownText(*reason), `\|`, "&#124;")
 }
 
 func unitCellOrDash(value *string) string {

@@ -2042,9 +2042,148 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 	assert.Contains(t, markdown, "`ms `&#124;`  [evil](https://evil.example)  `&#124;`  fake  `&#124;`  row  `&#124;")
 	for line := range strings.Lines(markdown) {
 		if strings.HasPrefix(line, "| regressed |") {
-			assert.Equal(t, 6, strings.Count(line, "|"), "table row must keep exactly 5 columns: %s", line)
+			assert.Equal(t, 7, strings.Count(line, "|"), "table row must keep exactly 6 columns: %s", line)
 		}
 	}
+}
+
+func TestCIReportMarkdownShowsTagsMachineReasonAndTemplates(t *testing.T) {
+	unitS := "s"
+	unitIS := "i/s"
+	contenderA := 101.0
+	baselineA := 100.0
+	contenderB := 155.0
+	reason := "not comparable: units differ (i/s vs ns) | <raw>"
+	report := &benchdb.CIReport{
+		Status:       benchdb.ActionRequired,
+		StatusReason: "benchmark results are not comparable",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 3, Compared: 2, Analyzed: 2, Regressions: 1, NotComparable: 1},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "run-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{
+					Status:    benchdb.CIReportComparisonStatusStable,
+					Name:      "sort",
+					Tags:      map[string]any{"name": "sort", "rows": "1000"},
+					Hardware:  benchdb.Hardware{Name: "linux-amd64"},
+					Unit:      &unitS,
+					Contender: benchdb.CIReportSide{SingleValueSummary: &contenderA},
+					Baseline:  &benchdb.CIReportBaselineSide{SingleValueSummary: &baselineA},
+				},
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "BM_Sort<float>",
+					Tags:      map[string]any{"name": "BM_Sort<float>", "rows": "1000000"},
+					Hardware:  benchdb.Hardware{Name: "mac-arm64"},
+					Unit:      &unitS,
+					Contender: benchdb.CIReportSide{SingleValueSummary: &contenderB},
+					Baseline:  &benchdb.CIReportBaselineSide{SingleValueSummary: &baselineA},
+				},
+				{
+					Status:    benchdb.NotComparable,
+					Name:      "BM_Sort<int>",
+					Hardware:  benchdb.Hardware{Name: "mac-arm64"},
+					Unit:      &unitIS,
+					Reason:    &reason,
+					Contender: benchdb.CIReportSide{SingleValueSummary: &contenderA},
+				},
+			},
+		}},
+	}
+
+	markdown := renderCIReportMarkdown(report)
+	assert.Contains(t, markdown, "| Status | Benchmark | Machine | Unit | Contender | Baseline | Reason |")
+	assert.Contains(t, markdown, "| stable | `sort` with `rows=1000` | `linux-amd64` | `s` | 101 | 100 | - |")
+	assert.Contains(t, markdown, "| regressed | `BM_Sort<float>` with `rows=1000000` | `mac-arm64` | `s` | 155 | 100 | - |")
+	assert.Contains(t, markdown, "| not_comparable | `BM_Sort<int>` | `mac-arm64` | `i/s` | 101 | - | not comparable: units differ \\(i/s vs ns\\) &#124; &lt;raw&gt; |")
+	for line := range strings.Lines(markdown) {
+		if strings.HasPrefix(line, "| not_comparable |") {
+			assert.Equal(t, 8, strings.Count(line, "|"), "reason table row must keep 7 columns: %s", line)
+		}
+	}
+}
+
+func TestGitHubCommentAndCheckStartNewHeadingPerMachine(t *testing.T) {
+	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
+	report := &benchdb.CIReport{
+		Status:       benchdb.Failure,
+		StatusReason: "lookback regression detected",
+		ReportURL:    "https://benchdb.example/ci/report?run_ids=matrix-1",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 2, Compared: 2, Analyzed: 2, Regressions: 2},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "matrix-1",
+			Comparisons: []benchdb.CIReportComparison{
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "parse",
+					Hardware:  benchdb.Hardware{Name: "linux-x86"},
+					Contender: benchdb.CIReportSide{ResultID: "res-1", RunID: "matrix-1", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-1"},
+				},
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "parse",
+					Hardware:  benchdb.Hardware{Name: "arm-graviton"},
+					Contender: benchdb.CIReportSide{ResultID: "res-2", RunID: "matrix-1", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-2"},
+				},
+			},
+		}},
+	}
+
+	comment := githubPRComment(report, "", "")
+	assert.Contains(t, comment, "- Commit Run on `linux-x86` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-1)\n  - [`parse`](https://benchdb.example/results/res-1)")
+	assert.Contains(t, comment, "- Commit Run on `arm-graviton` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-1)\n  - [`parse`](https://benchdb.example/results/res-2)")
+
+	details := githubCheckDetails(report)
+	assert.Contains(t, details, "- Commit Run on `linux-x86` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-1)\n  - [`parse`](https://benchdb.example/results/res-1)")
+	assert.Contains(t, details, "- Commit Run on `arm-graviton` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-1)\n  - [`parse`](https://benchdb.example/results/res-2)")
+
+	// Interleaved machines within one run are grouped under one heading per machine.
+	interleaved := &benchdb.CIReport{
+		Status:       benchdb.Failure,
+		StatusReason: "lookback regression detected",
+		ReportURL:    "https://benchdb.example/ci/report?run_ids=matrix-2",
+		Summary:      benchdb.CIReportSummary{Runs: 1, ContenderResults: 4, Compared: 4, Analyzed: 4, Regressions: 4},
+		Runs: []benchdb.CIReportRun{{
+			RunID: "matrix-2",
+			Comparisons: []benchdb.CIReportComparison{
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "bench-a",
+					Hardware:  benchdb.Hardware{Name: "linux-x86"},
+					Contender: benchdb.CIReportSide{ResultID: "res-1", RunID: "matrix-2", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-1"},
+				},
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "bench-b",
+					Hardware:  benchdb.Hardware{Name: "arm-graviton"},
+					Contender: benchdb.CIReportSide{ResultID: "res-2", RunID: "matrix-2", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-2"},
+				},
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "bench-c",
+					Hardware:  benchdb.Hardware{Name: "linux-x86"},
+					Contender: benchdb.CIReportSide{ResultID: "res-3", RunID: "matrix-2", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-3"},
+				},
+				{
+					Status:    benchdb.CIReportComparisonStatusRegressed,
+					Name:      "bench-d",
+					Hardware:  benchdb.Hardware{Name: "arm-graviton"},
+					Contender: benchdb.CIReportSide{ResultID: "res-4", RunID: "matrix-2", ResultTimestamp: resultTime},
+					Links:     benchdb.CIReportRowLinks{Result: "/results/res-4"},
+				},
+			},
+		}},
+	}
+	interleavedDetails := githubCheckDetails(interleaved)
+	assert.Equal(t, 1, strings.Count(interleavedDetails, "- Commit Run on `arm-graviton`"))
+	assert.Equal(t, 1, strings.Count(interleavedDetails, "- Commit Run on `linux-x86`"))
+	assert.Contains(t, interleavedDetails, "- Commit Run on `arm-graviton` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-2)\n  - [`bench-b`](https://benchdb.example/results/res-2)\n  - [`bench-d`](https://benchdb.example/results/res-4)")
+	assert.Contains(t, interleavedDetails, "- Commit Run on `linux-x86` at [2026-06-19 12:48:38Z](https://benchdb.example/runs/matrix-2)\n  - [`bench-a`](https://benchdb.example/results/res-1)\n  - [`bench-c`](https://benchdb.example/results/res-3)")
 }
 
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {
