@@ -416,6 +416,34 @@ func TestAlertEvaluatorRecordsWhatRegressedForDelivery(t *testing.T) {
 	}, roundRow(summary.Regressed[1]), "before is the recent-runs mean the row was judged against")
 }
 
+func TestAlertEvaluatorPreservesPrefixContainingCIReportInSeriesURL(t *testing.T) {
+	ctx := t.Context()
+	store := newFakeAlertStore(storage.AlertRule{
+		ID: "rule-1", UserID: "user-1", Name: "repo health", Repository: "https://github.com/org/repo",
+		Baseline: string(service.CIReportBaselineParent), Threshold: 5, ThresholdZ: 2,
+		Enabled: true, State: storage.AlertRuleStateInactive, ConfirmRuns: 1,
+	})
+	reporter := &fakeAlertReporter{next: &service.CIReport{
+		Status: service.CIReportStatusFailure, StatusReason: "lookback regression detected",
+		ReportURL: "https://benchdb.example/ci/reports/ci/report?run_ids=run-1",
+		Summary:   service.CIReportSummary{Regressions: 1, Compared: 1, Analyzed: 1},
+		Runs: []service.CIReportRun{{
+			Comparisons: []service.CIReportComparison{
+				lookbackRegression("write-time", "s", 0.10, 0.15),
+			},
+		}},
+	}}
+
+	_, err := service.NewAlertEvaluator(store, reporter, fixedAlertNow).Evaluate(ctx, service.AlertEvaluationOptions{})
+
+	require.NoError(t, err)
+	require.Len(t, store.events, 1)
+	var summary service.AlertEventSummary
+	require.NoError(t, jsonv2.Unmarshal(store.events[0].Summary, &summary))
+	require.Len(t, summary.Regressed, 1)
+	assert.Equal(t, "https://benchdb.example/ci/reports/series/write-time", summary.Regressed[0].SeriesURL)
+}
+
 func TestAlertEvaluatorKeepsOnlyTheWorstRegressedRows(t *testing.T) {
 	ctx := t.Context()
 	store := newFakeAlertStore(storage.AlertRule{

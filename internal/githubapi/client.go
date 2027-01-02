@@ -25,11 +25,12 @@ const defaultBaseURL = "https://api.github.com"
 
 // Config describes how to authenticate to the GitHub REST API. Token is used
 // directly when set; otherwise AppID and AppPrivateKey are exchanged for an
-// installation token.
+// installation token covering Repository.
 type Config struct {
 	Token         string
 	AppID         string
 	AppPrivateKey string
+	Repository    string
 	BaseURL       string
 	HTTPClient    *http.Client
 }
@@ -120,8 +121,12 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	spec, err := RepositorySpec(cfg.Repository)
+	if err != nil {
+		return nil, err
+	}
 	appClient := &Client{token: jwt, baseURL: baseURL, httpc: httpc}
-	installationToken, err := appClient.installationToken(ctx)
+	installationToken, err := appClient.installationToken(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -203,20 +208,20 @@ func RepositorySpec(raw string) (string, error) {
 	return url.PathEscape(parts[0]) + "/" + url.PathEscape(strings.TrimSuffix(parts[1], ".git")), nil
 }
 
-func (c *Client) installationToken(ctx context.Context) (string, error) {
-	var installations []struct {
+func (c *Client) installationToken(ctx context.Context, repoSpec string) (string, error) {
+	var installation struct {
 		ID int64 `json:"id"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "/app/installations", nil, &installations); err != nil {
-		return "", fmt.Errorf("list github app installations: %w", err)
+	if err := c.doJSON(ctx, http.MethodGet, "/repos/"+repoSpec+"/installation", nil, &installation); err != nil {
+		return "", fmt.Errorf("find github app installation for %s: %w", repoSpec, err)
 	}
-	if len(installations) == 0 {
-		return "", errors.New("github app has no installations")
+	if installation.ID <= 0 {
+		return "", fmt.Errorf("github app installation for %s had no id", repoSpec)
 	}
 	var token struct {
 		Token string `json:"token"`
 	}
-	path := "/app/installations/" + strconv.FormatInt(installations[0].ID, 10) + "/access_tokens"
+	path := "/app/installations/" + strconv.FormatInt(installation.ID, 10) + "/access_tokens"
 	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{}, &token); err != nil {
 		return "", fmt.Errorf("create github app installation token: %w", err)
 	}

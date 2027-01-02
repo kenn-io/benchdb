@@ -1895,8 +1895,8 @@ func TestGitHubOutputReportsMissingBaselineCoverage(t *testing.T) {
 	assert.Contains(t, comment, "BenchDB could not compare 1 benchmark result because matching baseline results were unavailable:")
 	assert.NotContains(t, comment, "not enough matching historic benchmark results")
 
-	assert.Contains(t, githubCheckSummary(report, ""), "Missing baselines: 1.")
-	assert.Contains(t, githubCheckDetails(report), "## Missing baselines")
+	assert.Contains(t, githubCheckSummary(report, "", ""), "Missing baselines: 1.")
+	assert.Contains(t, githubCheckDetails(report, ""), "## Missing baselines")
 }
 
 func TestGitHubPRCommentSaysWhyAReportIsIncomplete(t *testing.T) {
@@ -1974,8 +1974,8 @@ func TestGitHubOutputReportsNotComparableRows(t *testing.T) {
 	assert.Contains(t, comment, "[`parse`](https://benchdb.example/results/result-1)")
 	assert.NotContains(t, comment, "There were no benchmark performance regressions")
 
-	assert.Contains(t, githubCheckSummary(report, ""), "Not comparable: 1.")
-	assert.Contains(t, githubCheckDetails(report), "## Not comparable")
+	assert.Contains(t, githubCheckSummary(report, "", ""), "Not comparable: 1.")
+	assert.Contains(t, githubCheckDetails(report, ""), "## Not comparable")
 }
 
 func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
@@ -2026,7 +2026,7 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 	assert.Contains(t, comment, "``bench`name \\| [click](https://evil.example) ## Fake``")
 	assert.Contains(t, comment, "``k`1=v](https://evil.example) @team ## Fake``")
 
-	details := githubCheckDetails(report)
+	details := githubCheckDetails(report, "")
 	assert.NotContains(t, details, "\n## Fake")
 	assert.NotContains(t, details, "[Approve](https://evil.example)")
 	assert.NotContains(t, details, "@org/team")
@@ -2045,6 +2045,154 @@ func TestCIReportMarkdownAndGitHubEscapeSubmittedValues(t *testing.T) {
 			assert.Equal(t, 6, strings.Count(line, "|"), "table row must keep exactly 5 columns: %s", line)
 		}
 	}
+}
+
+func TestPublishCIReportGitHubPreservesPrefixFallbackAndAccentedRunReason(t *testing.T) {
+	ctx := t.Context()
+	sha := "abc123def456"
+	runReason := "équipe"
+	compareLink := "/compare?baseline=base-result&contender=result-1"
+	resultTime := time.Date(2026, 6, 19, 12, 48, 38, 0, time.UTC)
+	makeReport := func(reportURL string) *benchdb.CIReport {
+		return &benchdb.CIReport{
+			Repository:   "https://github.com/org/repo",
+			CommitSha:    &sha,
+			Status:       benchdb.Failure,
+			StatusReason: "regressions detected",
+			ReportURL:    reportURL,
+			Summary: benchdb.CIReportSummary{
+				Runs:             1,
+				ContenderResults: 1,
+				Compared:         1,
+				Analyzed:         1,
+				Regressions:      1,
+			},
+			Runs: []benchdb.CIReportRun{{
+				RunID:     "nightly",
+				RunReason: &runReason,
+				Comparisons: []benchdb.CIReportComparison{{
+					Status:   benchdb.CIReportComparisonStatusRegressed,
+					Name:     "sort",
+					Hardware: benchdb.Hardware{Name: "linux-x86"},
+					Contender: benchdb.CIReportSide{
+						ResultID:        "result-1",
+						RunID:           "nightly",
+						ResultTimestamp: resultTime,
+					},
+					Links: benchdb.CIReportRowLinks{
+						Result:  "/results/result-1",
+						Compare: &compareLink,
+						Series:  "/series/fp-1",
+					},
+				}},
+			}},
+		}
+	}
+
+	t.Run("path prefix preserved in check and comment links", func(t *testing.T) {
+		report := makeReport("https://bench.example/tools/bench/ci/report?run_ids=nightly")
+		details := githubCheckDetails(report, "")
+		assert.Contains(t, details, "Équipe Run on `linux-x86` at [2026-06-19 12:48:38Z](https://bench.example/tools/bench/runs/nightly)")
+		assert.Contains(t, details, "[`sort`](https://bench.example/tools/bench/compare?baseline=base-result&contender=result-1)")
+
+		comment := githubPRComment(report, "", "")
+		assert.Contains(t, comment, "Équipe Run on `linux-x86` at [2026-06-19 12:48:38Z](https://bench.example/tools/bench/runs/nightly)")
+		assert.Contains(t, comment, "[`sort`](https://bench.example/tools/bench/compare?baseline=base-result&contender=result-1)")
+		assert.Contains(t, comment, "The [full BenchDB report](https://bench.example/tools/bench/ci/report?run_ids=nightly) has more details.")
+
+		prefixed := makeReport("https://bench.example/ci/reports/ci/report?run_ids=nightly")
+		assert.Contains(t, githubCheckDetails(prefixed, ""), "https://bench.example/ci/reports/runs/nightly")
+	})
+
+	t.Run("check falls back to server URL and encodes accented run reason", func(t *testing.T) {
+		var checkBody map[string]any
+		var commentBody map[string]any
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/org/repo/check-runs":
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&checkBody)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"html_url": "https://github.com/org/repo/runs/1",
+				}))
+			case "/repos/org/repo/issues/42/comments":
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&commentBody)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"html_url": "https://github.com/org/repo/pull/42#issuecomment-1",
+				}))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(gh.Close)
+
+		err := publishCIReportGitHub(ctx, ciReportConfig{
+			server:          serverTarget{url: "https://bench.example/tools/bench"},
+			repository:      "https://github.com/org/repo",
+			commit:          sha,
+			githubCheck:     true,
+			githubPRComment: true,
+			githubPRNumber:  "42",
+			githubToken:     "ghs_secret",
+			githubAPIURL:    gh.URL,
+		}, makeReport("/ci/report?run_ids=nightly"))
+		require.NoError(t, err)
+
+		assert.Equal(t, "https://bench.example/tools/bench/ci/report?run_ids=nightly", checkBody["details_url"])
+		output, ok := checkBody["output"].(map[string]any)
+		require.True(t, ok)
+		assert.Contains(t, output["summary"], "BenchDB report: https://bench.example/tools/bench/ci/report?run_ids=nightly")
+		assert.Contains(t, output["text"], "Équipe Run on `linux-x86` at [2026-06-19 12:48:38Z](https://bench.example/tools/bench/runs/nightly)")
+		assert.Contains(t, output["text"], "[`sort`](https://bench.example/tools/bench/compare?baseline=base-result&contender=result-1)")
+		assert.Contains(t, commentBody["body"], "Équipe Run on `linux-x86`")
+	})
+
+	t.Run("github app publishing mints token for target repository installation", func(t *testing.T) {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		pemKey := string(pem.EncodeToMemory(&pem.Block{
+			Type:  "RSA PRIVATE KEY",
+			Bytes: x509.MarshalPKCS1PrivateKey(key),
+		}))
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/org-b/repo-b/installation":
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": 99}))
+			case "/app/installations/99/access_tokens":
+				w.WriteHeader(http.StatusCreated)
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"token": "ghs_org_b"}))
+			case "/repos/org-b/repo-b/check-runs":
+				if r.Header.Get("Authorization") != "Bearer ghs_org_b" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"message":"Resource not accessible by integration"}`)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+					"html_url": "https://github.com/org-b/repo-b/runs/1",
+				}))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(gh.Close)
+
+		err = publishCIReportGitHub(ctx, ciReportConfig{
+			server:              serverTarget{url: "https://bench.example"},
+			repository:          "https://github.com/org-b/repo-b",
+			commit:              sha,
+			githubCheck:         true,
+			githubAppID:         "12345",
+			githubAppPrivateKey: pemKey,
+			githubAPIURL:        gh.URL,
+		}, makeReport("/ci/report?run_ids=nightly"))
+		require.NoError(t, err)
+	})
 }
 
 func TestCIReportGitHubClientPrefersAppCredentialsOverFallbackToken(t *testing.T) {

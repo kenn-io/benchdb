@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/benchdb/internal/githubapi"
@@ -248,18 +250,19 @@ func publishCIReportGitHub(ctx context.Context, cfg ciReportConfig, report *benc
 	if checkName == "" {
 		checkName = "BenchDB performance report"
 	}
+	reportLink := absoluteBenchDBLink(report.ReportURL, report.ReportURL, cfg.server.url)
 	check, err := gh.CreateCheckRun(ctx, cfg.repository, githubapi.CheckRunRequest{
 		Name:        checkName,
 		HeadSHA:     cfg.commit,
 		Status:      "completed",
 		Conclusion:  githubCheckConclusion(report.Status),
 		CompletedAt: time.Now().UTC().Format(time.RFC3339),
-		DetailsURL:  absoluteHTTPURL(report.ReportURL),
+		DetailsURL:  absoluteHTTPURL(reportLink),
 		ExternalID:  cfg.githubExternalID,
 		Output: githubapi.CheckRunOutput{
 			Title:   githubCheckTitle(report),
-			Summary: githubCheckSummary(report, cfg.buildURL),
-			Text:    githubCheckDetails(report),
+			Summary: githubCheckSummary(report, cfg.buildURL, cfg.server.url),
+			Text:    githubCheckDetails(report, cfg.server.url),
 		},
 	})
 	if err != nil {
@@ -304,6 +307,7 @@ func newCIReportGitHubClient(ctx context.Context, cfg ciReportConfig) (*githubap
 		Token:         token,
 		AppID:         appID,
 		AppPrivateKey: appPrivateKey,
+		Repository:    cfg.repository,
 		BaseURL:       apiURL,
 	})
 	if err != nil {
@@ -352,7 +356,7 @@ func githubCheckTitle(report *benchdb.CIReport) string {
 	}
 }
 
-func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
+func githubCheckSummary(report *benchdb.CIReport, buildURL string, serverURL string) string {
 	var b strings.Builder
 	b.WriteString(ciReportIntro(report))
 	if report.StatusReason != "" {
@@ -368,8 +372,8 @@ func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
 		report.Summary.MissingBaseline,
 		report.Summary.NotComparable,
 	)
-	if report.ReportURL != "" {
-		fmt.Fprintf(&b, "\n\nBenchDB report: %s", report.ReportURL)
+	if reportLink := absoluteBenchDBLink(report.ReportURL, report.ReportURL, serverURL); reportLink != "" {
+		fmt.Fprintf(&b, "\n\nBenchDB report: %s", reportLink)
 	}
 	if buildURL != "" {
 		fmt.Fprintf(&b, "\n\nBuild logs: %s", buildURL)
@@ -377,12 +381,12 @@ func githubCheckSummary(report *benchdb.CIReport, buildURL string) string {
 	return b.String()
 }
 
-func githubCheckDetails(report *benchdb.CIReport) string {
+func githubCheckDetails(report *benchdb.CIReport, serverURL string) string {
 	var b strings.Builder
-	writeGitHubRows(&b, "Benchmark errors", ciReportRowsWithStatus(report, benchdb.Errored), 10, report.ReportURL, "")
-	writeGitHubRows(&b, "Benchmark regressions", ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed), 10, report.ReportURL, "")
-	writeGitHubRows(&b, "Missing baselines", ciReportRowsWithStatus(report, benchdb.MissingBaseline), 10, report.ReportURL, "")
-	writeGitHubRows(&b, "Not comparable", ciReportRowsWithStatus(report, benchdb.NotComparable), 10, report.ReportURL, "")
+	writeGitHubRows(&b, "Benchmark errors", ciReportRowsWithStatus(report, benchdb.Errored), 10, report.ReportURL, serverURL)
+	writeGitHubRows(&b, "Benchmark regressions", ciReportRowsWithStatus(report, benchdb.CIReportComparisonStatusRegressed), 10, report.ReportURL, serverURL)
+	writeGitHubRows(&b, "Missing baselines", ciReportRowsWithStatus(report, benchdb.MissingBaseline), 10, report.ReportURL, serverURL)
+	writeGitHubRows(&b, "Not comparable", ciReportRowsWithStatus(report, benchdb.NotComparable), 10, report.ReportURL, serverURL)
 	if b.Len() == 0 {
 		return ""
 	}
@@ -553,8 +557,8 @@ func absoluteBenchDBLink(reportURL string, raw string, fallbackBase string) stri
 		return raw
 	}
 	base := fallbackBase
-	if parsed, err := url.Parse(reportURL); err == nil && parsed.Scheme != "" && parsed.Host != "" {
-		base = parsed.Scheme + "://" + parsed.Host
+	if reportBase := reportBaseURL(reportURL); reportBase != "" {
+		base = reportBase
 	}
 	if base == "" {
 		return raw
@@ -563,6 +567,17 @@ func absoluteBenchDBLink(reportURL string, raw string, fallbackBase string) stri
 		return strings.TrimRight(base, "/") + raw
 	}
 	return strings.TrimRight(base, "/") + "/" + raw
+}
+
+func reportBaseURL(reportURL string) string {
+	parsed, err := url.Parse(reportURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	if prefix, ok := strings.CutSuffix(strings.TrimRight(parsed.Path, "/"), "/ci/report"); ok {
+		return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: prefix}).String()
+	}
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 }
 
 func absoluteHTTPURL(raw string) string {
@@ -621,7 +636,8 @@ func titleWord(value string) string {
 	if value == "" {
 		return value
 	}
-	return strings.ToUpper(value[:1]) + value[1:]
+	r, size := utf8.DecodeRuneInString(value)
+	return string(unicode.ToTitle(r)) + value[size:]
 }
 
 func renderCIReportMarkdown(report *benchdb.CIReport) string {
