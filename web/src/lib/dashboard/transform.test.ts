@@ -29,8 +29,8 @@ const first = (count: number) => Array.from({ length: count }, (_, i) => i);
 
 describe("releaseMarks", () => {
   const release = (version: string, i: number) => ({ version, commit_sha: sha(i), committed_at: commit(i).timestamp });
-  const places = (releases: ReturnType<typeof release>[], shown: number[], measured: number[], loadedFrom?: number) =>
-    releaseMarks(releases, shown.map(commit), { measured, loadedFrom: loadedFrom === undefined ? null : Date.parse(commit(loadedFrom).timestamp) }).map(({ at, releases: found }) => [at, ...found.map((one) => `${one.version}${one.measured ? "" : "?"}`)]);
+  const places = (releases: ReturnType<typeof release>[], shown: number[], measured: number[], loadedFrom = shown[0] ?? 0) =>
+    releaseMarks(releases, shown.map(commit), { measured, loadedFrom: Date.parse(commit(loadedFrom).timestamp) }).map(({ at, releases: found }) => [at, ...found.map((one) => `${one.version}${one.measured ? "" : "?"}`)]);
 
   it("puts a release at its commit, or at the next one that the machine has measured", () => {
     // Commits 0, 2, 4, 6, and 8 have results, and this machine has none for 4.
@@ -48,13 +48,14 @@ describe("releaseMarks", () => {
     expect(places([release("v1", 1)], [], [])).toEqual([]);
   });
 
-  it("leaves out what an older commit of the machine can have, which is not loaded", () => {
-    // Another machine has commits 0, 1, and 3. This one has 6 and 8, and maybe older ones.
+  it("leaves out releases from before the machine's oldest loaded commit", () => {
+    // Another machine has commits 0, 1, and 3. This one has 6 and 8.
     const releases = [release("v4", 7), release("v3", 6), release("v2", 3), release("v1", 2)];
     expect(places(releases, [0, 1, 3, 6, 8], [3, 4], 6)).toEqual([[3, "v3"], [4, "v4?"]]);
     // It has loaded 3 too, where only a hidden benchmark ran. So 6 is the next one after it that is shown.
     expect(places(releases, [0, 1, 3, 6, 8], [3, 4], 3)).toEqual([[3, "v2?", "v3"], [4, "v4?"]]);
-    expect(places(releases, [0, 1, 3, 6, 8], [3, 4])).toEqual([[3, "v1?", "v2?", "v3"], [4, "v4?"]]);
+    // The same on a page with this machine alone, where no other one shows 3.
+    expect(places(releases, [6, 8], [0, 1], 3)).toEqual([[0, "v2?", "v3"], [1, "v4?"]]);
   });
 
   it("says once what all machines mark at a commit, and otherwise which machine marks what", () => {
@@ -77,9 +78,7 @@ describe("buildSection", () => {
     ];
     expect(buildSection(SUITE, both).machines.map((machine) => machine.measured)).toEqual([all.slice(10), all]);
     expect(buildSection(SUITE, both, "", true).machines[0]!.measured).toEqual([2, ...all.slice(10)]);
-    expect(buildSection(SUITE, both).machines[0]!.loadedFrom).toBeNull();
-    const longer = { ...both[0]!, older_commits: true };
-    expect(buildSection(SUITE, [longer]).machines[0]!.loadedFrom).toBe(Date.parse(commit(0).timestamp));
+    expect(buildSection(SUITE, both).machines[0]!.loadedFrom).toBe(Date.parse(commit(0).timestamp));
   });
 
   it("puts machines with different commits on one list and keeps their values apart", () => {

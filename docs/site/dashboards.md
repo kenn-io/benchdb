@@ -283,6 +283,8 @@ The charts mark every release of the project with a thin line and its version.
 
 - **If a machine has not measured the release itself,** the line is at the next
   commit that it measured. Point at the line to see that.
+- **A release from before the oldest loaded commit** has no line. Choose a longer
+  range to see it.
 - **If several releases share a place,** the line has the newest version and how
   many more there are, such as `v1.2.0 +2`.
 - **To see what changed since a release,** click its line and select **Measure

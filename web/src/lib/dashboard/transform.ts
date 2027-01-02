@@ -72,9 +72,8 @@ export interface SectionMachine {
   newestAt: number | null;
   /** The commits with a result, oldest first. */
   measured: number[];
-  /** When the oldest loaded commit landed, whether or not its results are shown.
-   * Null if no older commits were left out. */
-  loadedFrom: number | null;
+  /** When the oldest loaded commit landed, whether or not its results are shown. */
+  loadedFrom: number;
 }
 
 /** ReleaseMark is the place of one or more releases in a machine's charts. */
@@ -221,26 +220,24 @@ export function buildSection(shown: SectionBenchmarks, trends: readonly Trends[]
       ended,
       newestAt: measured.at(-1) ?? null,
       measured,
-      loadedFrom: machine.older_commits && machine.commits[0] !== undefined ? Date.parse(machine.commits[0].timestamp) : null,
+      loadedFrom: machine.commits[0] === undefined ? Infinity : Date.parse(machine.commits[0].timestamp),
     };
   });
   return { commits, machines, baseAt };
 }
 
 /** releaseMarks places each release at its commit, or at the next one that the
- * machine has measured. Releases before the first or after the last commit
- * have no place. Nor have those before the machine's oldest loaded one if it has
- * older ones: one of them can be the next. */
+ * machine shows a result for. Releases from before the machine's oldest loaded
+ * commit have no place, because an older one can be the next. Nor have those
+ * after its last result. */
 export function releaseMarks(
   releases: readonly Release[], commits: readonly TrendCommit[], { measured, loadedFrom }: Pick<SectionMachine, "measured" | "loadedFrom">,
 ): ReleaseMark[] {
   const marks = new Map<number, ReleaseMark>();
   const has = new Set(measured);
-  if (commits.length === 0) return [];
-  const from = Math.max(Date.parse(commits[0]!.timestamp), loadedFrom ?? -Infinity);
   for (const release of [...releases].sort((a, b) => Date.parse(a.committed_at) - Date.parse(b.committed_at))) {
     const time = Date.parse(release.committed_at);
-    if (time < from) continue;
+    if (time < loadedFrom) continue;
     const own = commits.findIndex((commit) => commit.sha === release.commit_sha);
     const at = has.has(own) ? own : measured.find((index) => (own < 0 ? Date.parse(commits[index]!.timestamp) >= time : index > own));
     if (at === undefined) continue;
